@@ -29,3 +29,12 @@ type AttachmentDownloadCompletedMsg struct{}
 type FavoriteToggledMsg struct {
 	Favorited bool
 }
+
+// RunParamsLoadedMsg delivers build parameter values fetched asynchronously for
+// runs displayed on the job page.
+type RunParamsLoadedMsg struct {
+	Generation int
+	Params     map[string][]jobParamInsight
+	RunID      string // non-empty for a single-run fetch
+	Err        error
+}

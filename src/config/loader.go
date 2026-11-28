@@ -40,6 +40,7 @@ func GetDefaultConfig() *context.Config {
 		PollMaxParallelJobs:          2,
 		JenkinsRequestTimeoutSeconds: 15,
 		Theme:                        "GitHub Dark",
+		LogTimestampMode:             context.LogTimestampCompact,
 		Notification: context.NotificationConfig{
 			DesktopEnabled: false,
 			SoundEnabled:   false,
@@ -155,6 +156,11 @@ func getDefaultKeyMapConfig() context.KeyMapConfig {
 			},
 		},
 		Job: context.JobKeyMapConfig{
+			FocusBuilds:        context.KeyBinding{"1"},
+			FocusStages:        context.KeyBinding{"2"},
+			NextPane:           context.KeyBinding{"tab"},
+			PrevPane:           context.KeyBinding{"shift+tab"},
+			BackPane:           context.KeyBinding{"esc"},
 			Up:                 context.KeyBinding{"up", "k"},
 			Down:               context.KeyBinding{"down", "j"},
 			BuildsView:         context.KeyBinding{"B"},
@@ -169,6 +175,7 @@ func getDefaultKeyMapConfig() context.KeyMapConfig {
 			TriggerBuild:       context.KeyBinding{"ctrl+b"},
 			Search:             context.KeyBinding{"/"},
 			Favorite:           context.KeyBinding{"F"},
+			CopyNode:           context.KeyBinding{"n"},
 		},
 		Folder: context.FolderKeyMapConfig{
 			Down:     context.KeyBinding{"down", "j"},
@@ -177,24 +184,25 @@ func getDefaultKeyMapConfig() context.KeyMapConfig {
 			Favorite: context.KeyBinding{"F"},
 		},
 		Logviewer: context.LogviewerKeyMapConfig{
-			Up:             context.KeyBinding{"k", "up"},
-			Down:           context.KeyBinding{"j", "down"},
-			Right:          context.KeyBinding{"l", "right"},
-			Left:           context.KeyBinding{"h", "left"},
-			PageUp:         context.KeyBinding{"}"},
-			PageDown:       context.KeyBinding{"{"},
-			GoToTop:        context.KeyBinding{"gg", "home"},
-			GoToBottom:     context.KeyBinding{"G", "end"},
-			Search:         context.KeyBinding{"/"},
-			Enter:          context.KeyBinding{"enter"},
-			ComponentUp:    context.KeyBinding{"ctrl+k"},
-			ComponentDown:  context.KeyBinding{"ctrl+j"},
-			Next:           context.KeyBinding{"n"},
-			Prev:           context.KeyBinding{"p"},
-			Wrap:           context.KeyBinding{"w"},
-			VisualMode:     context.KeyBinding{"v"},
-			Yank:           context.KeyBinding{"y"},
-			ExitVisualMode: context.KeyBinding{"esc"},
+			Up:              context.KeyBinding{"k", "up"},
+			Down:            context.KeyBinding{"j", "down"},
+			Right:           context.KeyBinding{"l", "right"},
+			Left:            context.KeyBinding{"h", "left"},
+			PageUp:          context.KeyBinding{"}"},
+			PageDown:        context.KeyBinding{"{"},
+			GoToTop:         context.KeyBinding{"gg", "home"},
+			GoToBottom:      context.KeyBinding{"G", "end"},
+			Search:          context.KeyBinding{"/"},
+			Enter:           context.KeyBinding{"enter"},
+			ComponentUp:     context.KeyBinding{"ctrl+k"},
+			ComponentDown:   context.KeyBinding{"ctrl+j"},
+			Next:            context.KeyBinding{"n"},
+			Prev:            context.KeyBinding{"p"},
+			Wrap:            context.KeyBinding{"w"},
+			CycleTimestamps: context.KeyBinding{"t"},
+			VisualMode:      context.KeyBinding{"v"},
+			Yank:            context.KeyBinding{"y"},
+			ExitVisualMode:  context.KeyBinding{"esc"},
 		},
 		Scriptview: context.ScriptviewKeyMapConfig{
 			Run:   context.KeyBinding{"r"},
@@ -205,12 +213,24 @@ func getDefaultKeyMapConfig() context.KeyMapConfig {
 			Right: context.KeyBinding{"right", "l"},
 		},
 		Build: context.BuildKeyMapConfig{
-			NextStage:            context.KeyBinding{"l"},
-			PrevStage:            context.KeyBinding{"h"},
+			FocusStages:          context.KeyBinding{"1"},
+			FocusSteps:           context.KeyBinding{"2"},
+			FocusLog:             context.KeyBinding{"3"},
+			NextPane:             context.KeyBinding{"tab"},
+			PrevPane:             context.KeyBinding{"shift+tab"},
 			Up:                   context.KeyBinding{"k", "up"},
 			Down:                 context.KeyBinding{"j", "down"},
-			OpenStepLog:          context.KeyBinding{"ctrl+l"},
+			Select:               context.KeyBinding{"enter"},
+			BackPane:             context.KeyBinding{"esc"},
+			NextStage:            context.KeyBinding{">"},
+			PrevStage:            context.KeyBinding{"<"},
+			CycleLogScope:        context.KeyBinding{"s"},
+			PrevLogScope:         context.KeyBinding{"S"},
+			ZoomLog:              context.KeyBinding{"z"},
+			ToggleLogSidebar:     context.KeyBinding{"\\"},
 			OpenFullLog:          context.KeyBinding{"L"},
+			RetryLog:             context.KeyBinding{"R"},
+			FollowLog:            context.KeyBinding{"F"},
 			DownloadArtifacts:    context.KeyBinding{"d"},
 			DownloadAllArtifacts: context.KeyBinding{"D"},
 			CopyNode:             context.KeyBinding{"n"},
@@ -355,6 +375,8 @@ func LoadConfig(configDir string) (*context.Config, error) {
 		cfg.Theme = defaults.Theme
 	}
 
+	cfg.LogTimestampMode = normalizeLogTimestampMode(cfg.LogTimestampMode, defaults.LogTimestampMode)
+
 	// Resolve both built-in names and custom <config-dir>/themes/*.json files.
 	// Keeping this check in config loading preserves the existing safe fallback
 	// while allowing the available set to be data-driven.
@@ -494,6 +516,22 @@ func validateTheme(cfg *context.Config) error {
 	return nil
 }
 
+func normalizeLogTimestampMode(mode, fallback string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case context.LogTimestampCompact:
+		return context.LogTimestampCompact
+	case context.LogTimestampHide:
+		return context.LogTimestampHide
+	case context.LogTimestampFull:
+		return context.LogTimestampFull
+	case "":
+		return fallback
+	default:
+		log.Warn("Invalid log_timestamp_mode in config, using default", "mode", mode, "default", fallback)
+		return fallback
+	}
+}
+
 // mergeKeyMapConfig merges user keymap config with defaults for any missing fields
 func mergeKeyMapConfig(cfg *context.KeyMapConfig, defaults context.KeyMapConfig) {
 	// Older generated configs used "o" for My Runs' in-app Open Job action.
@@ -503,11 +541,24 @@ func mergeKeyMapConfig(cfg *context.KeyMapConfig, defaults context.KeyMapConfig)
 	migrateMyRunsOpenJob := len(cfg.MyRuns.OpenBuildBrowser) == 0 &&
 		slices.Equal(cfg.MyRuns.OpenJob, context.KeyBinding{"o"})
 
+	// Older generated configs used "h"/"l" for Build prev/next stage on the
+	// former horizontal strip. In the 3-pane vertical timeline, stages use
+	// up/down (k/j) and page-wide stage hopping defaults to "<"/">" so "h"/"l"
+	// stay free for horizontal scrolling inside the log pane. Migrate that exact
+	// old default when the new 3-pane bindings are absent.
+	migrateBuildStageNav := len(cfg.Build.FocusStages) == 0 &&
+		slices.Equal(cfg.Build.NextStage, context.KeyBinding{"l"}) &&
+		slices.Equal(cfg.Build.PrevStage, context.KeyBinding{"h"})
+
 	// Use mergo to merge defaults into cfg for any empty fields
 	if err := mergo.Merge(cfg, defaults); err != nil {
 		log.Warn("Failed to merge keymap config with defaults", "error", err)
 	}
 	if migrateMyRunsOpenJob {
 		cfg.MyRuns.OpenJob = slices.Clone(defaults.MyRuns.OpenJob)
+	}
+	if migrateBuildStageNav {
+		cfg.Build.NextStage = slices.Clone(defaults.Build.NextStage)
+		cfg.Build.PrevStage = slices.Clone(defaults.Build.PrevStage)
 	}
 }

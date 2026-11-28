@@ -167,6 +167,11 @@ type DialogKeyMapConfig struct {
 
 // Job component keymaps
 type JobKeyMapConfig struct {
+	FocusBuilds        KeyBinding `json:"focus_builds"`
+	FocusStages        KeyBinding `json:"focus_stages"`
+	NextPane           KeyBinding `json:"next_pane"`
+	PrevPane           KeyBinding `json:"prev_pane"`
+	BackPane           KeyBinding `json:"back_pane"`
 	Up                 KeyBinding `json:"up"`
 	Down               KeyBinding `json:"down"`
 	BuildsView         KeyBinding `json:"builds_view"`
@@ -181,16 +186,29 @@ type JobKeyMapConfig struct {
 	TriggerBuild       KeyBinding `json:"trigger_build"`
 	Search             KeyBinding `json:"search"`
 	Favorite           KeyBinding `json:"favorite"`
+	CopyNode           KeyBinding `json:"copy_node"`
 }
 
 // Build component keymaps
 type BuildKeyMapConfig struct {
-	NextStage            KeyBinding `json:"next_stage"`
-	PrevStage            KeyBinding `json:"prev_stage"`
+	FocusStages          KeyBinding `json:"focus_stages"`
+	FocusSteps           KeyBinding `json:"focus_steps"`
+	FocusLog             KeyBinding `json:"focus_log"`
+	NextPane             KeyBinding `json:"next_pane"`
+	PrevPane             KeyBinding `json:"prev_pane"`
 	Up                   KeyBinding `json:"up"`
 	Down                 KeyBinding `json:"down"`
-	OpenStepLog          KeyBinding `json:"open_step_log"`
+	Select               KeyBinding `json:"select"`
+	BackPane             KeyBinding `json:"back_pane"`
+	NextStage            KeyBinding `json:"next_stage"`
+	PrevStage            KeyBinding `json:"prev_stage"`
+	CycleLogScope        KeyBinding `json:"cycle_log_scope"`
+	PrevLogScope         KeyBinding `json:"prev_log_scope"`
+	ZoomLog              KeyBinding `json:"zoom_log"`
+	ToggleLogSidebar     KeyBinding `json:"toggle_log_sidebar"`
 	OpenFullLog          KeyBinding `json:"open_full_log"`
+	RetryLog             KeyBinding `json:"retry_log"`
+	FollowLog            KeyBinding `json:"follow_log"`
 	DownloadArtifacts    KeyBinding `json:"download_artifacts"`
 	DownloadAllArtifacts KeyBinding `json:"download_all_artifacts"`
 	CopyNode             KeyBinding `json:"copy_node"`
@@ -213,24 +231,25 @@ type FolderKeyMapConfig struct {
 
 // Log viewer keymaps shared by log viewing components.
 type LogviewerKeyMapConfig struct {
-	Up             KeyBinding `json:"up"`
-	Down           KeyBinding `json:"down"`
-	Right          KeyBinding `json:"right"`
-	Left           KeyBinding `json:"left"`
-	PageUp         KeyBinding `json:"page_up"`
-	PageDown       KeyBinding `json:"page_down"`
-	GoToTop        KeyBinding `json:"go_to_top"`
-	GoToBottom     KeyBinding `json:"go_to_bottom"`
-	Search         KeyBinding `json:"search"`
-	Enter          KeyBinding `json:"enter"`
-	ComponentUp    KeyBinding `json:"component_up"`
-	ComponentDown  KeyBinding `json:"component_down"`
-	Next           KeyBinding `json:"next"`
-	Prev           KeyBinding `json:"prev"`
-	Wrap           KeyBinding `json:"wrap"`
-	VisualMode     KeyBinding `json:"visual_mode"`
-	Yank           KeyBinding `json:"yank"`
-	ExitVisualMode KeyBinding `json:"exit_visual_mode"`
+	Up              KeyBinding `json:"up"`
+	Down            KeyBinding `json:"down"`
+	Right           KeyBinding `json:"right"`
+	Left            KeyBinding `json:"left"`
+	PageUp          KeyBinding `json:"page_up"`
+	PageDown        KeyBinding `json:"page_down"`
+	GoToTop         KeyBinding `json:"go_to_top"`
+	GoToBottom      KeyBinding `json:"go_to_bottom"`
+	Search          KeyBinding `json:"search"`
+	Enter           KeyBinding `json:"enter"`
+	ComponentUp     KeyBinding `json:"component_up"`
+	ComponentDown   KeyBinding `json:"component_down"`
+	Next            KeyBinding `json:"next"`
+	Prev            KeyBinding `json:"prev"`
+	Wrap            KeyBinding `json:"wrap"`
+	CycleTimestamps KeyBinding `json:"cycle_timestamps"`
+	VisualMode      KeyBinding `json:"visual_mode"`
+	Yank            KeyBinding `json:"yank"`
+	ExitVisualMode  KeyBinding `json:"exit_visual_mode"`
 }
 
 // Scriptview component keymaps

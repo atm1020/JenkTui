@@ -35,6 +35,7 @@ type Model struct {
 
 	currentMsg     string
 	currentMsgType util.NotiType
+	notiGen        uint64
 }
 
 func NewModel(ctx *context.ProgramContext, user string) *Model {
@@ -60,9 +61,12 @@ func (m *Model) Update(msg tea.Msg) (*Model, tea.Cmd) {
 	case util.FooterNotiMsg:
 		m.currentMsg = msg.Message
 		m.currentMsgType = msg.Type
-		return m, m.scheduleFooterMsgClean()
+		m.notiGen++
+		return m, m.scheduleFooterMsgClean(m.notiGen)
 	case FooterCleanProcessMsg:
-		m.currentMsg = ""
+		if msg.Generation == 0 || msg.Generation == m.notiGen {
+			m.currentMsg = ""
+		}
 	}
 	return m, nil
 }
@@ -122,8 +126,8 @@ func (m *Model) SetCurrentPage(page string) {
 	m.currentPage = page
 }
 
-func (m *Model) scheduleFooterMsgClean() tea.Cmd {
+func (m *Model) scheduleFooterMsgClean(generation uint64) tea.Cmd {
 	return tea.Tick(notificationTTLSeconds*time.Second, func(t time.Time) tea.Msg {
-		return FooterCleanProcessMsg{}
+		return FooterCleanProcessMsg{Generation: generation}
 	})
 }

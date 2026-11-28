@@ -229,6 +229,66 @@ func TestGetDefaultConfig(t *testing.T) {
 	if len(cfg.KeyMapConfig.Build.DownloadAllArtifacts) == 0 {
 		t.Error("Build.DownloadAllArtifacts should not be empty in default config")
 	}
+	if !reflect.DeepEqual(cfg.KeyMapConfig.Job.FocusBuilds, kb("1")) {
+		t.Errorf("Job.FocusBuilds = %v, want [1]", cfg.KeyMapConfig.Job.FocusBuilds)
+	}
+	if !reflect.DeepEqual(cfg.KeyMapConfig.Job.FocusStages, kb("2")) {
+		t.Errorf("Job.FocusStages = %v, want [2]", cfg.KeyMapConfig.Job.FocusStages)
+	}
+	if !reflect.DeepEqual(cfg.KeyMapConfig.Job.NextPane, kb("tab")) {
+		t.Errorf("Job.NextPane = %v, want [tab]", cfg.KeyMapConfig.Job.NextPane)
+	}
+	if !reflect.DeepEqual(cfg.KeyMapConfig.Job.PrevPane, kb("shift+tab")) {
+		t.Errorf("Job.PrevPane = %v, want [shift+tab]", cfg.KeyMapConfig.Job.PrevPane)
+	}
+	if !reflect.DeepEqual(cfg.KeyMapConfig.Job.BackPane, kb("esc")) {
+		t.Errorf("Job.BackPane = %v, want [esc]", cfg.KeyMapConfig.Job.BackPane)
+	}
+	if !reflect.DeepEqual(cfg.KeyMapConfig.Job.CopyNode, kb("n")) {
+		t.Errorf("Job.CopyNode = %v, want [n]", cfg.KeyMapConfig.Job.CopyNode)
+	}
+	if !reflect.DeepEqual(cfg.KeyMapConfig.Build.FocusStages, kb("1")) {
+		t.Errorf("Build.FocusStages = %v, want [1]", cfg.KeyMapConfig.Build.FocusStages)
+	}
+	if !reflect.DeepEqual(cfg.KeyMapConfig.Build.FocusSteps, kb("2")) {
+		t.Errorf("Build.FocusSteps = %v, want [2]", cfg.KeyMapConfig.Build.FocusSteps)
+	}
+	if !reflect.DeepEqual(cfg.KeyMapConfig.Build.FocusLog, kb("3")) {
+		t.Errorf("Build.FocusLog = %v, want [3]", cfg.KeyMapConfig.Build.FocusLog)
+	}
+	if !reflect.DeepEqual(cfg.KeyMapConfig.Build.NextPane, kb("tab")) {
+		t.Errorf("Build.NextPane = %v, want [tab]", cfg.KeyMapConfig.Build.NextPane)
+	}
+	if !reflect.DeepEqual(cfg.KeyMapConfig.Build.PrevPane, kb("shift+tab")) {
+		t.Errorf("Build.PrevPane = %v, want [shift+tab]", cfg.KeyMapConfig.Build.PrevPane)
+	}
+	if !reflect.DeepEqual(cfg.KeyMapConfig.Build.Select, kb("enter")) {
+		t.Errorf("Build.Select = %v, want [enter]", cfg.KeyMapConfig.Build.Select)
+	}
+	if !reflect.DeepEqual(cfg.KeyMapConfig.Build.BackPane, kb("esc")) {
+		t.Errorf("Build.BackPane = %v, want [esc]", cfg.KeyMapConfig.Build.BackPane)
+	}
+	if !reflect.DeepEqual(cfg.KeyMapConfig.Build.NextStage, kb(">")) {
+		t.Errorf("Build.NextStage = %v, want [>]", cfg.KeyMapConfig.Build.NextStage)
+	}
+	if !reflect.DeepEqual(cfg.KeyMapConfig.Build.PrevStage, kb("<")) {
+		t.Errorf("Build.PrevStage = %v, want [<]", cfg.KeyMapConfig.Build.PrevStage)
+	}
+	if !reflect.DeepEqual(cfg.KeyMapConfig.Build.CycleLogScope, kb("s")) {
+		t.Errorf("Build.CycleLogScope = %v, want [s]", cfg.KeyMapConfig.Build.CycleLogScope)
+	}
+	if !reflect.DeepEqual(cfg.KeyMapConfig.Build.PrevLogScope, kb("S")) {
+		t.Errorf("Build.PrevLogScope = %v, want [S]", cfg.KeyMapConfig.Build.PrevLogScope)
+	}
+	if !reflect.DeepEqual(cfg.KeyMapConfig.Build.ZoomLog, kb("z")) {
+		t.Errorf("Build.ZoomLog = %v, want [z]", cfg.KeyMapConfig.Build.ZoomLog)
+	}
+	if !reflect.DeepEqual(cfg.KeyMapConfig.Build.ToggleLogSidebar, kb("\\")) {
+		t.Errorf("Build.ToggleLogSidebar = %v, want [\\]", cfg.KeyMapConfig.Build.ToggleLogSidebar)
+	}
+	if !reflect.DeepEqual(cfg.KeyMapConfig.Build.RetryLog, kb("R")) {
+		t.Errorf("Build.RetryLog = %v, want [R]", cfg.KeyMapConfig.Build.RetryLog)
+	}
 	if !reflect.DeepEqual(cfg.KeyMapConfig.MyRuns.OpenJob, kb("ctrl+j")) {
 		t.Errorf("MyRuns.OpenJob = %v, want ctrl+j", cfg.KeyMapConfig.MyRuns.OpenJob)
 	}
@@ -466,5 +526,71 @@ func TestDefaultConfigJSONIncludesBuildParamsPickerKeys(t *testing.T) {
 		if !strings.Contains(string(data), `"`+key+`"`) {
 			t.Errorf("build_params JSON does not contain %q: %s", key, data)
 		}
+	}
+}
+
+func TestMergeKeyMapConfigMigratesLegacyBuildStageNav(t *testing.T) {
+	defaults := getDefaultKeyMapConfig()
+
+	legacy := context.KeyMapConfig{
+		Build: context.BuildKeyMapConfig{
+			NextStage: kb("l"),
+			PrevStage: kb("h"),
+		},
+	}
+	mergeKeyMapConfig(&legacy, defaults)
+	if !reflect.DeepEqual(legacy.Build.NextStage, kb(">")) || !reflect.DeepEqual(legacy.Build.PrevStage, kb("<")) {
+		t.Fatalf("legacy build stage nav = %v/%v, want [>]/[<]", legacy.Build.NextStage, legacy.Build.PrevStage)
+	}
+	if !reflect.DeepEqual(legacy.Build.FocusStages, kb("1")) {
+		t.Fatalf("merged FocusStages = %v, want [1]", legacy.Build.FocusStages)
+	}
+
+	explicit := context.KeyMapConfig{
+		Build: context.BuildKeyMapConfig{
+			FocusStages: kb("1"),
+			NextStage:   kb("l"),
+			PrevStage:   kb("h"),
+		},
+	}
+	mergeKeyMapConfig(&explicit, defaults)
+	if !reflect.DeepEqual(explicit.Build.NextStage, kb("l")) || !reflect.DeepEqual(explicit.Build.PrevStage, kb("h")) {
+		t.Fatalf("explicit override was overwritten: %v/%v", explicit.Build.NextStage, explicit.Build.PrevStage)
+	}
+	if !reflect.DeepEqual(explicit.Build.FollowLog, kb("F")) {
+		t.Fatalf("merged FollowLog = %v, want [F]", explicit.Build.FollowLog)
+	}
+}
+
+func TestLoadConfigLogTimestampModeAndKey(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{name: "missing defaults to compact", raw: `{"poll_interval": 3}`, want: context.LogTimestampCompact},
+		{name: "compact", raw: `{"poll_interval": 3, "log_timestamp_mode": "compact"}`, want: context.LogTimestampCompact},
+		{name: "hide", raw: `{"poll_interval": 3, "log_timestamp_mode": "hide"}`, want: context.LogTimestampHide},
+		{name: "full uppercase normalized", raw: `{"poll_interval": 3, "log_timestamp_mode": "FULL"}`, want: context.LogTimestampFull},
+		{name: "invalid falls back to compact", raw: `{"poll_interval": 3, "log_timestamp_mode": "bogus"}`, want: context.LogTimestampCompact},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, ConfigFileName), []byte(tc.raw), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := LoadConfig(dir)
+			if err != nil {
+				t.Fatalf("LoadConfig() error = %v", err)
+			}
+			if cfg.LogTimestampMode != tc.want {
+				t.Fatalf("LogTimestampMode = %q, want %q", cfg.LogTimestampMode, tc.want)
+			}
+			if !reflect.DeepEqual(cfg.KeyMapConfig.Logviewer.CycleTimestamps, kb("t")) {
+				t.Fatalf("Logviewer.CycleTimestamps = %v, want [t]", cfg.KeyMapConfig.Logviewer.CycleTimestamps)
+			}
+		})
 	}
 }

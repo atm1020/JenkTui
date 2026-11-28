@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/atm1020/jenktui/src/jobref"
+	"github.com/atm1020/jenktui/src/stagegraph"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/atm1020/gojenkins"
@@ -38,11 +39,13 @@ func (m *Model) fetchBuild() tea.Cmd {
 	m.cancelRequest = cancel
 	m.fetchGeneration++
 	generation := m.fetchGeneration
-	run, jobURL, jenkins := m.pipelineRun, m.jobURL, m.ctx.Jenkins
+	run, jobURL, jenkins, initialStageID := m.pipelineRun, m.jobURL, m.ctx.Jenkins, m.initialStageID
+	cache := m.ctx.GraphCapabilityCache()
+	serverKey := m.ctx.GraphServerKey()
 
 	return func() tea.Msg {
 		defer cancel()
-		msg := loadBuild(requestCtx, jenkins, jobURL, run)
+		msg := loadBuild(requestCtx, jenkins, cache, serverKey, jobURL, run, initialStageID)
 		msg.model = m
 		msg.Generation = generation
 		return msg
@@ -153,12 +156,22 @@ func extractBuildCause(build *gojenkins.Build) (startedBy, startedByDetails stri
 }
 
 // loadBuild gathers everything needed for the first render. A known run from
-// Job skips discovery and fetches projected build details and the initial stage
-// node concurrently (1 RTT). A URL-only / My Runs reference resolves projected
-// job details, pipeline run summary, and projected build details in parallel
-// before fetching the initial stage node (2 RTTs). One context cancels the
-// entire initial load, including its final stage-details request.
-func loadBuild(ctx context.Context, jenkins *gojenkins.Jenkins, jobURL string, run gojenkins.PipelineRun) BuildFetchedMsg {
+// Job skips discovery and fetches projected build details, the optional
+// pipeline-graph-view tree, and the initial stage node concurrently (1 RTT).
+// A URL-only / My Runs reference resolves projected job details, pipeline run
+// summary, and projected build details in parallel before fetching the optional
+// pipeline-graph-view tree and initial stage node concurrently (2 RTTs). One
+// context cancels the entire initial load, including its final stage-details
+// request.
+func loadBuild(
+	ctx context.Context,
+	jenkins *gojenkins.Jenkins,
+	cache *stagegraph.CapabilityCache,
+	serverKey string,
+	jobURL string,
+	run gojenkins.PipelineRun,
+	initialStageID string,
+) BuildFetchedMsg {
 	id, err := strconv.ParseInt(run.ID, 10, 64)
 	if err != nil || id <= 0 {
 		return BuildFetchedMsg{Error: fmt.Errorf("invalid build ID: %q", run.ID), ErrorTitle: "Could not load build details"}
@@ -180,20 +193,23 @@ func loadBuild(ctx context.Context, jenkins *gojenkins.Jenkins, jobURL string, r
 		run.Base = strings.TrimRight(job.Base, "/") + "/" + run.ID
 	}
 
-	fetchNodeInPhase1 := !needRun && len(run.Stages) > 0
+	fetchStageInPhase1 := !needRun && len(run.Stages) > 0
 
 	var (
-		jobErr   error
-		loaded   *gojenkins.PipelineRun
-		runErr   error
-		build    *gojenkins.Build
-		buildErr error
-		node     *gojenkins.PipelineNode
-		nodeErr  error
-		stage    gojenkins.PipelineNode
+		jobErr         error
+		loaded         *gojenkins.PipelineRun
+		runErr         error
+		build          *gojenkins.Build
+		buildErr       error
+		node           *gojenkins.PipelineNode
+		nodeErr        error
+		pluginTree     *stagegraph.PluginTree
+		phase1Stage    stagegraph.StageNode
+		fetchedStageID string
 	)
-	if fetchNodeInPhase1 {
-		stage = run.Stages[focusedStageIndex(run.Stages, 0)]
+	if fetchStageInPhase1 {
+		wfGraph := stagegraph.FromWFAPI(run)
+		phase1Stage = initialStageToFetch(wfGraph, run.Stages, initialStageID)
 	}
 
 	phaseCtx, cancelPhase := context.WithCancel(ctx)
@@ -236,17 +252,28 @@ func loadBuild(ctx context.Context, jenkins *gojenkins.Jenkins, jobURL string, r
 		build = b
 	}()
 
-	if fetchNodeInPhase1 {
+	if fetchStageInPhase1 && phase1Stage.ID != "" {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			n, err := run.GetNode(phaseCtx, stage.ID)
+			n, err := run.GetNode(phaseCtx, phase1Stage.ID)
 			if err != nil {
 				nodeErr = err
 				cancelPhase()
 				return
 			}
 			node = n
+			fetchedStageID = phase1Stage.ID
+		}()
+	}
+
+	if fetchStageInPhase1 && jenkins != nil && jenkins.Requester != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if tree, ok, _ := stagegraph.FetchTree(phaseCtx, jenkins, cache, serverKey, run); ok {
+				pluginTree = tree
+			}
 		}()
 	}
 
@@ -256,7 +283,7 @@ func loadBuild(ctx context.Context, jenkins *gojenkins.Jenkins, jobURL string, r
 		loadStepFailure{err: jobErr, title: "Failed to get job"},
 		loadStepFailure{err: runErr, title: fmt.Sprintf("Failed to get build #%s", run.ID)},
 		loadStepFailure{err: buildErr, title: fmt.Sprintf("Failed to fetch build #%s", run.ID)},
-		loadStepFailure{err: nodeErr, title: fmt.Sprintf("Could not get '%s' Build stage details", stage.Name)},
+		loadStepFailure{err: nodeErr, title: fmt.Sprintf("Could not get '%s' Build stage details", phase1Stage.Name)},
 	); ok {
 		return BuildFetchedMsg{Error: failure.err, ErrorTitle: failure.title}
 	}
@@ -272,14 +299,100 @@ func loadBuild(ctx context.Context, jenkins *gojenkins.Jenkins, jobURL string, r
 	}
 
 	if needRun && len(run.Stages) > 0 {
-		stage = run.Stages[focusedStageIndex(run.Stages, 0)]
-		node, err = run.GetNode(ctx, stage.ID)
-		if err != nil {
-			return BuildFetchedMsg{Error: err, ErrorTitle: fmt.Sprintf("Could not get '%s' Build stage details", stage.Name)}
+		wfGraph := stagegraph.FromWFAPI(run)
+		phase2Stage := initialStageToFetch(wfGraph, run.Stages, initialStageID)
+		p2Ctx, cancelP2 := context.WithCancel(ctx)
+		var p2wg sync.WaitGroup
+		if phase2Stage.ID != "" {
+			p2wg.Add(1)
+			go func() {
+				defer p2wg.Done()
+				n, err := run.GetNode(p2Ctx, phase2Stage.ID)
+				if err != nil {
+					nodeErr = err
+					cancelP2()
+					return
+				}
+				node = n
+				fetchedStageID = phase2Stage.ID
+			}()
+		}
+		if jenkins != nil && jenkins.Requester != nil {
+			p2wg.Add(1)
+			go func() {
+				defer p2wg.Done()
+				if tree, ok, _ := stagegraph.FetchTree(p2Ctx, jenkins, cache, serverKey, run); ok {
+					pluginTree = tree
+				}
+			}()
+		}
+		p2wg.Wait()
+		cancelP2()
+		if failure, ok := pickLoadFailure(ctx,
+			loadStepFailure{err: nodeErr, title: fmt.Sprintf("Could not get '%s' Build stage details", phase2Stage.Name)},
+		); ok {
+			return BuildFetchedMsg{Error: failure.err, ErrorTitle: failure.title}
 		}
 	}
 
-	msg := BuildFetchedMsg{PipelineRun: run, Build: *build, Node: node}
+	var graph stagegraph.Graph
+	if pluginTree != nil {
+		graph = stagegraph.FromPluginTree(pluginTree, run)
+	} else {
+		graph = stagegraph.FromWFAPI(run)
+	}
+
+	var focusedStageID string
+	if len(run.Stages) > 0 {
+		targetStage := initialStageToFetch(graph, run.Stages, initialStageID)
+		if targetStage.ID != "" {
+			focusedStageID = targetStage.ID
+			if targetStage.ID != fetchedStageID {
+				node, err = run.GetNode(ctx, targetStage.ID)
+				if err != nil {
+					return BuildFetchedMsg{Error: err, ErrorTitle: fmt.Sprintf("Could not get '%s' Build stage details", targetStage.Name)}
+				}
+			}
+		}
+	}
+
+	msg := BuildFetchedMsg{
+		PipelineRun:    run,
+		PluginTree:     pluginTree,
+		StageGraph:     &graph,
+		FocusedStageID: focusedStageID,
+		Build:          *build,
+		Node:           node,
+	}
 	msg.StartedBy, msg.StartedByDetails = extractBuildCause(build)
 	return msg
+}
+
+func initialStageToFetch(graph stagegraph.Graph, rawStages []gojenkins.PipelineNode, requestedID string) stagegraph.StageNode {
+	rows := stagegraph.Flatten(graph)
+	if requestedID != "" {
+		for i := range rows {
+			if rows[i].Navigable && rows[i].Node.ID == requestedID {
+				return rows[i].Node
+			}
+		}
+		for _, s := range rawStages {
+			if s.ID == requestedID {
+				return stagegraph.StageNode{ID: s.ID, Name: s.Name}
+			}
+		}
+	}
+	idx := stagegraph.InitialFocusIndex(rows)
+	if idx >= 0 {
+		for i := range rows {
+			if rows[i].Navigable && rows[i].NavIndex == idx {
+				return rows[i].Node
+			}
+		}
+	}
+	if len(rawStages) > 0 {
+		s := rawStages[0]
+		return stagegraph.StageNode{ID: s.ID, Name: s.Name}
+	}
+	return stagegraph.StageNode{}
 }

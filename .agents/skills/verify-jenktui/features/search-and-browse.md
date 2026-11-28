@@ -43,19 +43,19 @@ Steps:
   - Run `$J type RUN mobile-app && $J keys RUN Enter && $J wait RUN '1 item'`.
   - The result shows `mobile-app` above `DevTeam » Frontend`.
 - **Open the job.**
-  - Run `$J keys RUN Enter && $J crumb RUN 'Frontend.*mobile-app' && $J wait RUN '│ #[0-9]+ │'`.
+  - Run `$J keys RUN Enter && $J crumb RUN 'Frontend.*mobile-app' && $J wait RUN '\[1\] builds' && $J wait RUN '#[0-9]+'`.
   - The footer breadcrumb matches `DevTeam.*Frontend.*mobile-app`, and
-    build boxes are drawn, which means the page is ready for keys.
+    the `[1] builds` pane is drawn, which means the page is ready for keys.
 - **Search for a folder.**
   - Run `$J keys RUN C-p && $J wait RUN 'Global Search'`.
-  - Then run `$J keys RUN C-r && $J wait RUN 'Global Search' && $J type RUN Backend && $J keys RUN Enter && $J wait RUN '[[:space:]]Backend'`.
+  - Then run `$J type RUN Backend && $J keys RUN Enter && $J wait RUN '[[:space:]]Backend'`.
 - **Open the folder.**
   - Run `$J keys RUN Enter && $J crumb RUN 'DevTeam.*Backend' && $J wait RUN '[0-9]+ items'`.
   - The listing shows `ansi-color-log`, `api-service`, `log-heavy-job`, and
     so on. The footer matches `DevTeam.*Backend`.
 - **Browse into a child.**
   - Inspect the child order first. With `ansi-color-log` first and
-    `api-service` second, run `$J keys RUN j Enter && $J crumb RUN 'Backend.*api-service' && $J wait RUN '│ #[0-9]+ │'`.
+    `api-service` second, run `$J keys RUN j Enter && $J crumb RUN 'Backend.*api-service' && $J wait RUN '\[1\] builds' && $J wait RUN '#[0-9]+'`.
     Otherwise use `j`/`k` to select the named child before Enter.
   - The footer matches `DevTeam.*Backend.*api-service`.
 - **Back.**
@@ -77,11 +77,11 @@ Steps:
   closes only the dialog. If no dialog is open, `ctrl+c` quits the app.
 - Back history keeps only 3 views. After a longer path, `b` stops short of
   home.
-- The dialog keeps the previous query. Press `ctrl+r` before typing a new
-  one, or the new text is appended to the old.
+- Each `ctrl+p` opens a fresh search dialog with an empty input; `ctrl+r`
+  clears the query while the dialog is already open and the input is focused.
 - Opening a pipeline or unknown-kind target first shows `Loading job...`, without job-page
   chrome. The breadcrumb identifies the destination, not readiness; keep
-  waiting for build boxes before sending job keys. The spinner can be too
+  waiting for `\[1\] builds` before sending job keys. The spinner can be too
   brief to capture on local Jenkins, so do not require it as a wait handle.
 - Legacy HTML suggestions still need URL resolution before emitting a
   target; this change removes classification after resolution, not that lookup.

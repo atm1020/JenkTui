@@ -1,6 +1,8 @@
 package nodeselector
 
 import (
+	"fmt"
+
 	"github.com/atm1020/jenktui/src/context"
 	"github.com/atm1020/jenktui/src/ui/styles"
 	"github.com/atm1020/jenktui/src/ui/util"
@@ -10,6 +12,7 @@ import (
 	"charm.land/bubbles/v2/list"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // Dialog lets the user choose which build executor name to copy.
@@ -107,15 +110,42 @@ func (m *Dialog) handleKeyPress(msg tea.KeyPressMsg) tea.Cmd {
 	if !ok {
 		return nil
 	}
-	message := "Copied node name"
-	if selected.Name == "" {
-		message = "Copied node name (built-in — empty)"
-	}
 	return tea.Batch(
 		tea.SetClipboard(selected.Name),
-		util.CmdHandler(util.FooterNotiMsg{Message: message, Type: util.NotiInfo}),
+		util.CmdHandler(CopyNotification(selected.Name)),
 		util.CmdHandler(util.CloseDialogMsg{}),
 	)
+}
+
+const maxCopiedNodeNotiWidth = 48
+
+// CopyNotification builds the success footer notification shown after copying a
+// stage/build executor name to the clipboard.
+func CopyNotification(name string) util.FooterNotiMsg {
+	if name == "" {
+		return util.FooterNotiMsg{
+			Message: "Copied node: built-in (empty)",
+			Type:    util.NotiSuccess,
+		}
+	}
+	return util.FooterNotiMsg{
+		Message: fmt.Sprintf("Copied node: %s", middleTruncateNode(name, maxCopiedNodeNotiWidth)),
+		Type:    util.NotiSuccess,
+	}
+}
+
+func middleTruncateNode(s string, maxWidth int) string {
+	width := ansi.StringWidth(s)
+	if maxWidth <= 0 || width <= maxWidth {
+		return s
+	}
+	if maxWidth == 1 {
+		return "…"
+	}
+	rem := maxWidth - 1
+	headW := (rem + 1) / 2
+	tailW := rem - headW
+	return ansi.Truncate(s, headW, "") + "…" + ansi.Cut(s, width-tailW, width)
 }
 
 func (m *Dialog) resize(width, height int) {

@@ -16,6 +16,7 @@ import (
 
 	"github.com/atm1020/jenktui/src/config"
 	appcontext "github.com/atm1020/jenktui/src/context"
+	"github.com/atm1020/jenktui/src/stagegraph"
 	"github.com/atm1020/jenktui/src/ui/animation"
 
 	tea "charm.land/bubbletea/v2"
@@ -142,10 +143,13 @@ func TestBuildLoadResolvesOnlyMissingData(t *testing.T) {
 			mu.Lock()
 			gotRequests := append([]recordedRequest(nil), requests...)
 			mu.Unlock()
-
-			gotPaths := make([]string, len(gotRequests))
-			for i, req := range gotRequests {
-				gotPaths[i] = req.path
+			var gotCore, gotGraph []string
+			for _, req := range gotRequests {
+				if strings.HasSuffix(req.path, "/pipeline-overview/tree") || strings.HasSuffix(req.path, "/pipeline-graph/tree") {
+					gotGraph = append(gotGraph, req.path)
+					continue
+				}
+				gotCore = append(gotCore, req.path)
 				switch req.path {
 				case fixtureLoadPaths[0]:
 					if req.tree != jobDetailsTree {
@@ -163,17 +167,27 @@ func TestBuildLoadResolvesOnlyMissingData(t *testing.T) {
 					}
 				}
 			}
-			sortedGot := slices.Clone(gotPaths)
+			sortedGot := slices.Clone(gotCore)
 			sortedWant := slices.Clone(wantPaths)
 			slices.Sort(sortedGot)
 			slices.Sort(sortedWant)
 			if !reflect.DeepEqual(sortedGot, sortedWant) {
-				t.Fatalf("requests = %v, want %v", gotPaths, wantPaths)
+				t.Fatalf("core requests = %v, want %v", gotCore, wantPaths)
 			}
 			if source == "stored reference" || source == "build list entry" {
-				if gotPaths[len(gotPaths)-1] != fixtureLoadPaths[3] {
-					t.Fatalf("expected stage node fetch last after discovery, got order %v", gotPaths)
+				if gotCore[len(gotCore)-1] != fixtureLoadPaths[3] {
+					t.Fatalf("expected stage node fetch last after discovery, got order %v", gotCore)
 				}
+			}
+			wantGraphProbes := []string{
+				fixtureJobPath + "/42/pipeline-overview/tree",
+				fixtureJobPath + "/42/pipeline-graph/tree",
+			}
+			if source == "no stages" {
+				wantGraphProbes = nil
+			}
+			if !reflect.DeepEqual(gotGraph, wantGraphProbes) {
+				t.Fatalf("graph probe requests = %v, want %v", gotGraph, wantGraphProbes)
 			}
 
 			_, _ = model.Update(result)
@@ -221,6 +235,8 @@ func TestBuildLoadResolvesOnlyMissingData(t *testing.T) {
 			if paramsMsg.Error != nil || len(paramsMsg.Params) != 1 || paramsMsg.Params[0].Name != "BRANCH" || paramsMsg.Params[0].Value != "main" {
 				t.Fatalf("build params = %#v, want BRANCH=main", paramsMsg)
 			}
+			// Leaving a loaded terminal build (CleanUp) and returning (Init) must not reload it.
+			_ = model.CleanUp()
 			if cmd := model.Init(); cmd != nil {
 				t.Fatal("returning to a loaded terminal build should not reload it")
 			}
@@ -261,6 +277,8 @@ func TestBuildLoadFromJobParallelizesBuildAndStageFetch(t *testing.T) {
 	defer server.Close()
 
 	ctx := buildLoadContext(server)
+	// Warm server capability cache: pin the steady-state 2-request / 1-RTT path.
+	ctx.GraphCapabilityCache().Set(ctx.GraphServerKey(), stagegraph.CapabilityUnavailable)
 	jobURL := server.URL + fixtureJobPath + "/"
 	knownJob := &gojenkins.Job{
 		Jenkins: ctx.Jenkins, Base: fixtureJobPath,
@@ -335,6 +353,8 @@ func TestBuildLoadFromURLParallelizesDiscoveryBeforeStageFetch(t *testing.T) {
 	defer server.Close()
 
 	ctx := buildLoadContext(server)
+	// Warm server capability cache: pin the steady-state 4-request / 2-RTT path.
+	ctx.GraphCapabilityCache().Set(ctx.GraphServerKey(), stagegraph.CapabilityUnavailable)
 	jobURL := server.URL + fixtureJobPath + "/"
 
 	press = time.Now()
@@ -410,7 +430,13 @@ func TestBuildKeepsLoadingUntilInitialNodeArrives(t *testing.T) {
 	close(releaseNode)
 	select {
 	case msg := <-result:
-		_, _ = model.Update(msg)
+		_, next := model.Update(msg)
+		// Complete the inline console log fetch kicked off after build metadata arrives.
+		for _, m := range messages(next) {
+			if _, ok := m.(FullLogDownloadedMsg); ok {
+				_, _ = model.Update(m)
+			}
+		}
 	case <-time.After(time.Second):
 		t.Fatal("initial load did not finish")
 	}
@@ -478,6 +504,57 @@ func TestBuildCleanupCancelsEveryInitialFetchStep(t *testing.T) {
 				t.Fatal("cleanup did not cancel the request")
 			}
 		})
+	}
+}
+
+func TestBuildLoadInitialStageIDOverridesAutoFocus(t *testing.T) {
+	var requestedNode string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case fixtureJobPath + "//42/api/json", fixtureJobPath + "/42/api/json":
+			_, _ = w.Write([]byte(`{"number":42,"result":"FAILURE","actions":[]}`))
+		case fixtureJobPath + "/42/execution/node/20/wfapi/describe/api/json":
+			requestedNode = "20"
+			_, _ = w.Write([]byte(`{"id":"20","name":"Test","status":"SUCCESS","stageFlowNodes":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	ctx := buildLoadContext(server)
+	j := ctx.Jenkins.JobRef("demo", "team")
+	j.Raw.URL = server.URL + fixtureJobPath + "/"
+	run := gojenkins.PipelineRun{
+		ID:     "42",
+		Name:   "#42",
+		Status: "FAILED",
+		Job:    j,
+		Base:   j.Base + "/42",
+		Stages: []gojenkins.PipelineNode{
+			{ID: "10", Name: "Build", Status: "FAILED", StartTime: 1000, Duration: 500},
+			{ID: "20", Name: "Test", Status: "SUCCESS", StartTime: 1500, Duration: 500},
+		},
+	}
+
+	model := NewModel(ctx, run, 120, 36)
+	model.SetInitialStageID("20")
+	defer func() { _ = model.CleanUp() }()
+
+	fetched := model.fetchBuild()().(BuildFetchedMsg)
+	if fetched.Error != nil {
+		t.Fatalf("fetchBuild error: %v", fetched.Error)
+	}
+	if requestedNode != "20" || fetched.FocusedStageID != "20" {
+		t.Fatalf("initial stage = (requested=%q, focused=%q), want 20", requestedNode, fetched.FocusedStageID)
+	}
+	_, _ = model.Update(fetched)
+	if got := model.focusedStageID(); got != "20" {
+		t.Fatalf("focusedStageID = %q, want 20", got)
+	}
+	if !model.userSelectedStage {
+		t.Fatal("userSelectedStage should be true when InitialStageID matched")
 	}
 }
 
@@ -596,7 +673,7 @@ func TestBuildRetriesAfterCancelledLoad(t *testing.T) {
 		t.Fatal("old request affected the retried page")
 	}
 	_, _ = model.Update(batch[1]())
-	if model.loading || model.build == nil || requests.Load() != 4 {
-		t.Fatalf("retry did not load the build: loading=%v, requests=%d", model.loading, requests.Load())
+	if model.loading || model.build == nil || requests.Load() != 6 {
+		t.Fatalf("retry did not load the build: loading=%v, requests=%d (want 4 core + 2 one-time graph probes)", model.loading, requests.Load())
 	}
 }

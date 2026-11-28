@@ -133,7 +133,8 @@ proof runs hit:
   page chrome. The job page drops every key while it is loading, and its
   `Health Score` header can render before loading finishes. A breadcrumb
   alone identifies the destination, not readiness. The job page is ready only when
-  build boxes are drawn: `$J wait RUN '│ #[0-9]+ │'`. Folder pages are ready
+  its framed builds pane is drawn: `$J wait RUN '\[1\] builds'` (plus a build row
+  like `#[0-9]+` or a stage name when runs exist). Folder pages are ready
   at `N items`. If classification finds an unsupported kind, wait for
   `Navigation to ... is not supported` and the configured `Back returns` hint
   instead of build boxes. Back returns normally; Forward reopens that page.
@@ -146,7 +147,7 @@ The canonical "open a job" sequence:
 ```bash
 $J keys RUN C-p && $J wait RUN 'Global Search' && $J keys RUN C-r && $J wait RUN 'Global Search' \
   && $J type RUN mobile-app && $J keys RUN Enter && $J wait RUN '‣ .*mobile-app' \
-  && $J keys RUN Enter && $J crumb RUN 'Frontend.*mobile-app' && $J wait RUN '│ #[0-9]+ │'
+  && $J keys RUN Enter && $J crumb RUN 'Frontend.*mobile-app' && $J wait RUN '\[1\] builds' && $J wait RUN 'Checkout'
 ```
 
 Stable handles to wait on:
@@ -170,10 +171,19 @@ active dialogs and text-input modes can intercept global keys):
 - **Global:** `ctrl+p` search, `b` back, `]` forward, `m` My Runs,
   `f` search Favorites, `S` (Shift+S) change search scope in the picker,
   `ctrl+s` server, `ctrl+t` theme, `?` help, `ctrl+c` quit
-- **Job:** `enter` build, `L` log, `ctrl+b` trigger, `r` replay, `x` cancel,
-  `F` favorite, `B`/`S` builds/stages pane
-- **Build:** `h`/`l` stage, `ctrl+l` step log, `L` full log, `p` params,
-  `d`/`D` artifacts, `ctrl+j` job
+- **Job:** `1`/`2` (or `B`/`S`) focus `[1] builds` / `[2] stages` pane,
+  `tab`/`shift+tab` toggle panes, `esc` backs out from `[2] stages` (or clears
+  an applied filter), `/` filter builds (by ID, status, or stage), `enter` open
+  build (or open focused stage directly from `[2] stages`), `L` log, `ctrl+b`
+  trigger, `r` replay, `x` cancel, `n` copy node, `F` favorite
+- **Build:** `1`/`2`/`3` focus `[1] stages` / `[2] steps` / `[3] log` pane,
+  `tab`/`shift+tab` cycle all 3 panes, `j`/`k`/`up`/`down` move vertically
+  inside the active pane, `enter` drills down (`stages → steps → log`, or
+  retries a failed log), `esc` backs out (`zoom → log → prior pane → stages`),
+  `<`/`>` quick prev/next stage from any pane, `s`/`S` cycle log scope
+  (`full`/`stage`/`step`/`outside`), `F` follow live log, `L` toggle full/scoped
+  log, `z` zoom log, `\` toggle stages/steps side panel (while zoomed), `R` retry log, `/` search log, `w` wrap, `p` params, `n`
+  copy node, `d`/`D` artifacts, `ctrl+j` job
 
 The home view has **no job list**. The way into jobs and folders is global
 search (`C-p`) or Favorites/My Runs.

@@ -146,6 +146,55 @@ func (bv *BufferedViewport) YOffset() int {
 	return bv.viewport.YOffset()
 }
 
+// GotoBottom scrolls the underlying viewport to its bottom-most rendered line.
+func (bv *BufferedViewport) GotoBottom() {
+	bv.viewport.GotoBottom()
+}
+
+// AppendLines dynamically appends newly streamed styled lines to a growing log.
+// When the buffer window is already at the tail, new lines are appended in-memory
+// (trimming old front lines while following so RAM stays bounded). When the
+// viewer is reading an earlier window and follow is true, it returns
+// needsTailLoad=true so the caller can load the tail chunk from disk.
+func (bv *BufferedViewport) AppendLines(styledLines []string, follow bool) (needsTailLoad bool) {
+	if len(styledLines) == 0 {
+		return false
+	}
+	oldTotal := bv.buffer.TotalLines
+	newTotal := oldTotal + len(styledLines)
+	atTail := bv.buffer.To == oldTotal
+
+	bv.buffer.TotalLines = newTotal
+	if !atTail {
+		return follow
+	}
+
+	maxWindow := max(InitHiddenLines+bv.viewport.VisibleLineCount()+PageSize, PageSize*3)
+	if follow {
+		bv.rawLines = append(bv.rawLines, styledLines...)
+		bv.buffer.To = newTotal
+		if len(bv.rawLines) > maxWindow {
+			excess := len(bv.rawLines) - maxWindow
+			bv.rawLines = append([]string(nil), bv.rawLines[excess:]...)
+			bv.buffer.From += excess
+		}
+		bv.cursorLine = newTotal - 1
+		bv.updateCursorHighlight()
+		bv.viewport.GotoBottom()
+		return false
+	}
+
+	if room := maxWindow - len(bv.rawLines); room > 0 {
+		add := min(room, len(styledLines))
+		bv.rawLines = append(bv.rawLines, styledLines[:add]...)
+		bv.buffer.To += add
+		savedY := bv.viewport.YOffset()
+		bv.updateCursorHighlight()
+		bv.viewport.SetYOffset(savedY)
+	}
+	return false
+}
+
 // --- Buffer delegation methods ---
 
 func (bv *BufferedViewport) GetRange() (from, to int) {

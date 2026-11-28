@@ -11,6 +11,11 @@ import (
 	"github.com/atm1020/jenktui/src/ui/util"
 )
 
+type nodeCopier interface {
+	CopyNode() tea.Cmd
+	CopyNodeShortcut() string
+}
+
 func (a *App) openCommandPalette() tea.Cmd {
 	entry := func(action commandpalette.Action, title, aliases string, binding key.Binding) commandpalette.Entry {
 		return commandpalette.Entry{Action: action, Title: title, Aliases: aliases, Shortcut: binding.Help().Key}
@@ -22,8 +27,16 @@ func (a *App) openCommandPalette() tea.Cmd {
 		entry(commandpalette.SwitchServer, "Switch Server", "change jenkins connection", a.keyMap.ServerSelector),
 		entry(commandpalette.ChangeTheme, "Change Theme", "appearance colors", a.keyMap.ThemeSelector),
 		{Action: commandpalette.NotificationStyle, Title: "Notification Style", Aliases: "notifications desktop sound bell settings"},
-		entry(commandpalette.Help, "Show Help", "keybindings shortcuts", a.keyMap.Help),
 	}
+	if copier, ok := a.router.CurrentView().(nodeCopier); ok {
+		entries = append(entries, commandpalette.Entry{
+			Action:   commandpalette.CopyNode,
+			Title:    "Copy Node",
+			Aliases:  "executor agent pod host clipboard",
+			Shortcut: copier.CopyNodeShortcut(),
+		})
+	}
+	entries = append(entries, entry(commandpalette.Help, "Show Help", "keybindings shortcuts", a.keyMap.Help))
 	dialog := commandpalette.New(entries, a.wWidth, a.wHeight, a.ctx.Config.KeyMapConfig.Dialog.CommandPalette)
 	return a.handleOpenDialog(util.OpenDialogMsg{Dialog: dialog})
 }
@@ -55,6 +68,14 @@ func (a *App) runAppAction(action commandpalette.Action) tea.Cmd {
 	case commandpalette.Favorites:
 		dialog := globalsearch.NewFavoritesDialog(a.ctx, a.wWidth, a.wHeight)
 		return a.handleOpenDialog(util.OpenDialogMsg{Dialog: dialog})
+	case commandpalette.CopyNode:
+		if copier, ok := a.router.CurrentView().(nodeCopier); ok {
+			return copier.CopyNode()
+		}
+		return util.CmdHandler(util.FooterNotiMsg{
+			Message: "Open a job or build to copy its node",
+			Type:    util.NotiWarning,
+		})
 	case commandpalette.Help:
 		return a.setHelpLevel(HelpFull)
 	}
