@@ -63,8 +63,9 @@ Steps:
 - **Scoped data.**
   - On Local B, open `mobile-app` (the canonical sequence), press `F`, then
     `f`, and wait for `$J wait RUN '1 item'`.
-  - Run `$J keys RUN C-s`, wait for `Select Jenkins server`, then
-    `$J keys RUN k Enter`, then `f`, and wait for
+  - Close the Favorites dialog with `$J keys RUN C-c` (modal dialogs swallow
+    `C-s`), then run `$J keys RUN C-s`, wait for `Select Jenkins server`, then
+    `$J keys RUN Enter`, then `f`, and wait for
     `$J wait RUN 'No saved favorites'`.
   - Run `$J db RUN 'select server_id,name from favorites'`. The only row
     is `local-b`.

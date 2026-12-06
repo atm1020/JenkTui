@@ -18,16 +18,18 @@ is saved to config. `?` expands any page's footer into its full key list.
   closes; `ctrl+c` cancels the preview and restores the original theme.
 - `theme-persist`: the choice is written to `config.json` `theme`.
 - `help-toggle`: `?` expands the footer to the page's full binding list
-  (on a build page: `h prev stage`, `ctrl+l open step log`,
-  `d choose artifacts`, `x cancel build`, and so on). `?` again collapses
-  it. While expanded, `ctrl+g` switches between local and global help.
+  (on a build page: `< prev stage`, `L toggle full log`, `s log scope`,
+  `z zoom log`, `d choose artifacts`, `x cancel build`, and so on). `?` again
+  collapses it. While expanded, `ctrl+g` toggles between local help (with
+  `ctrl+g more` / `P commands` hints) and full merged local+global help.
 
 ## How to get to it (user POV)
 
-- Home: app start (single server), or after picking a server. `b` returns
-  there only within 3 steps of history.
-- Theme: `ctrl+t` from any page.
-- Help: `?` on any page.
+- Home: app start (single server, or multi-server with a matching `last_server_id`),
+  or after picking a server. `b` returns there only within 3 steps of history
+  (crumb shows `home` at startup and `Home` after returning via `b`).
+- Theme: `ctrl+t` from any page (when no dialog is open or capturing text).
+- Help: `?` on any page (when no dialog is open or capturing text).
 
 ## Driving it with jt
 
@@ -55,7 +57,7 @@ Steps:
     palette escapes on the same home surface, not only the whole-screen
     md5 (dialog/selection changes also alter that hash).
 - **Help.**
-  - On any page, run `$J keys RUN '?' && $J wait RUN 'more|open step log|toggle'`,
+  - On any page, run `$J keys RUN '?' && $J wait RUN 'ctrl\+g more|toggle full log|zoom log'`,
     then `$J snap RUN help`.
   - Run `$J keys RUN C-g` and snap the global help tier, then run
     `$J keys RUN '?'` to collapse it.

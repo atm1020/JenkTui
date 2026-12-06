@@ -249,9 +249,10 @@ return (1..5).collect { "release-1.4.${6 - it}" }`,
 					boolParam("SKIP_TESTS", false, "Skip the verification stage"),
 				}, `
 pipeline {
-    agent any
+    agent none
     stages {
         stage('Plan') {
+            agent any
             steps {
                 echo "Release type: ${params.RELEASE_TYPE}"
                 echo "Target env:   ${params.TARGET_ENV}"
@@ -262,6 +263,7 @@ pipeline {
         }
         stage('Verify') {
             when { expression { !params.SKIP_TESTS } }
+            agent any
             steps {
                 echo 'Running release verification...'
                 sh 'sleep 3'
@@ -300,6 +302,7 @@ pipeline {
             }
         }
         stage('Release') {
+            agent any
             steps {
                 echo "Releasing to ${params.TARGET_ENV}..."
                 sh 'sleep 2'
