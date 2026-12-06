@@ -76,4 +76,9 @@ func TestCopyNotificationIncludesNodeNameAndTruncatesLongPods(t *testing.T) {
 		!strings.Contains(podNoti.Message, "…") || !strings.HasSuffix(podNoti.Message, "x7k9p") {
 		t.Fatalf("long pod notification = %#v", podNoti)
 	}
+
+	injected := CopyNotification("linux-\x1b[31m1\x1b[0m\x07\n")
+	if injected.Message != "Copied node: linux-1" {
+		t.Fatalf("injected notification = %q, want %q", injected.Message, "Copied node: linux-1")
+	}
 }
