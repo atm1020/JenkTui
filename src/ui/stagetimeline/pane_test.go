@@ -233,3 +233,23 @@ func TestPaneBottomBorderShowsFocusedStageNode(t *testing.T) {
 		t.Fatalf("narrow bottom border should preserve pod suffix via middle truncation: %q", botNarrow)
 	}
 }
+
+func TestPaneZoomedNoteInTopBorder(t *testing.T) {
+	base := int64(1_700_000_000_000)
+	run := &gojenkins.PipelineRun{
+		ID: "21", Name: "#21", Status: "SUCCESS", StartTime: base, EndTime: base + 5_000, Duration: 5_000,
+		Stages: []gojenkins.PipelineNode{{ID: "1", Name: "Build", Status: "SUCCESS", StartTime: base, Duration: 5000}},
+	}
+	g := stagegraph.FromWFAPI(*run)
+	nav := NavigableStages(stagegraph.Flatten(g))
+	state := PanelState{
+		Title: "[1] stages", Run: run, Graph: g, NavStages: nav,
+		FocusedIdx: 0, Active: true, Zoomed: true,
+	}
+	p := NewPane(100, 20)
+	plain := ansi.Strip(p.Render(state))
+	topBorder := strings.Split(plain, "\n")[0]
+	if !strings.Contains(topBorder, "#21 · 1 passed · zoomed") {
+		t.Fatalf("zoomed stages top border = %q, want zoomed note", topBorder)
+	}
+}

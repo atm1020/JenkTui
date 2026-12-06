@@ -32,11 +32,15 @@ func (m *Model) stagesPanelState() stagetimeline.PanelState {
 		NavStages:       m.navigableStages(),
 		FocusedIdx:      m.focusedStageIdx,
 		Active:          m.activePane == paneStages,
+		Zoomed:          m.stagesZoomed,
 		CopyNodeKeyHint: copyNodeKey,
 	}
 }
 
 func (m *Model) stagesPanelHeight() int {
+	if m.stagesZoomed {
+		return max(3, m.wHeight)
+	}
 	width := max(4, m.wWidth)
 	maxInnerH := timelineMaxHeight
 	if m.wHeight > 0 {

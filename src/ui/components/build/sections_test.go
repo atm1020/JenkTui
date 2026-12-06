@@ -16,6 +16,9 @@ import (
 // cache. Every cached view must match it byte for byte.
 func directView(m *Model) string {
 	header := m.spinnerModel.View()
+	if m.stagesZoomed {
+		return lipgloss.Place(m.wWidth, m.wHeight, lipgloss.Left, lipgloss.Top, m.renderStagesPanel())
+	}
 	if m.logPane != nil && m.logPane.zoomed {
 		return lipgloss.Place(m.wWidth, m.wHeight, lipgloss.Left, lipgloss.Top, m.renderLogPanel(header))
 	}
@@ -218,4 +221,17 @@ func TestRunningStageBoxShowsMovingPulse(t *testing.T) {
 	if nextPulse == firstPulse || !strings.Contains(nextStage, nextPulse) {
 		t.Fatal("animation frame did not advance the stage pulse")
 	}
+}
+
+func TestZoomedStagesMatchesDirectRender(t *testing.T) {
+	page, _ := newAnimationPage()
+	t.Cleanup(func() { _ = page.CleanUp() })
+
+	_, _ = page.Update(tea.KeyPressMsg{Code: 'z', Text: "z"})
+	if !page.stagesZoomed {
+		t.Fatal("expected z on stages pane to enter zoomed stages mode")
+	}
+	assertViewMatchesDirect(t, page, "zoomed stages initial")
+	_, _ = page.Update(page.clock.Frame())
+	assertViewMatchesDirect(t, page, "zoomed stages next frame")
 }

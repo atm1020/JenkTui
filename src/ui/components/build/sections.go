@@ -54,6 +54,20 @@ func (m *Model) renderSections() string {
 	header := m.spinnerModel.View()
 	frames := len(m.spinnerModel.Spinner.Frames)
 
+	if m.stagesZoomed {
+		flowKey := spinnerKey{sectionKey: key}
+		if pb := m.pulseBar(); pb != nil {
+			if m.hasRunningStage() {
+				flowKey.spinner = pb.View()
+			}
+			m.sections.flow.Keep = pb.Frames()
+		}
+		flow := m.sections.flow.Get(flowKey, func() block.Block {
+			return block.Measure(m.renderStagesPanel())
+		})
+		return block.Place(m.wWidth, m.wHeight, lipgloss.Left, lipgloss.Top, flow).String()
+	}
+
 	if m.logPane != nil && m.logPane.zoomed {
 		logW, sideW := m.zoomedPaneWidths()
 		var content block.Block

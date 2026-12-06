@@ -26,6 +26,7 @@ type PanelState struct {
 	NavStages       []stagegraph.StageNode
 	FocusedIdx      int
 	Active          bool
+	Zoomed          bool
 	Loading         bool
 	LoadingSpinner  string
 	PulseView       string
@@ -162,9 +163,17 @@ func (p *Pane) FrameOpts(state PanelState) block.FrameOpts {
 		title = "stages"
 	}
 	iw, _ := p.InnerSize()
+	note := RunNote(state.Run, state.NavStages, state.QueuedRunID)
+	if state.Zoomed {
+		if note != "" {
+			note += " · zoomed"
+		} else {
+			note = "zoomed"
+		}
+	}
 	return block.FrameOpts{
 		Title:       title,
-		Note:        RunNote(state.Run, state.NavStages, state.QueuedRunID),
+		Note:        note,
 		Right:       RunRightReadout(state.Run),
 		BottomRight: StageNodeReadout(state.NavStages, state.FocusedIdx, state.CopyNodeKeyHint, iw),
 		Width:       p.width,

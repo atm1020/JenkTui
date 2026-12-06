@@ -86,8 +86,11 @@ right (with instant stage/step jumping, 4 log scopes cycled via `s`/`S` —
   3 panes). `j`/`k`/`↑`/`↓` move vertically inside whichever pane is focused
   (in `[1] stages`, moving the focus marker `▸` skips empty Declarative parallel
   wrapper headings and jumps the inline log to that stage; `<`/`>` also hop
-  prev/next stage from any pane). `Enter` drills down (`stages → steps → log`)
-  and `Esc` backs out (`zoom → log → prior pane → stages`).
+  prev/next stage from any pane). `z` on `[1] stages` toggles full-screen zoomed
+  stages mode (`zoomed` in the top border); while zoomed, `j`/`k` navigate
+  stages, `Enter` unzooms and focuses `[3] log`, and `z` or `Esc` unzooms back
+  to the 3-pane view (`1`/`2`/`3` and `Tab`/`Shift+Tab` also unzoom). `Enter`
+  drills down (`stages → steps → log`) and `Esc` backs out (`zoom → log → prior pane → stages`).
 - `build-inline-log`: the right-hand `[3] log` pane supports 4 scopes cycled via
   `s`/`S`: `full` (with stage/step jumping), `stage` (cleanly de-interleaved
   across parallel branches via `/logText/progressiveHtml`), `step`, and
@@ -238,6 +241,13 @@ Steps:
     again to focus the step log; confirm the inline log shows Dependencies
     output (`Installing pods/gradle deps...`), never Checkout's. Return focus
     with `Escape` or `2`. This guards #119.
+- **Zoom stages & focus log with Enter.**
+  - From `[1] stages`, press `z` to zoom the stages view full-screen
+    (`$J wait RUN '\[1\] stages.*zoomed'`), navigate to another stage with `j`,
+    and press `Enter` to unzoom and focus `[3] log` (`$J wait RUN 'Build #<N>'`
+    and `[3] log` active). Verify `z` and `Escape` from zoomed stages also
+    unzoom back to `[1] stages`, and pressing `z` on `[2] steps` does not zoom
+    and shows a footer notification (`Zoom is not available for the steps pane`).
 - **Full log toggle & zoom from the build page.**
   - Run `$J keys RUN L && $J crumb RUN '<N>.*console' && $J wait RUN 'Loaded:'`
     to focus Full Console log inline, then `z` to zoom full-screen (`zoomed`)

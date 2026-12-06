@@ -96,7 +96,8 @@ func TestZoomedLogSidebarToggleFocusAndReset(t *testing.T) {
 		t.Fatal("sidebar should not open when log is not zoomed")
 	}
 
-	// Zoom log with 'z': sidebar defaults to closed.
+	// Focus log pane, then zoom log with 'z': sidebar defaults to closed.
+	_, _ = m.Update(tea.KeyPressMsg{Code: '3', Text: "3"})
 	_, _ = m.Update(tea.KeyPressMsg{Code: 'z', Text: "z"})
 	if !m.logPane.zoomed {
 		t.Fatal("expected zoomed log mode")

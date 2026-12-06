@@ -178,12 +178,14 @@ active dialogs and text-input modes can intercept global keys):
   trigger, `r` replay, `x` cancel, `n` copy node, `F` favorite
 - **Build:** `1`/`2`/`3` focus `[1] stages` / `[2] steps` / `[3] log` pane,
   `tab`/`shift+tab` cycle all 3 panes, `j`/`k`/`up`/`down` move vertically
-  inside the active pane, `enter` drills down (`stages → steps → log`, or
-  retries a failed log), `esc` backs out (`zoom → log → prior pane → stages`),
-  `<`/`>` quick prev/next stage from any pane, `s`/`S` cycle log scope
-  (`full`/`stage`/`step`/`outside`), `F` follow live log, `L` toggle full/scoped
-  log, `z` zoom log, `\` toggle stages/steps side panel (while zoomed), `R` retry log, `/` search log, `w` wrap, `p` params, `n`
-  copy node, `d`/`D` artifacts, `ctrl+j` job
+  inside the active pane, `enter` drills down (`stages → steps → log`, or from
+  zoomed stages unzooms and focuses `[3] log`, or retries a failed log), `esc`
+  backs out (`zoom → log → prior pane → stages`), `<`/`>` quick prev/next stage
+  from any pane, `s`/`S` cycle log scope (`full`/`stage`/`step`/`outside`), `F`
+  follow live log, `L` toggle full/scoped log, `z` zoom focused pane (`[1] stages`
+  when stages is focused, `[3] log` when log is focused; notifies on `[2] steps`), `\` toggle
+  stages/steps side panel (while log is zoomed), `R` retry log, `/` search log,
+  `w` wrap, `p` params, `n` copy node, `d`/`D` artifacts, `ctrl+j` job
 
 The home view has **no job list**. The way into jobs and folders is global
 search (`C-p`) or Favorites/My Runs.

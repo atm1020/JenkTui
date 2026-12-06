@@ -396,15 +396,27 @@ func TestInlineLogFocusSwitchSearchCaptureAndNewModelForLog(t *testing.T) {
 		t.Fatalf("Shift+Tab from steps: pane=%v, want paneStages", m.activePane)
 	}
 
+	// 'z' from stages zooms the stages view; 'z' again unzooms back to 3-pane stages.
+	_, _ = m.Update(tea.KeyPressMsg{Code: 'z', Text: "z"})
+	if !m.stagesZoomed || m.logPane.zoomed || m.activePane != paneStages {
+		t.Fatalf("z from stages: stagesZoomed=%v logZoomed=%v pane=%v, want true/false/paneStages",
+			m.stagesZoomed, m.logPane.zoomed, m.activePane)
+	}
+	_, _ = m.Update(tea.KeyPressMsg{Code: 'z', Text: "z"})
+	if m.stagesZoomed || m.activePane != paneStages {
+		t.Fatalf("unzoom stages with z: stagesZoomed=%v pane=%v, want false/paneStages", m.stagesZoomed, m.activePane)
+	}
+
 	// Direct numeric pane jumps ('1'/'2'/'3'), including unzooming from zoomed log.
+	_, _ = m.Update(tea.KeyPressMsg{Code: '3', Text: "3"})
 	_, _ = m.Update(tea.KeyPressMsg{Code: 'z', Text: "z"})
 	if !m.logPane.zoomed || m.activePane != paneLog {
-		t.Fatal("z from stages did not zoom log")
+		t.Fatal("z from log did not zoom log")
 	}
-	// Pressing z again returns to the pre-zoom pane (stages).
+	// Pressing z again returns to the pre-zoom pane (log).
 	_, _ = m.Update(tea.KeyPressMsg{Code: 'z', Text: "z"})
-	if m.logPane.zoomed || m.activePane != paneStages {
-		t.Fatalf("unzoom with z: zoomed=%v pane=%v, want false/paneStages", m.logPane.zoomed, m.activePane)
+	if m.logPane.zoomed || m.activePane != paneLog {
+		t.Fatalf("unzoom with z: zoomed=%v pane=%v, want false/paneLog", m.logPane.zoomed, m.activePane)
 	}
 	// Zoom again and jump straight to Steps with '2'.
 	_, _ = m.Update(tea.KeyPressMsg{Code: 'z', Text: "z"})

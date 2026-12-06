@@ -81,6 +81,7 @@ type Model struct {
 	activePane     buildPane
 	lastNonLogPane buildPane
 	preZoomPane    buildPane
+	stagesZoomed   bool
 	startInFullLog bool
 
 	loading  bool
@@ -297,7 +298,11 @@ func (m *Model) KeyMap() help.KeyMap {
 			sidebarOpen: m.isLogSidebarOpen(),
 		}
 	}
-	return &paneKeyMap{km: m.keyMap, pane: m.activePane}
+	return &paneKeyMap{
+		km:     m.keyMap,
+		pane:   m.activePane,
+		zoomed: m.stagesZoomed && m.activePane == paneStages,
+	}
 }
 
 // IsCapturingInput reports whether the inline log viewer is actively capturing
@@ -815,7 +820,7 @@ func (m *Model) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 	case key.Matches(msg, m.keyMap.PrevPane):
 		return m.cyclePane(-1)
 	case key.Matches(msg, m.keyMap.ZoomLog):
-		return m.toggleZoomLog()
+		return m.toggleZoom()
 	case key.Matches(msg, m.keyMap.ToggleLogSidebar):
 		return m.toggleLogSidebar()
 	case key.Matches(msg, m.keyMap.OpenFullLog):
@@ -851,20 +856,27 @@ func (m *Model) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (m *Model) focusPane(target buildPane) tea.Cmd {
-	wasZoomed := m.logPane != nil && m.logPane.zoomed
+	wasLogZoomed := m.logPane != nil && m.logPane.zoomed
+	wasStagesZoomed := m.stagesZoomed
+	if wasStagesZoomed {
+		m.stagesZoomed = false
+	}
 	if target != paneLog && target != paneLogSidebar {
 		m.lastNonLogPane = target
-		if wasZoomed {
+		if wasLogZoomed {
 			m.logPane.zoomed = false
 			m.closeLogSidebarState()
 		}
 	} else if target == paneLog && m.activePane != paneLog && m.activePane != paneLogSidebar {
 		m.lastNonLogPane = m.activePane
 	}
-	changed := m.activePane != target || (wasZoomed && target != paneLog && target != paneLogSidebar)
+	changed := m.activePane != target || wasStagesZoomed || (wasLogZoomed && target != paneLog && target != paneLogSidebar)
 	m.activePane = target
 	m.syncPaneFocus()
 	m.syncPaneSizes()
+	if wasStagesZoomed {
+		m.ensureFocusedStageVisible()
+	}
 	if changed {
 		return m.UpdateFooter()
 	}
@@ -883,6 +895,55 @@ func (m *Model) cyclePane(delta int) tea.Cmd {
 	return m.focusPane(next)
 }
 
+func (m *Model) toggleZoom() tea.Cmd {
+	if m.stagesZoomed {
+		return m.unzoomStages()
+	}
+	if m.logPane != nil && m.logPane.zoomed {
+		return m.unzoomLog()
+	}
+	switch m.activePane {
+	case paneStages:
+		return m.zoomStages()
+	case paneSteps:
+		return util.CmdHandler(util.FooterNotiMsg{
+			Message: "Zoom is not available for the steps pane",
+			Type:    util.NotiInfo,
+		})
+	default:
+		return m.toggleZoomLog()
+	}
+}
+
+func (m *Model) zoomStages() tea.Cmd {
+	if m.stagesZoomed {
+		return nil
+	}
+	if m.logPane != nil && m.logPane.zoomed {
+		m.logPane.zoomed = false
+		m.closeLogSidebarState()
+	}
+	m.stagesZoomed = true
+	m.activePane = paneStages
+	m.lastNonLogPane = paneStages
+	m.syncPaneFocus()
+	m.syncPaneSizes()
+	m.ensureFocusedStageVisible()
+	return m.UpdateFooter()
+}
+
+func (m *Model) unzoomStages() tea.Cmd {
+	if !m.stagesZoomed {
+		return nil
+	}
+	m.stagesZoomed = false
+	m.activePane = paneStages
+	m.syncPaneFocus()
+	m.syncPaneSizes()
+	m.ensureFocusedStageVisible()
+	return m.UpdateFooter()
+}
+
 func (m *Model) toggleZoomLog() tea.Cmd {
 	if m.logPane == nil {
 		return nil
@@ -890,6 +951,7 @@ func (m *Model) toggleZoomLog() tea.Cmd {
 	if m.logPane.zoomed {
 		return m.unzoomLog()
 	}
+	m.stagesZoomed = false
 	m.preZoomPane = m.activePane
 	if m.activePane != paneLog {
 		m.lastNonLogPane = m.activePane
@@ -1024,6 +1086,9 @@ func (m *Model) handleKeyPressMsgLogPane(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (m *Model) handleKeyPressMsgStagesPane(msg tea.KeyPressMsg) tea.Cmd {
+	if key.Matches(msg, m.keyMap.BackPane) && m.stagesZoomed {
+		return m.unzoomStages()
+	}
 	if cmd, handled := m.handleLogBridgeKeys(msg); handled {
 		return cmd
 	}
@@ -1037,6 +1102,9 @@ func (m *Model) handleKeyPressMsgStagesPane(msg tea.KeyPressMsg) tea.Cmd {
 	case key.Matches(msg, m.keyMap.Up):
 		return m.stepStage(-1)
 	case key.Matches(msg, m.keyMap.Select):
+		if m.stagesZoomed {
+			return m.focusPane(paneLog)
+		}
 		if m.stageDetailsStale() {
 			return m.handleStaleDetailsGuard()
 		}
@@ -1691,6 +1759,10 @@ func (m *Model) zoomedPaneWidths() (logW, sideW int) {
 }
 
 func (m *Model) syncPaneSizes() {
+	if m.stagesZoomed {
+		m.syncStagesPaneSize()
+		return
+	}
 	if m.logPane != nil && m.logPane.zoomed {
 		logW, sideW := m.zoomedPaneWidths()
 		if logW > 0 {

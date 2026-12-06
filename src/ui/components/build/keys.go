@@ -188,10 +188,11 @@ func UserKeyMap(conf context.BuildKeyMapConfig) *KeyMap {
 }
 
 // paneKeyMap tailors the footer help descriptions to the currently focused
-// non-log pane (stages or steps) so the visible hints match what Enter/Esc do.
+// non-log pane (stages or steps) so the visible hints match what Enter/Esc/z do.
 type paneKeyMap struct {
-	km   *KeyMap
-	pane buildPane
+	km     *KeyMap
+	pane   buildPane
+	zoomed bool
 }
 
 func (p *paneKeyMap) ShortHelp() []key.Binding {
@@ -199,22 +200,34 @@ func (p *paneKeyMap) ShortHelp() []key.Binding {
 		return nil
 	}
 	selectDesc := "open steps"
-	if p.pane == paneSteps {
+	zoomDesc := "zoom stages"
+	switch {
+	case p.pane == paneSteps:
 		selectDesc = "focus step log"
+	case p.zoomed:
+		selectDesc = "focus log"
+		zoomDesc = "unzoom"
 	}
 	selectBinding := withHelpDesc(p.km.Select, selectDesc)
 	panesBinding := combinedPanesHelp(p.km)
 
 	out := []key.Binding{p.km.Up, p.km.Down, selectBinding}
-	if p.pane == paneSteps {
+	switch {
+	case p.pane == paneSteps:
 		out = append(out, withHelpDesc(p.km.BackPane, "stages"))
+	case p.zoomed:
+		out = append(out, withHelpDesc(p.km.BackPane, "unzoom"))
 	}
 	out = append(out,
 		panesBinding,
 		p.km.NextPane,
 		p.km.CycleLogScope,
 		p.km.FollowLog,
-		p.km.ZoomLog,
+	)
+	if p.pane != paneSteps {
+		out = append(out, withHelpDesc(p.km.ZoomLog, zoomDesc))
+	}
+	out = append(out,
 		p.km.OpenFullLog,
 		p.km.ShowParams,
 		p.km.CopyNode,
@@ -232,20 +245,34 @@ func (p *paneKeyMap) FullHelp() [][]key.Binding {
 		return nil
 	}
 	selectDesc := "open steps"
-	if p.pane == paneSteps {
+	zoomDesc := "zoom stages"
+	switch {
+	case p.pane == paneSteps:
 		selectDesc = "focus step log"
+	case p.zoomed:
+		selectDesc = "focus log"
+		zoomDesc = "unzoom"
 	}
 	selectBinding := withHelpDesc(p.km.Select, selectDesc)
 	navGroup := []key.Binding{p.km.Up, p.km.Down, selectBinding}
-	if p.pane == paneSteps {
+	switch {
+	case p.pane == paneSteps:
 		navGroup = append(navGroup, withHelpDesc(p.km.BackPane, "stages"))
+	case p.zoomed:
+		navGroup = append(navGroup, withHelpDesc(p.km.BackPane, "unzoom"))
 	}
 	navGroup = append(navGroup, p.km.PrevStage, p.km.NextStage)
+
+	logGroup := []key.Binding{p.km.CycleLogScope, p.km.PrevLogScope, p.km.FollowLog, p.km.OpenFullLog}
+	if p.pane != paneSteps {
+		logGroup = append(logGroup, withHelpDesc(p.km.ZoomLog, zoomDesc))
+	}
+	logGroup = append(logGroup, p.km.RetryLog)
 
 	return [][]key.Binding{
 		{p.km.FocusStages, p.km.FocusSteps, p.km.FocusLog, p.km.NextPane, p.km.PrevPane},
 		navGroup,
-		{p.km.CycleLogScope, p.km.PrevLogScope, p.km.FollowLog, p.km.OpenFullLog, p.km.ZoomLog, p.km.RetryLog},
+		logGroup,
 		{p.km.DownloadArtifacts, p.km.DownloadAllArtifacts, p.km.CopyNode},
 		{p.km.OpenJob, p.km.Replay, p.km.ShowParams},
 		{p.km.TriggerBuild, p.km.CancelBuild},

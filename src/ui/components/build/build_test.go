@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,6 +27,7 @@ import (
 	"github.com/atm1020/jenktui/src/ui/styles"
 	"github.com/atm1020/jenktui/src/ui/util"
 
+	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"github.com/atm1020/gojenkins"
 	"github.com/charmbracelet/x/ansi"
@@ -829,4 +831,129 @@ func TestBuildInfoStylesStatusSemantically(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStagesZoomNavigateEnterFocusesLogAndUnzoomPaths(t *testing.T) {
+	cfg := config.GetDefaultConfig()
+	stages := make([]gojenkins.PipelineNode, 0, 18)
+	base := int64(1_700_000_000_000)
+	for i := range 18 {
+		stages = append(stages, gojenkins.PipelineNode{
+			ID:        strconv.Itoa(i + 1),
+			Name:      "Stage " + strconv.Itoa(i+1),
+			Status:    "SUCCESS",
+			StartTime: base + int64(i)*1000,
+			Duration:  1000,
+		})
+	}
+	run := gojenkins.PipelineRun{
+		ID:        "55",
+		Name:      "#55",
+		Status:    "SUCCESS",
+		StartTime: base,
+		EndTime:   base + 18_000,
+		Duration:  18_000,
+		Stages:    stages,
+	}
+	m := NewModel(&appcontext.ProgramContext{Config: cfg}, run, 120, 36)
+	m.loading = false
+	m.rebuildStageGraph("", false)
+	m.syncPaneSizes()
+
+	compactH := m.stagesPane.Height()
+	if compactH >= m.wHeight {
+		t.Fatalf("expected compact stages panel height (%d) < total height (%d)", compactH, m.wHeight)
+	}
+
+	// Unzoomed stages KeyMap advertises zoom stages.
+	if got := m.KeyMap().ShortHelp(); !hasHelp(got, "z", "zoom stages") {
+		t.Fatalf("unzoomed stages ShortHelp missing 'z zoom stages': %+v", got)
+	}
+
+	// Press 'z' on stages pane -> stages zooms full-screen and hides build info / steps / log.
+	_, _ = m.Update(tea.KeyPressMsg{Code: 'z', Text: "z"})
+	if !m.stagesZoomed || m.logPane.zoomed || m.activePane != paneStages {
+		t.Fatalf("after z on stages: stagesZoomed=%v logZoomed=%v pane=%v", m.stagesZoomed, m.logPane.zoomed, m.activePane)
+	}
+	if m.stagesPane.Height() != m.wHeight {
+		t.Fatalf("zoomed stagesPane.Height() = %d, want %d", m.stagesPane.Height(), m.wHeight)
+	}
+	zoomedView := ansi.Strip(m.View())
+	if !strings.Contains(zoomedView, "zoomed") {
+		t.Fatalf("zoomed stages view missing 'zoomed' indicator:\n%s", zoomedView)
+	}
+	if strings.Contains(zoomedView, "Build #55") {
+		t.Fatalf("zoomed stages view should hide build summary bar:\n%s", zoomedView)
+	}
+	if got := m.KeyMap().ShortHelp(); !hasHelp(got, "enter", "focus log") || !hasHelp(got, "z", "unzoom") || !hasHelp(got, "esc", "unzoom") {
+		t.Fatalf("zoomed stages ShortHelp missing expected hints: %+v", got)
+	}
+
+	// Navigating stages while zoomed stays zoomed and updates focused stage.
+	_, _ = m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	if !m.stagesZoomed || m.focusedStageIdx != 1 {
+		t.Fatalf("j in zoomed stages: stagesZoomed=%v focusedStageIdx=%d, want true/1", m.stagesZoomed, m.focusedStageIdx)
+	}
+
+	// Pressing Enter in zoomed stages unzooms and focuses the log pane.
+	_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.stagesZoomed || m.logPane.zoomed || m.activePane != paneLog {
+		t.Fatalf("Enter in zoomed stages: stagesZoomed=%v logZoomed=%v pane=%v, want false/false/paneLog",
+			m.stagesZoomed, m.logPane.zoomed, m.activePane)
+	}
+	if m.lastNonLogPane != paneStages {
+		t.Fatalf("lastNonLogPane after Enter from zoomed stages = %v, want paneStages", m.lastNonLogPane)
+	}
+	if m.stagesPane.Height() != compactH {
+		t.Fatalf("stagesPane.Height() after unzoom = %d, want %d", m.stagesPane.Height(), compactH)
+	}
+
+	// Esc from log returns to stages; re-zooming stages and pressing Esc unzooms back to stages.
+	_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.activePane != paneStages {
+		t.Fatalf("Esc from log: pane=%v, want paneStages", m.activePane)
+	}
+	_, _ = m.Update(tea.KeyPressMsg{Code: 'z', Text: "z"})
+	if !m.stagesZoomed {
+		t.Fatal("second z on stages did not zoom stages")
+	}
+	_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.stagesZoomed || m.activePane != paneStages {
+		t.Fatalf("Esc in zoomed stages: stagesZoomed=%v pane=%v, want false/paneStages", m.stagesZoomed, m.activePane)
+	}
+
+	// Resizing while zoomed keeps stages full-screen; Tab unzooms and advances to steps.
+	_, _ = m.Update(tea.KeyPressMsg{Code: 'z', Text: "z"})
+	_, _ = m.Update(tea.WindowSizeMsg{Width: 140, Height: 44})
+	if m.stagesPane.Height() != 44 {
+		t.Fatalf("resized zoomed stagesPane.Height() = %d, want 44", m.stagesPane.Height())
+	}
+	_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if m.stagesZoomed || m.activePane != paneSteps {
+		t.Fatalf("Tab in zoomed stages: stagesZoomed=%v pane=%v, want false/paneSteps", m.stagesZoomed, m.activePane)
+	}
+
+	// Pressing 'z' on the steps pane does not zoom and emits a footer notice.
+	cmd := m.handleKeyPressMsg(tea.KeyPressMsg{Code: 'z', Text: "z"})
+	if m.stagesZoomed || m.logPane.zoomed || m.activePane != paneSteps {
+		t.Fatalf("z on steps should not zoom: stagesZoomed=%v logZoomed=%v pane=%v",
+			m.stagesZoomed, m.logPane.zoomed, m.activePane)
+	}
+	if cmd == nil {
+		t.Fatal("z on steps returned no notification command")
+	}
+	noti, ok := cmd().(util.FooterNotiMsg)
+	if !ok || noti.Type != util.NotiInfo || !strings.Contains(noti.Message, "steps") {
+		t.Fatalf("z on steps notice = %#v, want NotiInfo mentioning steps", cmd())
+	}
+}
+
+func hasHelp(bindings []key.Binding, keyText, desc string) bool {
+	for _, b := range bindings {
+		h := b.Help()
+		if h.Key == keyText && h.Desc == desc {
+			return true
+		}
+	}
+	return false
 }
