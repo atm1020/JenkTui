@@ -214,3 +214,26 @@ func TestTargetFromJob_CarriesURLNameAndKind(t *testing.T) {
 		t.Errorf("Name = %q, want %q", got.Name, "target")
 	}
 }
+
+func TestFormatCompactDuration(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		ms   int64
+		want string
+	}{
+		{-50, "0ms"},
+		{0, "0ms"},
+		{450, "450ms"},
+		{1000, "1s"},
+		{59_999, "59s"},
+		{60_000, "1m"},
+		{61_000, "1m 1s"},
+		{3_600_000, "1h"},
+		{3_900_000, "1h 5m"},
+	}
+	for _, tt := range tests {
+		if got := FormatCompactDuration(tt.ms); got != tt.want {
+			t.Errorf("FormatCompactDuration(%d) = %q, want %q", tt.ms, got, tt.want)
+		}
+	}
+}
