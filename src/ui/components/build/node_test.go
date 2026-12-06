@@ -8,10 +8,10 @@ import (
 	"github.com/atm1020/jenktui/src/config"
 	appcontext "github.com/atm1020/jenktui/src/context"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/nodeselector"
+	"github.com/atm1020/jenktui/src/ui/stagetimeline"
 	"github.com/atm1020/jenktui/src/ui/util"
 
 	"charm.land/bubbles/v2/key"
-	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/atm1020/gojenkins"
@@ -101,14 +101,11 @@ func TestDownloadedNodeIsAvailableToCopy(t *testing.T) {
 	cfg := config.GetDefaultConfig()
 	ctx := &appcontext.ProgramContext{Config: cfg}
 	copyKey := key.NewBinding(key.WithKeys("n"))
-	stageView := viewport.New()
-	stageView.SetWidth(80)
-	stageView.SetHeight(10)
 	model := &Model{
-		ctx:       ctx,
-		build:     &gojenkins.Build{Raw: &gojenkins.BuildResponse{}},
-		keyMap:    &KeyMap{CopyNode: copyKey},
-		stageView: &stageView,
+		ctx:        ctx,
+		build:      &gojenkins.Build{Raw: &gojenkins.BuildResponse{}},
+		keyMap:     &KeyMap{CopyNode: copyKey},
+		stagesPane: stagetimeline.NewPane(80, 12),
 		pipelineRun: gojenkins.PipelineRun{
 			Stages: []gojenkins.PipelineNode{{ID: "7", Name: "Build"}},
 		},
@@ -120,7 +117,7 @@ func TestDownloadedNodeIsAvailableToCopy(t *testing.T) {
 		ID: "7", Name: "Build", ExecNode: "linux-1",
 	}})
 
-	cmd := model.handleKeyPressMsgStageView(tea.KeyPressMsg{Code: 'n', Text: "n"})
+	cmd := model.handleKeyPressMsg(tea.KeyPressMsg{Code: 'n', Text: "n"})
 	batch, ok := cmd().(tea.BatchMsg)
 	if !ok || len(batch) != 2 {
 		t.Fatalf("copy node returned %T with %#v, want two-command BatchMsg", cmd(), cmd())
@@ -137,7 +134,7 @@ func TestHandleCopyNode(t *testing.T) {
 
 	t.Run("no nodes warns", func(t *testing.T) {
 		model := &Model{ctx: ctx, build: &gojenkins.Build{}, keyMap: &KeyMap{CopyNode: copyKey}}
-		cmd := model.handleKeyPressMsgStageView(tea.KeyPressMsg{Code: 'n', Text: "n"})
+		cmd := model.handleKeyPressMsg(tea.KeyPressMsg{Code: 'n', Text: "n"})
 		if cmd == nil {
 			t.Fatal("copy node returned nil command")
 		}
@@ -155,7 +152,7 @@ func TestHandleCopyNode(t *testing.T) {
 			ctx: ctx, build: &gojenkins.Build{}, keyMap: &KeyMap{CopyNode: copyKey},
 			pipelineRun: gojenkins.PipelineRun{Stages: []gojenkins.PipelineNode{{Name: "Build", ExecNode: "linux-1"}}},
 		}
-		cmd := model.handleKeyPressMsgStageView(tea.KeyPressMsg{Code: 'n', Text: "n"})
+		cmd := model.handleKeyPressMsg(tea.KeyPressMsg{Code: 'n', Text: "n"})
 		batch, ok := cmd().(tea.BatchMsg)
 		if !ok || len(batch) != 2 {
 			t.Fatalf("copy node returned %T with %#v, want two-command BatchMsg", cmd(), cmd())
@@ -171,10 +168,10 @@ func TestHandleCopyNode(t *testing.T) {
 
 	t.Run("built-in copies empty raw name", func(t *testing.T) {
 		model := &Model{
-			ctx: ctx, build: &gojenkins.Build{}, keyMap: &KeyMap{CopyNode: copyKey},
+			ctx: ctx, keyMap: &KeyMap{CopyNode: copyKey},
 			pipelineRun: gojenkins.PipelineRun{Stages: []gojenkins.PipelineNode{{Name: "Build"}}},
 		}
-		batch := model.handleKeyPressMsgStageView(tea.KeyPressMsg{Code: 'n', Text: "n"})().(tea.BatchMsg)
+		batch := model.handleKeyPressMsg(tea.KeyPressMsg{Code: 'n', Text: "n"})().(tea.BatchMsg)
 		if got, want := batch[0](), tea.SetClipboard("")(); !reflect.DeepEqual(got, want) {
 			t.Fatalf("clipboard message = %#v, want empty clipboard message %#v", got, want)
 		}
@@ -193,7 +190,7 @@ func TestHandleCopyNode(t *testing.T) {
 				{Name: "Deploy", ExecNode: "k8s-pod"},
 			}},
 		}
-		cmd := model.handleKeyPressMsgStageView(tea.KeyPressMsg{Code: 'n', Text: "n"})
+		cmd := model.handleKeyPressMsg(tea.KeyPressMsg{Code: 'n', Text: "n"})
 		msg, ok := cmd().(util.OpenDialogMsg)
 		if !ok {
 			t.Fatalf("copy node returned %T, want OpenDialogMsg", cmd())

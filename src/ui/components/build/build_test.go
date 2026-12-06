@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,12 +23,12 @@ import (
 	"github.com/atm1020/jenktui/src/poll"
 	"github.com/atm1020/jenktui/src/ui/buildaction"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/artifactselector"
+	"github.com/atm1020/jenktui/src/ui/stagetimeline"
 	"github.com/atm1020/jenktui/src/ui/styles"
 	"github.com/atm1020/jenktui/src/ui/util"
 
-	"charm.land/bubbles/v2/viewport"
+	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/atm1020/gojenkins"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -242,18 +243,49 @@ func TestBuildInfoRendersNodeSummary(t *testing.T) {
 	}
 }
 
-func TestBuildInfoUsesFriendlyStatusLabel(t *testing.T) {
-	m := &Model{pipelineRun: gojenkins.PipelineRun{
-		Status: "IN_PROGRESS",
-		Stages: []gojenkins.PipelineNode{{Status: "IN_PROGRESS"}},
-	}}
-
-	got := ansi.Strip(m.renderBuildInfo(m.spinnerModel.View()))
-	if !strings.Contains(got, "Status: In progress") {
-		t.Errorf("build info does not contain friendly status label: %q", got)
+func TestBuildInfoUsesFriendlyStatusLabelAndMovesDurationToStagesPanel(t *testing.T) {
+	base := int64(1_700_000_000_000)
+	m := &Model{
+		wWidth:       120,
+		wHeight:      40,
+		keyMap:       UserKeyMap(config.GetDefaultConfig().KeyMapConfig.Build),
+		stagesPane:   stagetimeline.NewPane(120, 6),
+		spinnerModel: newSpinnerModel(),
+		pipelineRun: gojenkins.PipelineRun{
+			ID:        "18",
+			Name:      "#18",
+			Status:    "IN_PROGRESS",
+			StartTime: base,
+			Duration:  61_000,
+			Stages:    []gojenkins.PipelineNode{{ID: "6", Name: "Build", Status: "IN_PROGRESS", StartTime: base, Duration: 61_000}},
+		},
 	}
-	if strings.Contains(got, "IN_PROGRESS") {
-		t.Errorf("build info leaks raw Jenkins status: %q", got)
+
+	spinnerView := m.spinnerModel.View()
+	header := ansi.Strip(m.renderBuildInfo(spinnerView))
+	if !strings.Contains(header, "Status: In progress") {
+		t.Errorf("build info does not contain friendly status label: %q", header)
+	}
+	if strings.Contains(header, "IN_PROGRESS") {
+		t.Errorf("build info leaks raw Jenkins status: %q", header)
+	}
+	if strings.Contains(header, "Duration:") {
+		t.Errorf("build info should not repeat Duration once shown in stages panel: %q", header)
+	}
+	headerTopBorder := strings.Split(header, "\n")[0]
+	if strings.Contains(headerTopBorder, "In progress") {
+		t.Errorf("build info top border should not duplicate status badge: %q", headerTopBorder)
+	}
+	spinnerGlyph := strings.TrimSpace(ansi.Strip(spinnerView))
+	if spinnerGlyph != "" && strings.Count(header, spinnerGlyph) != 1 {
+		t.Errorf("build info rendered spinner %q %d times, want 1:\n%s", spinnerGlyph, strings.Count(header, spinnerGlyph), header)
+	}
+
+	stagesTopBorder := strings.Split(ansi.Strip(m.renderStagesPanel()), "\n")[0]
+	for _, want := range []string{"[1] stages", "#18 · 1 running", "1m 1s"} {
+		if !strings.Contains(stagesTopBorder, want) {
+			t.Errorf("stages panel top border missing %q:\n%s", want, stagesTopBorder)
+		}
 	}
 }
 
@@ -283,28 +315,25 @@ func TestPausedPendingInputRendersWaitingForApproval(t *testing.T) {
 }
 
 func TestModelHandleWindowSizeMsgPassesAvailableHeightToStageDetails(t *testing.T) {
-	stageView := viewport.New()
-	stageView.SetHeight(10)
-
 	m := &Model{
 		keyMap:       &KeyMap{},
 		stageDetails: NewStageDetails(80, 50, &KeyMap{}),
-		stageView:    &stageView,
+		logPane:      newLogPane(80, 50),
+		stagesPane:   stagetimeline.NewPane(80, 6),
 	}
 
-	msg := tea.WindowSizeMsg{Width: 80, Height: 50}
-	m.stageView.SetWidth(msg.Width)
-	m.updateStageViewLayout()
-	expectedHeight := msg.Height - lipgloss.Height(lipgloss.JoinHorizontal(
-		lipgloss.Center,
-		m.renderBuildInfo(m.spinnerModel.View()),
-		m.renderArtifacts(),
-	)) - lipgloss.Height(m.stageView.View())
-
+	msg := tea.WindowSizeMsg{Width: 100, Height: 50}
 	m.handleWindowSizeMsg(msg)
 
+	expectedHeight := m.availableBottomHeight()
 	if got := m.stageDetails.wHeight; got != expectedHeight {
 		t.Fatalf("stage details height = %d, want available height %d", got, expectedHeight)
+	}
+	if got := m.logPane.height; got != expectedHeight {
+		t.Fatalf("log pane height = %d, want available height %d", got, expectedHeight)
+	}
+	if m.stageDetails.wWidth+m.logPane.width != msg.Width {
+		t.Fatalf("split widths %d + %d != %d", m.stageDetails.wWidth, m.logPane.width, msg.Width)
 	}
 }
 
@@ -318,7 +347,7 @@ func TestDownloadArtifactsOpensSelectorWhenBuildHasMultipleArtifacts(t *testing.
 		wHeight: 24,
 	}
 
-	cmd := m.handleKeyPressMsgStageView(tea.KeyPressMsg{Code: 'd', Text: "d"})
+	cmd := m.handleKeyPressMsg(tea.KeyPressMsg{Code: 'd', Text: "d"})
 	if cmd == nil {
 		t.Fatal("artifact chooser key returned no command")
 	}
@@ -344,7 +373,7 @@ func TestDownloadArtifactsSkipsSelectorForSingleArtifact(t *testing.T) {
 		},
 	}
 
-	cmd := m.handleKeyPressMsgStageView(tea.KeyPressMsg{Code: 'd', Text: "d"})
+	cmd := m.handleKeyPressMsg(tea.KeyPressMsg{Code: 'd', Text: "d"})
 	if cmd == nil {
 		t.Fatal("single-artifact download returned no command")
 	}
@@ -367,7 +396,7 @@ func TestDownloadAllArtifactsShortcutBypassesSelector(t *testing.T) {
 		},
 	}
 
-	cmd := m.handleKeyPressMsgStageView(tea.KeyPressMsg{Code: 'D', Text: "D"})
+	cmd := m.handleKeyPressMsg(tea.KeyPressMsg{Code: 'D', Text: "D"})
 	if cmd == nil {
 		t.Fatal("download-all key returned no command")
 	}
@@ -587,7 +616,7 @@ func TestTriggerBuildKeyFetchesJobParams(t *testing.T) {
 		},
 	}
 
-	cmd := m.handleKeyPressMsgStageView(tea.KeyPressMsg{Code: 'b', Mod: tea.ModCtrl})
+	cmd := m.handleKeyPressMsg(tea.KeyPressMsg{Code: 'b', Mod: tea.ModCtrl})
 	if cmd == nil {
 		t.Fatal("trigger build key returned no command")
 	}
@@ -671,7 +700,7 @@ func TestAbortBuildGuardsFinishedRuns(t *testing.T) {
 				pipelineRun: gojenkins.PipelineRun{ID: "42", Status: tt.status, Job: job},
 			}
 
-			cmd := m.handleKeyPressMsgStageView(tea.KeyPressMsg{Code: 'x', Text: "x"})
+			cmd := m.handleKeyPressMsg(tea.KeyPressMsg{Code: 'x', Text: "x"})
 			if cmd == nil {
 				t.Fatal("cancel build key returned no command")
 			}
@@ -693,4 +722,238 @@ func TestAbortBuildGuardsFinishedRuns(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBuildInfoStylesKeysAndValuesDistinctly(t *testing.T) {
+	theme := styles.GetTheme()
+	base := int64(1_700_000_000_000)
+
+	m := &Model{
+		wWidth:           160,
+		build:            buildWithArtifacts(t, "release-report.json"),
+		startedBy:        "admin",
+		startedByDetails: "Started by user admin",
+		pipelineRun: gojenkins.PipelineRun{
+			ID:        "20",
+			Name:      "#20 release/v2.14.0",
+			Status:    "SUCCESS",
+			StartTime: base,
+			EndTime:   base + 10_000,
+			Stages:    []gojenkins.PipelineNode{{ID: "6", Name: "Build", Status: "SUCCESS"}},
+		},
+	}
+
+	got := m.renderBuildInfo("")
+	if strings.Contains(got, "[48;") {
+		t.Fatalf("build info should stay transparent without background SGR: %q", got)
+	}
+
+	keyStyle := theme.S().Base.Foreground(theme.SubtleText)
+	valStyle := theme.S().Base.Foreground(theme.FgBase)
+	accent := theme.S().Base.Bold(true).Foreground(theme.Primary)
+
+	wantParts := []string{
+		accent.Render("Build #20"),
+		theme.S().Title.Render("release/v2.14.0"),
+		keyStyle.Render("Started:") + " " + valStyle.Render(util.FormatStartTime(base)),
+		keyStyle.Render("Status:") + " " + theme.S().Base.Foreground(theme.Success).Render("Success"),
+		keyStyle.Render("Started by:") + " " + valStyle.Render("admin"),
+		keyStyle.Render("Details:") + " " + valStyle.Render("Started by user admin"),
+		keyStyle.Render("Node:") + " " + valStyle.Render("built-in"),
+		keyStyle.Render("Artifacts:") + " " + keyStyle.Render("1.") + " " + theme.S().Base.Foreground(theme.Link).Render("release-report.json"),
+	}
+	for _, want := range wantParts {
+		if !strings.Contains(got, want) {
+			t.Errorf("build info missing styled segment %q\nfull output: %q", want, got)
+		}
+	}
+}
+
+func TestBuildInfoStylesStatusSemantically(t *testing.T) {
+	theme := styles.GetTheme()
+	tests := []struct {
+		name      string
+		status    string
+		endTime   int64
+		wantLabel string
+		wantStyle string
+	}{
+		{
+			name:      "success",
+			status:    "SUCCESS",
+			endTime:   1000,
+			wantLabel: "Success",
+			wantStyle: theme.S().Base.Foreground(theme.Success).Render("Success"),
+		},
+		{
+			name:      "failed",
+			status:    "FAILED",
+			endTime:   1000,
+			wantLabel: "Failed",
+			wantStyle: theme.S().Base.Foreground(theme.Error).Render("Failed"),
+		},
+		{
+			name:      "in progress",
+			status:    "IN_PROGRESS",
+			wantLabel: "In progress",
+			wantStyle: theme.S().Base.Foreground(theme.Running).Render("In progress"),
+		},
+		{
+			name:      "unstable",
+			status:    "UNSTABLE",
+			endTime:   1000,
+			wantLabel: "Unstable",
+			wantStyle: theme.S().Base.Foreground(theme.Warning).Render("Unstable"),
+		},
+		{
+			name:      "aborted",
+			status:    "ABORTED",
+			endTime:   1000,
+			wantLabel: "Aborted",
+			wantStyle: theme.S().Base.Foreground(theme.SubtleText).Render("Aborted"),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := &Model{
+				wWidth: 120,
+				pipelineRun: gojenkins.PipelineRun{
+					ID:      "42",
+					Name:    "#42",
+					Status:  tt.status,
+					EndTime: tt.endTime,
+					Stages:  []gojenkins.PipelineNode{{ID: "1", Name: "Build", Status: tt.status}},
+				},
+			}
+			if got := m.renderBuildInfo(""); !strings.Contains(got, tt.wantStyle) {
+				t.Fatalf("status %s did not render with expected semantic color (%q): %q", tt.wantLabel, tt.wantStyle, got)
+			}
+		})
+	}
+}
+
+func TestStagesZoomNavigateEnterFocusesLogAndUnzoomPaths(t *testing.T) {
+	cfg := config.GetDefaultConfig()
+	stages := make([]gojenkins.PipelineNode, 0, 18)
+	base := int64(1_700_000_000_000)
+	for i := range 18 {
+		stages = append(stages, gojenkins.PipelineNode{
+			ID:        strconv.Itoa(i + 1),
+			Name:      "Stage " + strconv.Itoa(i+1),
+			Status:    "SUCCESS",
+			StartTime: base + int64(i)*1000,
+			Duration:  1000,
+		})
+	}
+	run := gojenkins.PipelineRun{
+		ID:        "55",
+		Name:      "#55",
+		Status:    "SUCCESS",
+		StartTime: base,
+		EndTime:   base + 18_000,
+		Duration:  18_000,
+		Stages:    stages,
+	}
+	m := NewModel(&appcontext.ProgramContext{Config: cfg}, run, 120, 36)
+	m.loading = false
+	m.rebuildStageGraph("", false)
+	m.syncPaneSizes()
+
+	compactH := m.stagesPane.Height()
+	if compactH >= m.wHeight {
+		t.Fatalf("expected compact stages panel height (%d) < total height (%d)", compactH, m.wHeight)
+	}
+
+	// Unzoomed stages KeyMap advertises zoom stages.
+	if got := m.KeyMap().ShortHelp(); !hasHelp(got, "z", "zoom stages") {
+		t.Fatalf("unzoomed stages ShortHelp missing 'z zoom stages': %+v", got)
+	}
+
+	// Press 'z' on stages pane -> stages zooms full-screen and hides build info / steps / log.
+	_, _ = m.Update(tea.KeyPressMsg{Code: 'z', Text: "z"})
+	if !m.stagesZoomed || m.logPane.zoomed || m.activePane != paneStages {
+		t.Fatalf("after z on stages: stagesZoomed=%v logZoomed=%v pane=%v", m.stagesZoomed, m.logPane.zoomed, m.activePane)
+	}
+	if m.stagesPane.Height() != m.wHeight {
+		t.Fatalf("zoomed stagesPane.Height() = %d, want %d", m.stagesPane.Height(), m.wHeight)
+	}
+	zoomedView := ansi.Strip(m.View())
+	if !strings.Contains(zoomedView, "zoomed") {
+		t.Fatalf("zoomed stages view missing 'zoomed' indicator:\n%s", zoomedView)
+	}
+	if strings.Contains(zoomedView, "Build #55") {
+		t.Fatalf("zoomed stages view should hide build summary bar:\n%s", zoomedView)
+	}
+	if got := m.KeyMap().ShortHelp(); !hasHelp(got, "enter", "focus log") || !hasHelp(got, "z", "unzoom") || !hasHelp(got, "esc", "unzoom") {
+		t.Fatalf("zoomed stages ShortHelp missing expected hints: %+v", got)
+	}
+
+	// Navigating stages while zoomed stays zoomed and updates focused stage.
+	_, _ = m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	if !m.stagesZoomed || m.focusedStageIdx != 1 {
+		t.Fatalf("j in zoomed stages: stagesZoomed=%v focusedStageIdx=%d, want true/1", m.stagesZoomed, m.focusedStageIdx)
+	}
+
+	// Pressing Enter in zoomed stages unzooms and focuses the log pane.
+	_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.stagesZoomed || m.logPane.zoomed || m.activePane != paneLog {
+		t.Fatalf("Enter in zoomed stages: stagesZoomed=%v logZoomed=%v pane=%v, want false/false/paneLog",
+			m.stagesZoomed, m.logPane.zoomed, m.activePane)
+	}
+	if m.lastNonLogPane != paneStages {
+		t.Fatalf("lastNonLogPane after Enter from zoomed stages = %v, want paneStages", m.lastNonLogPane)
+	}
+	if m.stagesPane.Height() != compactH {
+		t.Fatalf("stagesPane.Height() after unzoom = %d, want %d", m.stagesPane.Height(), compactH)
+	}
+
+	// Esc from log returns to stages; re-zooming stages and pressing Esc unzooms back to stages.
+	_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.activePane != paneStages {
+		t.Fatalf("Esc from log: pane=%v, want paneStages", m.activePane)
+	}
+	_, _ = m.Update(tea.KeyPressMsg{Code: 'z', Text: "z"})
+	if !m.stagesZoomed {
+		t.Fatal("second z on stages did not zoom stages")
+	}
+	_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.stagesZoomed || m.activePane != paneStages {
+		t.Fatalf("Esc in zoomed stages: stagesZoomed=%v pane=%v, want false/paneStages", m.stagesZoomed, m.activePane)
+	}
+
+	// Resizing while zoomed keeps stages full-screen; Tab unzooms and advances to steps.
+	_, _ = m.Update(tea.KeyPressMsg{Code: 'z', Text: "z"})
+	_, _ = m.Update(tea.WindowSizeMsg{Width: 140, Height: 44})
+	if m.stagesPane.Height() != 44 {
+		t.Fatalf("resized zoomed stagesPane.Height() = %d, want 44", m.stagesPane.Height())
+	}
+	_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if m.stagesZoomed || m.activePane != paneSteps {
+		t.Fatalf("Tab in zoomed stages: stagesZoomed=%v pane=%v, want false/paneSteps", m.stagesZoomed, m.activePane)
+	}
+
+	// Pressing 'z' on the steps pane does not zoom and emits a footer notice.
+	cmd := m.handleKeyPressMsg(tea.KeyPressMsg{Code: 'z', Text: "z"})
+	if m.stagesZoomed || m.logPane.zoomed || m.activePane != paneSteps {
+		t.Fatalf("z on steps should not zoom: stagesZoomed=%v logZoomed=%v pane=%v",
+			m.stagesZoomed, m.logPane.zoomed, m.activePane)
+	}
+	if cmd == nil {
+		t.Fatal("z on steps returned no notification command")
+	}
+	noti, ok := cmd().(util.FooterNotiMsg)
+	if !ok || noti.Type != util.NotiInfo || !strings.Contains(noti.Message, "steps") {
+		t.Fatalf("z on steps notice = %#v, want NotiInfo mentioning steps", cmd())
+	}
+}
+
+func hasHelp(bindings []key.Binding, keyText, desc string) bool {
+	for _, b := range bindings {
+		h := b.Help()
+		if h.Key == keyText && h.Desc == desc {
+			return true
+		}
+	}
+	return false
 }

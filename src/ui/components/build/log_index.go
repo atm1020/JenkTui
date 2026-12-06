@@ -13,7 +13,6 @@ import (
 
 	"github.com/atm1020/gojenkins"
 	"github.com/atm1020/jenktui/src/ui/components/logviewer"
-	"charm.land/log/v2"
 )
 
 // LineRange is an inclusive 1-based line interval [Start, End] in the plain-text
@@ -882,28 +881,4 @@ func extractOutsideStageLog(fullLogPath string, idx *LogIndex, outPath string) (
 		return 0, err
 	}
 	return written, nil
-}
-
-func downloadFullConsoleLog(ctx stdctx.Context, run *gojenkins.PipelineRun, cacheDir string) (string, error) {
-	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
-		return "", fmt.Errorf("failed to prepare log cache directory: %w", err)
-	}
-	sanitized := strings.ReplaceAll(run.Base, "/", "_")
-	if sanitized == "" {
-		sanitized = "build_" + safePathComponent(run.ID)
-	}
-	filePath := filepath.Join(cacheDir, sanitized+".log")
-	log.Info("Downloading full console log", "cacheDir", cacheDir, "fileName", filePath)
-
-	file, err := run.SaveTextLog(ctx, filePath)
-	if err != nil {
-		return "", fmt.Errorf("download failed: %w", err)
-	}
-	if err := file.Close(); err != nil {
-		return "", fmt.Errorf("failed to close downloaded file: %w", err)
-	}
-	if err := os.Chmod(filePath, 0o600); err != nil {
-		return "", fmt.Errorf("failed to secure downloaded file: %w", err)
-	}
-	return filePath, nil
 }
