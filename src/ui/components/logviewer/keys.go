@@ -25,7 +25,8 @@ type KeyMap struct {
 	Next key.Binding
 	Prev key.Binding
 
-	Wrap key.Binding
+	Wrap            key.Binding
+	CycleTimestamps key.Binding
 
 	ComponentUp   key.Binding
 	ComponentDown key.Binding
@@ -97,6 +98,10 @@ func DefaultKeyMap() KeyMap {
 		Wrap: key.NewBinding(
 			key.WithKeys("w"),
 			key.WithHelp("w", "toggle line wrap"),
+		),
+		CycleTimestamps: key.NewBinding(
+			key.WithKeys("t"),
+			key.WithHelp("t", "cycle timestamps"),
 		),
 		VisualMode: key.NewBinding(
 			key.WithKeys("v"),
@@ -175,6 +180,10 @@ func UserKeyMap(conf context.LogviewerKeyMapConfig) KeyMap {
 			key.WithKeys(conf.Wrap...),
 			key.WithHelp(conf.Wrap.HelpText(), "toggle line wrap"),
 		),
+		CycleTimestamps: key.NewBinding(
+			key.WithKeys(conf.CycleTimestamps...),
+			key.WithHelp(conf.CycleTimestamps.HelpText(), "cycle timestamps"),
+		),
 		VisualMode: key.NewBinding(
 			key.WithKeys(conf.VisualMode...),
 			key.WithHelp(conf.VisualMode.HelpText(), "visual select"),
@@ -196,7 +205,7 @@ func (km KeyMap) ShortHelp() []key.Binding {
 
 func (km KeyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
-		{km.Up, km.Down, km.PageUp, km.PageDown, km.GoToTop, km.GoToBottom, km.Left, km.Right, km.Wrap},
+		{km.Up, km.Down, km.PageUp, km.PageDown, km.GoToTop, km.GoToBottom, km.Left, km.Right, km.Wrap, km.CycleTimestamps},
 		{km.VisualMode, km.Yank, km.ExitVisualMode},
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync/atomic"
 
 	"github.com/atm1020/jenktui/src/ui/styles"
 )
@@ -19,12 +20,37 @@ const fileBufferSize = 64 * 1024
 // Loader handles file loading operations
 type Loader struct {
 	filePath      string
-	maxLineLength int
+	maxLineLength atomic.Int64
 }
 
 // NewLoader creates a new file loader
 func NewLoader(filePath string) *Loader {
 	return &Loader{filePath: filePath}
+}
+
+// NoteLineLengths updates the recorded maximum line length for dynamically
+// appended lines so subsequent chunk loads size their scanner buffer safely.
+func (l *Loader) NoteLineLengths(lines []string) {
+	longest := 0
+	for _, line := range lines {
+		if len(line) > longest {
+			longest = len(line)
+		}
+	}
+	l.noteMaxLineLength(longest)
+}
+
+func (l *Loader) noteMaxLineLength(length int) {
+	target := int64(length)
+	for {
+		cur := l.maxLineLength.Load()
+		if target <= cur {
+			return
+		}
+		if l.maxLineLength.CompareAndSwap(cur, target) {
+			return
+		}
+	}
 }
 
 // ScanLines counts the file's lines and records the maximum line length in bytes.
@@ -78,7 +104,7 @@ func (l *Loader) ScanLines() (int, error) {
 		maxLineLength = max(maxLineLength, currentLineLength)
 	}
 
-	l.maxLineLength = maxLineLength
+	l.noteMaxLineLength(maxLineLength)
 	return lineCount, nil
 }
 
@@ -102,7 +128,7 @@ func (l *Loader) LoadChunk(from, to int, styleFn StyleFunc) ([]string, error) {
 	scanner := bufio.NewScanner(file)
 	// One extra byte lets Scanner observe the delimiter, or EOF for an
 	// unterminated line, after buffering the longest measured line.
-	maxTokenSize := max(bufio.MaxScanTokenSize, l.maxLineLength+1)
+	maxTokenSize := max(bufio.MaxScanTokenSize, int(l.maxLineLength.Load())+1)
 	scanner.Buffer(make([]byte, fileBufferSize), maxTokenSize)
 
 	idx := 0

@@ -468,3 +468,36 @@ func TestDefaultConfigJSONIncludesBuildParamsPickerKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadConfigLogTimestampModeAndKey(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{name: "missing defaults to compact", raw: `{"poll_interval": 3}`, want: context.LogTimestampCompact},
+		{name: "compact", raw: `{"poll_interval": 3, "log_timestamp_mode": "compact"}`, want: context.LogTimestampCompact},
+		{name: "hide", raw: `{"poll_interval": 3, "log_timestamp_mode": "hide"}`, want: context.LogTimestampHide},
+		{name: "full uppercase normalized", raw: `{"poll_interval": 3, "log_timestamp_mode": "FULL"}`, want: context.LogTimestampFull},
+		{name: "invalid falls back to compact", raw: `{"poll_interval": 3, "log_timestamp_mode": "bogus"}`, want: context.LogTimestampCompact},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, ConfigFileName), []byte(tc.raw), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := LoadConfig(dir)
+			if err != nil {
+				t.Fatalf("LoadConfig() error = %v", err)
+			}
+			if cfg.LogTimestampMode != tc.want {
+				t.Fatalf("LogTimestampMode = %q, want %q", cfg.LogTimestampMode, tc.want)
+			}
+			if !reflect.DeepEqual(cfg.KeyMapConfig.Logviewer.CycleTimestamps, kb("t")) {
+				t.Fatalf("Logviewer.CycleTimestamps = %v, want [t]", cfg.KeyMapConfig.Logviewer.CycleTimestamps)
+			}
+		})
+	}
+}

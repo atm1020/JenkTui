@@ -27,6 +27,13 @@ type BufferedViewport struct {
 	currentSearchMatchWidth int
 
 	rawLines []string // last content set via SetContentLines, before any cursor/selection overlay
+
+	// Cached prefix sums of visual row heights for rawLines when SoftWrap is enabled.
+	// visualOffsets[i] is the starting visual row of rawLines[i];
+	// visualOffsets[len(rawLines)] is the total visual row count in the current buffer.
+	visualOffsets      []int
+	visualWrapWidth    int
+	visualOffsetsDirty bool
 }
 
 func NewBufferedViewport(width, height int) *BufferedViewport {
@@ -53,7 +60,9 @@ func (bv *BufferedViewport) Update(msg tea.Msg) tea.Cmd {
 	vp, cmd := bv.viewport.Update(msg)
 	bv.viewport = &vp
 	if resized {
+		bv.visualOffsetsDirty = true
 		bv.pushContent()
+		bv.ensureCursorVisible()
 	}
 	return cmd
 }
@@ -64,6 +73,7 @@ func (bv *BufferedViewport) View() string {
 
 func (bv *BufferedViewport) SetContentLines(lines []string) {
 	bv.rawLines = lines
+	bv.visualOffsetsDirty = true
 	bv.pushContent()
 }
 
@@ -112,7 +122,9 @@ func (bv *BufferedViewport) EnsureColumnVisible(colStart, colEnd int) {
 
 func (bv *BufferedViewport) ToggleWrap() {
 	bv.viewport.SoftWrap = !bv.viewport.SoftWrap
+	bv.visualOffsetsDirty = true
 	bv.pushContent()
+	bv.ensureCursorVisible()
 }
 
 func (bv *BufferedViewport) WrapEnabled() bool {
@@ -144,6 +156,57 @@ func (bv *BufferedViewport) SetYOffset(offset int) {
 
 func (bv *BufferedViewport) YOffset() int {
 	return bv.viewport.YOffset()
+}
+
+// GotoBottom scrolls the underlying viewport to its bottom-most rendered line.
+func (bv *BufferedViewport) GotoBottom() {
+	bv.viewport.GotoBottom()
+}
+
+// AppendLines dynamically appends newly streamed styled lines to a growing log.
+// When the buffer window is already at the tail, new lines are appended in-memory
+// (trimming old front lines while following so RAM stays bounded). When the
+// viewer is reading an earlier window and follow is true, it returns
+// needsTailLoad=true so the caller can load the tail chunk from disk.
+func (bv *BufferedViewport) AppendLines(styledLines []string, follow bool) (needsTailLoad bool) {
+	if len(styledLines) == 0 {
+		return false
+	}
+	oldTotal := bv.buffer.TotalLines
+	newTotal := oldTotal + len(styledLines)
+	atTail := bv.buffer.To == oldTotal
+
+	bv.buffer.TotalLines = newTotal
+	if !atTail {
+		return follow
+	}
+
+	maxWindow := max(InitHiddenLines+bv.viewport.VisibleLineCount()+PageSize, PageSize*3)
+	if follow {
+		bv.rawLines = append(bv.rawLines, styledLines...)
+		bv.buffer.To = newTotal
+		if len(bv.rawLines) > maxWindow {
+			excess := len(bv.rawLines) - maxWindow
+			bv.rawLines = append([]string(nil), bv.rawLines[excess:]...)
+			bv.buffer.From += excess
+		}
+		bv.cursorLine = newTotal - 1
+		bv.visualOffsetsDirty = true
+		bv.updateCursorHighlight()
+		bv.viewport.GotoBottom()
+		return false
+	}
+
+	if room := maxWindow - len(bv.rawLines); room > 0 {
+		add := min(room, len(styledLines))
+		bv.rawLines = append(bv.rawLines, styledLines[:add]...)
+		bv.buffer.To += add
+		savedY := bv.viewport.YOffset()
+		bv.visualOffsetsDirty = true
+		bv.updateCursorHighlight()
+		bv.viewport.SetYOffset(savedY)
+	}
+	return false
 }
 
 // --- Buffer delegation methods ---
@@ -228,11 +291,33 @@ func (bv *BufferedViewport) CursorInViewport() int {
 }
 
 func (bv *BufferedViewport) LastVisibleLine() int {
-	return bv.buffer.From + bv.viewport.YOffset() + bv.viewport.VisibleLineCount()
+	if !bv.viewport.SoftWrap || len(bv.rawLines) == 0 {
+		return bv.buffer.From + bv.viewport.YOffset() + bv.viewport.VisibleLineCount()
+	}
+	visible := bv.viewport.VisibleLineCount()
+	if visible <= 0 {
+		return bv.buffer.From
+	}
+	lastIdx := bv.logicalIndexAtVisualRow(bv.viewport.YOffset() + visible - 1)
+	return bv.buffer.From + lastIdx + 1
 }
 
 func (bv *BufferedViewport) FirstVisibleLine() int {
-	return bv.buffer.From + bv.viewport.YOffset() + 1
+	if !bv.viewport.SoftWrap || len(bv.rawLines) == 0 {
+		return bv.buffer.From + bv.viewport.YOffset() + 1
+	}
+	firstIdx := bv.logicalIndexAtVisualRow(bv.viewport.YOffset())
+	return bv.buffer.From + firstIdx + 1
+}
+
+// PageStep returns how many logical lines a page-up/page-down jump should
+// advance: the viewport's visual row count when unwrapped, or the number of
+// currently visible logical lines when soft-wrapped.
+func (bv *BufferedViewport) PageStep() int {
+	if !bv.viewport.SoftWrap || len(bv.rawLines) == 0 {
+		return max(1, bv.viewport.VisibleLineCount())
+	}
+	return max(1, bv.LastVisibleLine()-bv.FirstVisibleLine()+1)
 }
 
 // --- Visual selection methods ---
@@ -281,6 +366,22 @@ func (bv *BufferedViewport) IsFirstVisibleLine() bool {
 }
 
 func (bv *BufferedViewport) IsVisible(line int) bool {
+	if bv.viewport.SoftWrap && len(bv.rawLines) > 0 {
+		rel := line - 1 - bv.buffer.From
+		if rel < 0 || rel >= len(bv.rawLines) {
+			return false
+		}
+		maxH := bv.viewportHeight()
+		if maxH <= 0 {
+			return false
+		}
+		startRow, endRow := bv.visualRangeForLogical(rel)
+		yOff := bv.viewport.YOffset()
+		if endRow-startRow > maxH {
+			return startRow == yOff
+		}
+		return startRow >= yOff && endRow <= yOff+maxH
+	}
 	firstVisible := bv.FirstVisibleLine()
 	lastVisible := bv.LastVisibleLine()
 	log.Debug("IsVisible", "first", firstVisible, "last", lastVisible)
@@ -291,30 +392,55 @@ func (bv *BufferedViewport) IsVisible(line int) bool {
 
 func (bv *BufferedViewport) ScrollDown(line int) {
 	bv.cursorLine++
-	if bv.IsLastVisibleLine() {
-		bv.viewport.ScrollDown(1)
-	}
+	bv.ensureCursorVisible()
 	bv.updateCursorHighlight()
 }
 
 func (bv *BufferedViewport) ScrollUp(line int) {
 	bv.cursorLine--
-	if bv.IsFirstVisibleLine() {
-		bv.viewport.ScrollUp(1)
-	}
+	bv.ensureCursorVisible()
 	bv.updateCursorHighlight()
+}
+
+func (bv *BufferedViewport) ensureCursorVisible() {
+	if len(bv.rawLines) == 0 {
+		return
+	}
+	cursorRel := bv.cursorLine - bv.buffer.From
+	if cursorRel < 0 || cursorRel >= len(bv.rawLines) {
+		return
+	}
+	maxH := bv.viewportHeight()
+	if maxH <= 0 {
+		return
+	}
+	startRow, endRow := bv.visualRangeForLogical(cursorRel)
+	yOff := bv.viewport.YOffset()
+	switch {
+	case startRow < yOff:
+		bv.viewport.SetYOffset(startRow)
+	case endRow > yOff+maxH:
+		if endRow-startRow > maxH {
+			if startRow >= yOff+maxH {
+				bv.viewport.SetYOffset(startRow)
+			}
+		} else {
+			bv.viewport.SetYOffset(endRow - maxH)
+		}
+	}
 }
 
 func (bv *BufferedViewport) AdjustForScrollUpTo(targetLine int) {
 	oldYOffset := bv.viewport.YOffset()
 	oldCursor := bv.cursorLine
 	bv.cursorLine = targetLine - 1
-	YOffset := max(0, bv.cursorLine-bv.buffer.From)
-	bv.SetYOffset(YOffset)
+	rel := max(0, bv.cursorLine-bv.buffer.From)
+	yOffset, _ := bv.visualRangeForLogical(rel)
+	bv.SetYOffset(yOffset)
 	log.Debug("AdjustForScrollUpTo",
 		"targetLine", targetLine,
 		"oldCursor", oldCursor, "newCursor", bv.cursorLine,
-		"oldYOffset", oldYOffset, "newYOffset", YOffset,
+		"oldYOffset", oldYOffset, "newYOffset", yOffset,
 		"bufferFrom", bv.buffer.From,
 		"visibleLines", bv.viewport.VisibleLineCount(),
 	)
@@ -323,16 +449,95 @@ func (bv *BufferedViewport) AdjustForScrollUpTo(targetLine int) {
 func (bv *BufferedViewport) AdjustForScrollDownTo(targetLine int) {
 	oldYOffset := bv.viewport.YOffset()
 	oldCursor := bv.cursorLine
-	YOffset := targetLine - bv.viewport.VisibleLineCount() - bv.buffer.From
-	bv.SetYOffset(YOffset)
 	bv.cursorLine = targetLine - 1
+	rel := max(0, bv.cursorLine-bv.buffer.From)
+	startRow, endRow := bv.visualRangeForLogical(rel)
+	maxH := bv.viewportHeight()
+	yOffset := startRow
+	if endRow-startRow <= maxH {
+		yOffset = max(0, endRow-maxH)
+	}
+	bv.SetYOffset(yOffset)
 	log.Debug("AdjustForScrollDownTo",
 		"targetLine", targetLine,
 		"oldCursor", oldCursor, "newCursor", bv.cursorLine,
-		"oldYOffset", oldYOffset, "newYOffset", YOffset,
+		"oldYOffset", oldYOffset, "newYOffset", yOffset,
 		"bufferFrom", bv.buffer.From,
 		"visibleLines", bv.viewport.VisibleLineCount(),
 	)
+}
+
+func (bv *BufferedViewport) contentWidth() int {
+	gutterWidth := 0
+	if bv.viewport.LeftGutterFunc != nil {
+		gutterWidth = ansi.StringWidth(bv.viewport.LeftGutterFunc(viewport.GutterContext{}))
+	}
+	return max(0, bv.viewport.Width()-bv.viewport.Style.GetHorizontalFrameSize()-gutterWidth)
+}
+
+func (bv *BufferedViewport) viewportHeight() int {
+	return max(0, bv.viewport.Height()-bv.viewport.Style.GetVerticalFrameSize())
+}
+
+func (bv *BufferedViewport) ensureVisualOffsets() {
+	width := bv.contentWidth()
+	if !bv.visualOffsetsDirty && bv.visualWrapWidth == width && len(bv.visualOffsets) == len(bv.rawLines)+1 {
+		return
+	}
+	if cap(bv.visualOffsets) < len(bv.rawLines)+1 {
+		bv.visualOffsets = make([]int, len(bv.rawLines)+1)
+	} else {
+		bv.visualOffsets = bv.visualOffsets[:len(bv.rawLines)+1]
+	}
+	total := 0
+	bv.visualOffsets[0] = 0
+	for i, line := range bv.rawLines {
+		h := 1
+		if width > 0 {
+			if w := ansi.StringWidth(line); w > width {
+				h = (w + width - 1) / width
+			}
+		}
+		total += h
+		bv.visualOffsets[i+1] = total
+	}
+	bv.visualWrapWidth = width
+	bv.visualOffsetsDirty = false
+}
+
+func (bv *BufferedViewport) visualRangeForLogical(relIndex int) (startRow, endRow int) {
+	if relIndex < 0 {
+		return 0, 0
+	}
+	if !bv.viewport.SoftWrap || len(bv.rawLines) == 0 {
+		return relIndex, relIndex + 1
+	}
+	bv.ensureVisualOffsets()
+	if relIndex >= len(bv.rawLines) {
+		total := bv.visualOffsets[len(bv.rawLines)]
+		return total, total
+	}
+	return bv.visualOffsets[relIndex], bv.visualOffsets[relIndex+1]
+}
+
+func (bv *BufferedViewport) logicalIndexAtVisualRow(visualRow int) int {
+	if len(bv.rawLines) == 0 || visualRow <= 0 {
+		return 0
+	}
+	if !bv.viewport.SoftWrap {
+		return min(visualRow, len(bv.rawLines)-1)
+	}
+	bv.ensureVisualOffsets()
+	lo, hi := 0, len(bv.rawLines)-1
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		if bv.visualOffsets[mid] <= visualRow {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	return lo
 }
 
 // --- Rendering helpers ---
@@ -364,12 +569,14 @@ func (bv *BufferedViewport) pushContent() {
 	bv.applyCurrentSearchMatch(display)
 
 	cursorRelative := bv.cursorLine - bv.buffer.From
+	baseWidth := bv.cursorLineRenderWidth()
+	background := styles.GetTheme().SelectedBackground
 	if !bv.visualMode {
 		if cursorRelative >= 0 && cursorRelative < len(display) {
 			display[cursorRelative] = renderLineBackground(
 				display[cursorRelative],
-				bv.cursorLineRenderWidth(),
-				styles.GetTheme().SelectedBackground,
+				bv.highlightTargetWidth(display[cursorRelative], baseWidth),
+				background,
 			)
 		}
 		bv.viewport.SetContentLines(display)
@@ -378,12 +585,25 @@ func (bv *BufferedViewport) pushContent() {
 
 	anchorRelative := bv.visualAnchor - bv.buffer.From
 	selStart, selEnd := min(cursorRelative, anchorRelative), max(cursorRelative, anchorRelative)
-	width := bv.cursorLineRenderWidth()
-	background := styles.GetTheme().SelectedBackground
 	for i := max(0, selStart); i <= selEnd && i < len(display); i++ {
-		display[i] = renderLineBackground(display[i], width, background)
+		display[i] = renderLineBackground(
+			display[i],
+			bv.highlightTargetWidth(display[i], baseWidth),
+			background,
+		)
 	}
 	bv.viewport.SetContentLines(display)
+}
+
+func (bv *BufferedViewport) highlightTargetWidth(line string, baseWidth int) int {
+	if baseWidth <= 0 || !bv.viewport.SoftWrap {
+		return baseWidth
+	}
+	lineWidth := ansi.StringWidth(line)
+	if lineWidth <= baseWidth {
+		return baseWidth
+	}
+	return ((lineWidth + baseWidth - 1) / baseWidth) * baseWidth
 }
 
 func (bv *BufferedViewport) applyCurrentSearchMatch(lines []string) {
@@ -411,11 +631,7 @@ func (bv *BufferedViewport) applyCurrentSearchMatch(lines []string) {
 // line at XOffset still leaves enough highlighted cells to fill the viewport.
 // Soft-wrapped content never uses XOffset.
 func (bv *BufferedViewport) cursorLineRenderWidth() int {
-	gutterWidth := 0
-	if bv.viewport.LeftGutterFunc != nil {
-		gutterWidth = lipgloss.Width(bv.viewport.LeftGutterFunc(viewport.GutterContext{}))
-	}
-	width := max(0, bv.viewport.Width()-bv.viewport.Style.GetHorizontalFrameSize()-gutterWidth)
+	width := bv.contentWidth()
 	if !bv.viewport.SoftWrap {
 		width += bv.viewport.XOffset()
 	}
@@ -561,12 +777,6 @@ func (bv *BufferedViewport) createGutterFunc(cursorLine int, visualMode bool, se
 		isCursor := ctx.Index == cursorLine
 
 		if ctx.Soft {
-			if isSelected {
-				return g.VisualLine.Render("    ") + g.VisualSeparator.Render("│ ")
-			}
-			if isCursor && !visualMode {
-				return g.CurrentLine.Render("    ") + g.CurrentSeparator.Render("│ ")
-			}
 			return g.SoftWrap.Render("    ") + g.Separator.Render("│ ")
 		}
 
@@ -576,12 +786,12 @@ func (bv *BufferedViewport) createGutterFunc(cursorLine int, visualMode bool, se
 
 		if isSelected {
 			lineNum := fmt.Sprintf("%4d", ctx.Index+1+bv.buffer.From)
-			return g.VisualLine.Render(lineNum) + g.VisualSeparator.Render("│ ")
+			return g.VisualLine.Render(lineNum) + g.Separator.Render("│ ")
 		}
 
 		if isCursor && !visualMode {
 			lineNum := fmt.Sprintf("%4d", ctx.Index+1+bv.buffer.From)
-			return g.CurrentLine.Render(lineNum) + g.CurrentSeparator.Render("|") + g.CurrentMarker.Render("›")
+			return g.CurrentLine.Render(lineNum) + g.Separator.Render("│") + g.CurrentMarker.Render("›")
 		}
 
 		// Absolute line numbers

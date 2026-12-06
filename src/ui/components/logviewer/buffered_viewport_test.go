@@ -8,6 +8,7 @@ import (
 	"github.com/atm1020/jenktui/src/ui/styles"
 
 	"charm.land/bubbles/v2/viewport"
+	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -355,38 +356,146 @@ func TestBufferedViewport_ToggleWrap(t *testing.T) {
 	}
 }
 
-// The cursor line's own (non-wrapped) row and its wrapped continuation rows
-// must render a visually unbroken highlight bar. Before this fix, the "|"
-// bar on the cursor's own row used the plain (unhighlighted) Separator style
-// while every continuation row used CurrentSeparator, leaving a gap in the
-// background color at the top of the highlighted block once wrap made that
-// block span multiple rows. The trailing marker glyph deliberately keeps no
-// background of its own — it's a Nerd Font chevron meant to read as a
-// pointer, not a filled badge — so only the "|" segment is checked here.
-func TestBufferedViewportGutterCursorLineSeparatorMatchesSoftWrapContinuation(t *testing.T) {
+// Soft-wrapped continuation rows keep a clean, transparent Vim-style gutter
+// (no filled highlight block in the gutter) and align their vertical separator
+// with hard rows. The cursor line's hard row keeps the line-number badge, the
+// same box-drawing separator "│", and the background-free "›" marker.
+func TestBufferedViewportGutterSoftWrapContinuationIsCleanAndAligned(t *testing.T) {
 	styles.SwitchTheme(styles.Github)
 	bv := newTestBV(80, 10, 10)
-	gutter := bv.createGutterFunc(0, false, 0, 0)
 
-	hardRow := gutter(viewport.GutterContext{Index: 0, TotalLines: 10, Soft: false})
+	cursorGutter := bv.createGutterFunc(0, false, 0, 0)
+	hardCursor := cursorGutter(viewport.GutterContext{Index: 0, TotalLines: 10, Soft: false})
+	softCursor := cursorGutter(viewport.GutterContext{Index: 0, TotalLines: 10, Soft: true})
+	normalRow := cursorGutter(viewport.GutterContext{Index: 1, TotalLines: 10, Soft: false})
 
-	// Lipgloss emits one ANSI-styled run per Render call; isolate the run
-	// containing "|" so the background check can't pass on the line
-	// number's own highlight instead of the separator bar's.
-	segments := strings.Split(hardRow, "\x1b[m")
-	barSegment := ""
-	for _, seg := range segments {
-		if strings.Contains(seg, "|") {
-			barSegment = seg
-			break
+	if ansi.StringWidth(hardCursor) != ansi.StringWidth(normalRow) {
+		t.Fatalf("cursor hard gutter width = %d, want %d", ansi.StringWidth(hardCursor), ansi.StringWidth(normalRow))
+	}
+	if ansi.StringWidth(softCursor) != ansi.StringWidth(normalRow) {
+		t.Fatalf("cursor soft gutter width = %d, want %d", ansi.StringWidth(softCursor), ansi.StringWidth(normalRow))
+	}
+	if strings.Contains(softCursor, "48;") {
+		t.Errorf("soft-wrap continuation gutter on cursor line should stay transparent, got %q", softCursor)
+	}
+	if !strings.Contains(hardCursor, "│") {
+		t.Errorf("cursor hard gutter should use consistent box-drawing separator │, got %q", hardCursor)
+	}
+	if !strings.Contains(softCursor, "│") {
+		t.Errorf("soft-wrap continuation gutter should keep separator │, got %q", softCursor)
+	}
+
+	visualGutter := bv.createGutterFunc(1, true, 0, 2)
+	softVisual := visualGutter(viewport.GutterContext{Index: 1, TotalLines: 10, Soft: true})
+	if strings.Contains(softVisual, "48;") {
+		t.Errorf("soft-wrap continuation gutter in visual mode should stay transparent, got %q", softVisual)
+	}
+	if ansi.StringWidth(softVisual) != ansi.StringWidth(normalRow) {
+		t.Fatalf("visual soft gutter width = %d, want %d", ansi.StringWidth(softVisual), ansi.StringWidth(normalRow))
+	}
+}
+
+func TestBufferedViewport_SoftWrapSelectedLineHighlightsFullContinuationWidth(t *testing.T) {
+	styles.SwitchTheme(styles.Github)
+	bv := newTestBV(30, 10, 3)
+	// Gutter width is 7, so content width is 23. A 30-char line wraps into 2 rows (23 + 7).
+	bv.SetContentLines([]string{
+		"12345678901234567890123tail...",
+		"short second",
+		"short third",
+	})
+	bv.ToggleWrap()
+
+	rendered := strings.Split(bv.View(), "\n")
+	if len(rendered) < 2 {
+		t.Fatalf("expected at least 2 rendered rows for wrapped line, got %d", len(rendered))
+	}
+	// Both row 0 (hard) and row 1 (soft continuation) should carry the cursor
+	// row background across the full viewport width.
+	for i := 0; i < 2; i++ {
+		if !strings.Contains(rendered[i], githubCursorLineBackgroundANSI) {
+			t.Errorf("wrapped cursor row %d missing cursor background: %q", i, rendered[i])
+		}
+		if got := ansi.StringWidth(rendered[i]); got != 30 {
+			t.Errorf("wrapped cursor row %d display width = %d, want 30", i, got)
 		}
 	}
-
-	if barSegment == "" {
-		t.Fatalf("expected a rendered segment containing the separator bar \"|\", got row %q", hardRow)
+	// Continuation row gutter must not have the bright blue gutter badge.
+	if strings.Contains(rendered[1], "48;2;88;166;255") {
+		t.Errorf("wrapped continuation row should not paint bright blue gutter badge: %q", rendered[1])
 	}
-	if !strings.Contains(barSegment, "48;2;88;166;255") {
-		t.Errorf("cursor line's own separator bar should carry the current-line highlight background like its wrapped continuation rows, got segment %q in full row %q", barSegment, hardRow)
+}
+
+func TestBufferedViewport_SoftWrapVisibleLinesAndScrolling(t *testing.T) {
+	// Width 27 -> gutter 7 + content 20. Each 50-char line wraps to 3 visual rows.
+	// Height 6 -> only 2 wrapped lines (6 visual rows) fit in the viewport at once.
+	bv := newTestBV(27, 6, 10)
+	lines := make([]string, 10)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("L%02d:%s", i+1, strings.Repeat("x", 46))
+	}
+	bv.SetContentLines(lines)
+	bv.ToggleWrap()
+
+	if got := bv.FirstVisibleLine(); got != 1 {
+		t.Fatalf("FirstVisibleLine() = %d, want 1", got)
+	}
+	if got := bv.LastVisibleLine(); got != 2 {
+		t.Fatalf("LastVisibleLine() = %d, want 2 (2 lines * 3 visual rows = 6 height)", got)
+	}
+	if !bv.IsVisible(1) || !bv.IsVisible(2) {
+		t.Fatalf("expected lines 1 and 2 to be visible")
+	}
+	if bv.IsVisible(3) {
+		t.Fatalf("expected line 3 to NOT be visible when height=6 and lines wrap to 3 rows each")
+	}
+	if got := bv.PageStep(); got != 2 {
+		t.Fatalf("PageStep() = %d, want 2 visible logical lines", got)
+	}
+
+	// Move cursor down to line 2 (index 1): still fits in rows [3, 6), no scroll needed.
+	bv.ScrollDown(1)
+	if bv.YOffset() != 0 {
+		t.Fatalf("YOffset after scrolling to line 2 = %d, want 0", bv.YOffset())
+	}
+
+	// Move cursor down to line 3 (index 2, visual rows [6, 9)): must scroll to YOffset=3
+	// so all 3 wrapped rows of line 3 are visible.
+	bv.ScrollDown(1)
+	if bv.YOffset() != 3 {
+		t.Fatalf("YOffset after scrolling to line 3 = %d, want 3", bv.YOffset())
+	}
+	if got := bv.FirstVisibleLine(); got != 2 {
+		t.Fatalf("FirstVisibleLine() = %d, want 2", got)
+	}
+	if got := bv.LastVisibleLine(); got != 3 {
+		t.Fatalf("LastVisibleLine() = %d, want 3", got)
+	}
+
+	// Jump to bottom (line 10, visual rows [27, 30)): YOffset should be 24 (rows 24..29).
+	bv.AdjustForScrollDownTo(10)
+	if bv.YOffset() != 24 {
+		t.Fatalf("YOffset after AdjustForScrollDownTo(10) = %d, want 24", bv.YOffset())
+	}
+	if got := bv.FirstVisibleLine(); got != 9 {
+		t.Fatalf("FirstVisibleLine() at bottom = %d, want 9", got)
+	}
+	if got := bv.LastVisibleLine(); got != 10 {
+		t.Fatalf("LastVisibleLine() at bottom = %d, want 10", got)
+	}
+
+	// Toggle wrap OFF while at line 10: cursor must remain visible.
+	bv.ToggleWrap()
+	if !bv.IsVisible(10) && bv.LastVisibleLine() < 10 {
+		t.Fatalf("cursor line 10 fell out of view after disabling wrap (first=%d last=%d y=%d)",
+			bv.FirstVisibleLine(), bv.LastVisibleLine(), bv.YOffset())
+	}
+
+	// Toggle wrap back ON while at line 10: cursor must remain visible.
+	bv.ToggleWrap()
+	if !bv.IsVisible(10) {
+		t.Fatalf("cursor line 10 fell out of view after re-enabling wrap (first=%d last=%d y=%d)",
+			bv.FirstVisibleLine(), bv.LastVisibleLine(), bv.YOffset())
 	}
 }
 
@@ -757,5 +866,174 @@ func TestBufferedViewport_LineHighlight_TracksSelectionMovement(t *testing.T) {
 		if strings.Contains(got[i], githubCursorLineBackgroundANSI) {
 			t.Errorf("row %d should not be selected, got %q", i, got[i])
 		}
+	}
+}
+
+func TestBufferedViewport_SoftWrapPreservesLogStylesAndSearchHighlight(t *testing.T) {
+	styles.SwitchTheme(styles.Github)
+	theme := styles.GetTheme()
+
+	// Width 30 => gutter 7 + content 23.
+	bv := newTestBV(30, 10, 2)
+	styled := StyleLogLine(
+		"[2026-01-01T10:15:30.000Z] ERROR: compilation failed near MATCH in GroovySandbox.java:162",
+		TimestampCompact,
+	)
+	styled = HighlightMatches(styled, "MATCH", theme.S().TextMatchStyle)
+	plain := ansi.Strip(styled)
+	matchCol := strings.Index(plain, "MATCH")
+	if matchCol < 23 {
+		t.Fatalf("test setup expected MATCH on a wrapped continuation row (col >= 23), got col %d in %q", matchCol, plain)
+	}
+
+	bv.SetContentLines([]string{styled, "Finished: FAILURE"})
+	bv.setCurrentSearchMatch(MatchPosition{Line: 1, Col: matchCol}, len("MATCH"))
+	bv.ToggleWrap()
+
+	rendered := strings.Split(bv.View(), "\n")
+	wantRows := (ansi.StringWidth(styled) + 22) / 23
+	if wantRows < 3 {
+		t.Fatalf("test setup expected >= 3 wrapped rows, got %d", wantRows)
+	}
+
+	const currentMatchBg = "48;2;102;78;28"
+	foundCurrentMatch := false
+	for i := 0; i < wantRows; i++ {
+		if got := ansi.StringWidth(rendered[i]); got != 30 {
+			t.Errorf("wrapped row %d width = %d, want 30", i, got)
+		}
+		if !strings.Contains(rendered[i], githubCursorLineBackgroundANSI) {
+			t.Errorf("wrapped row %d missing cursor row background: %q", i, rendered[i])
+		}
+		if i == 0 {
+			if !strings.Contains(rendered[i], "48;2;88;166;255") {
+				t.Errorf("hard row 0 should carry cursor gutter badge: %q", rendered[i])
+			}
+			if !strings.Contains(rendered[i], "›") {
+				t.Errorf("hard row 0 should carry cursor marker ›: %q", rendered[i])
+			}
+		} else {
+			if strings.Contains(rendered[i], "48;2;88;166;255") {
+				t.Errorf("continuation row %d should keep transparent gutter: %q", i, rendered[i])
+			}
+			if !strings.Contains(rendered[i], "│") {
+				t.Errorf("continuation row %d should keep separator │: %q", i, rendered[i])
+			}
+		}
+		if strings.Contains(ansi.Strip(rendered[i]), "MATCH") {
+			foundCurrentMatch = true
+			if !strings.Contains(rendered[i], currentMatchBg) {
+				t.Errorf("continuation row %d with MATCH should preserve current-match highlight %q: %q", i, currentMatchBg, rendered[i])
+			}
+		}
+	}
+	if !foundCurrentMatch {
+		t.Fatalf("expected MATCH to appear on a rendered wrapped row, view:\n%s", bv.View())
+	}
+}
+
+func TestBufferedViewport_SoftWrapVisualSelectionMultiLine(t *testing.T) {
+	styles.SwitchTheme(styles.Github)
+	// Width 27 => gutter 7 + content 20.
+	bv := newTestBV(27, 10, 3)
+	bv.SetContentLines([]string{
+		"01234567890123456789unselected-wrap",
+		"01234567890123456789selected-wrap",
+		"short-selected",
+	})
+	bv.SetCursorLine(2)
+	bv.SetVisualMode(true, 1)
+	bv.ToggleWrap()
+
+	rendered := strings.Split(bv.View(), "\n")
+	// Layout:
+	// row 0: line 1 hard (unselected)
+	// row 1: line 1 soft (unselected)
+	// row 2: line 2 hard (selected)
+	// row 3: line 2 soft (selected)
+	// row 4: line 3 hard (selected)
+	for _, idx := range []int{0, 1} {
+		if strings.Contains(rendered[idx], githubCursorLineBackgroundANSI) {
+			t.Errorf("unselected row %d should not carry selection background: %q", idx, rendered[idx])
+		}
+		if strings.Contains(rendered[idx], "48;2;88;166;255") {
+			t.Errorf("unselected row %d should not carry visual gutter badge: %q", idx, rendered[idx])
+		}
+	}
+
+	if !strings.Contains(rendered[2], "48;2;88;166;255") || !strings.Contains(rendered[2], githubCursorLineBackgroundANSI) {
+		t.Errorf("selected wrapped hard row 2 should carry visual gutter badge and row background: %q", rendered[2])
+	}
+	if strings.Contains(rendered[3], "48;2;88;166;255") {
+		t.Errorf("selected wrapped continuation row 3 should keep transparent gutter: %q", rendered[3])
+	}
+	if !strings.Contains(rendered[3], githubCursorLineBackgroundANSI) {
+		t.Errorf("selected wrapped continuation row 3 should carry full-width selection background: %q", rendered[3])
+	}
+	if got := ansi.StringWidth(rendered[3]); got != 27 {
+		t.Errorf("selected wrapped continuation row 3 width = %d, want 27", got)
+	}
+	if !strings.Contains(rendered[4], "48;2;88;166;255") || !strings.Contains(rendered[4], githubCursorLineBackgroundANSI) {
+		t.Errorf("selected short row 4 should carry visual gutter badge and row background: %q", rendered[4])
+	}
+}
+
+func TestBufferedViewport_SoftWrapExactWidthDoesNotCreateBlankContinuation(t *testing.T) {
+	styles.SwitchTheme(styles.Github)
+	// Width 27 => gutter 7 + content 20.
+	bv := newTestBV(27, 6, 3)
+	bv.SetContentLines([]string{
+		strings.Repeat("a", 20), // exact fit: 1 row
+		strings.Repeat("b", 21), // 1 char over: 2 rows
+		"end",
+	})
+	bv.ToggleWrap()
+
+	rendered := strings.Split(bv.View(), "\n")
+	// Row 0: line 1 ("   1 │›aaa..."), Row 1: line 2 ("   2 │ bbb..."), Row 2: line 2 cont ("     │ b"), Row 3: line 3 ("   3 │ end").
+	if !strings.Contains(ansi.Strip(rendered[0]), "1 │›"+strings.Repeat("a", 20)) {
+		t.Fatalf("row 0 = %q, want exact-fit line 1", ansi.Strip(rendered[0]))
+	}
+	if !strings.Contains(ansi.Strip(rendered[1]), "2 │ "+strings.Repeat("b", 20)) {
+		t.Fatalf("row 1 = %q, want line 2 immediately after exact-fit line 1 (no blank continuation)", ansi.Strip(rendered[1]))
+	}
+	if !strings.Contains(ansi.Strip(rendered[2]), "    │ b") {
+		t.Fatalf("row 2 = %q, want line 2 continuation", ansi.Strip(rendered[2]))
+	}
+	if !strings.Contains(ansi.Strip(rendered[3]), "3 │ end") {
+		t.Fatalf("row 3 = %q, want line 3", ansi.Strip(rendered[3]))
+	}
+}
+
+func TestBufferedViewport_SoftWrapResizeRecomputesPaddingAndKeepsCursorVisible(t *testing.T) {
+	styles.SwitchTheme(styles.Github)
+	bv := newTestBV(60, 4, 6)
+	lines := make([]string, 6)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("L%d:%s", i+1, strings.Repeat("z", 35))
+	}
+	bv.SetContentLines(lines)
+	bv.ToggleWrap()
+	bv.AdjustForScrollDownTo(6)
+
+	// Narrow the viewport so every 38-char line wraps from 1 row into 2 rows (content width 23).
+	bv.Update(tea.WindowSizeMsg{Width: 30, Height: 4})
+
+	if !bv.IsVisible(6) {
+		t.Fatalf("cursor line 6 should remain visible after narrowing wrapped viewport (first=%d last=%d y=%d)",
+			bv.FirstVisibleLine(), bv.LastVisibleLine(), bv.YOffset())
+	}
+	rendered := strings.Split(bv.View(), "\n")
+	highlightedRows := 0
+	for _, row := range rendered {
+		if strings.Contains(row, githubCursorLineBackgroundANSI) {
+			highlightedRows++
+			if got := ansi.StringWidth(row); got != 30 {
+				t.Errorf("resized wrapped cursor row width = %d, want 30", got)
+			}
+		}
+	}
+	if highlightedRows != 2 {
+		t.Errorf("expected 2 highlighted wrapped rows for cursor line 6 after narrowing, got %d", highlightedRows)
 	}
 }
