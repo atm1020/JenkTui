@@ -98,6 +98,28 @@ func TestTimestampJobsXML(t *testing.T) {
 	}
 }
 
+func TestLogStyleJobsXML(t *testing.T) {
+	jobs := logStyleJobs()
+	if len(jobs) != 1 {
+		t.Fatalf("expected 1 log style fixture job, got %d", len(jobs))
+	}
+	j := jobs[0]
+	var flow struct {
+		XMLName    xml.Name `xml:"flow-definition"`
+		Definition struct {
+			Script string `xml:"script"`
+		} `xml:"definition"`
+	}
+	if err := xml.Unmarshal([]byte(j.config), &flow); err != nil {
+		t.Fatalf("job %s produced invalid XML: %v", j.name, err)
+	}
+	for _, want := range []string{"ansiColor('xterm')", "WRAP_MATCH_TOKEN", "GroovySandbox.java:162", "width-260:"} {
+		if !strings.Contains(flow.Definition.Script, want) {
+			t.Fatalf("job %s pipeline script missing %q", j.name, want)
+		}
+	}
+}
+
 func TestSeedFolders(t *testing.T) {
 	for _, mode := range []string{"new", "existing", "html-success", "missing-plugin"} {
 		t.Run(mode, func(t *testing.T) {

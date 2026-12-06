@@ -38,7 +38,9 @@ log with a match counter and next/previous navigation.
   the stages and steps panes). Type the query and press Enter to show a `k/N`
   match counter (`Esc` cancels search). `n` and `p` go to the next and previous
   match.
-- `log-wrap`: `w` toggles line wrapping.
+- `log-wrap`: `w` toggles line wrapping. Exercise wrapped continuation gutters,
+  embedded ANSI colors, timestamps, visual selection, and search highlights on
+  wrapped rows against `DevTeam/Backend/log-wrap-styles`.
 - `log-timestamps`: `t` cycles leading log timestamp display through `compact`
   (default, configurable via `log_timestamp_mode` in `config.json`: dimmed
   `HH:MM:SS` with duplicate Timestamper/tool timestamps collapsed) → `hide`

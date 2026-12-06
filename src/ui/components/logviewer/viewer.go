@@ -270,8 +270,10 @@ func (m *Model) JumpToLine(line int) tea.Cmd {
 	from, to := m.bufferedViewport.GetRange()
 	if target-1 >= from && target-1 < to {
 		m.bufferedViewport.SetCursorLine(target - 1)
-		yOff := max(0, (target-1)-from-2)
+		contextRel := max(0, (target-1)-from-2)
+		yOff, _ := m.bufferedViewport.visualRangeForLogical(contextRel)
 		m.bufferedViewport.SetYOffset(yOff)
+		m.bufferedViewport.ensureCursorVisible()
 		m.bufferedViewport.updateCursorHighlight()
 		return nil
 	}
@@ -1052,7 +1054,7 @@ func (m *Model) pageDown() tea.Cmd {
 		return nil
 	}
 	target := min(
-		m.bufferedViewport.CursorLine()+m.bufferedViewport.VisibleLineCount(),
+		m.bufferedViewport.CursorLine()+m.bufferedViewport.PageStep(),
 		m.bufferedViewport.TotalLines()-1,
 	)
 	return m.handleSetCursor(SetCursorMsg{Line: target + 1})
@@ -1062,7 +1064,7 @@ func (m *Model) pageUp() tea.Cmd {
 	if m.bufferedViewport.IsRealFirstLine() {
 		return nil
 	}
-	target := max(m.bufferedViewport.CursorLine()-m.bufferedViewport.VisibleLineCount(), 0)
+	target := max(m.bufferedViewport.CursorLine()-m.bufferedViewport.PageStep(), 0)
 	return m.handleSetCursor(SetCursorMsg{Line: target + 1})
 }
 

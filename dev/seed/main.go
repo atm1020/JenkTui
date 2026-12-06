@@ -590,9 +590,10 @@ pipeline {
 			desc:    "Deployment pipeline that waits for manual approval",
 			config: pipelineXML("Deployment pipeline that waits for manual approval", `
 pipeline {
-    agent any
+    agent none
     stages {
         stage('Build') {
+            agent any
             steps {
                 echo 'Building deployment artifact...'
                 sh 'sleep 2'
@@ -604,6 +605,7 @@ pipeline {
             }
         }
         stage('Deploy') {
+            agent any
             steps {
                 echo 'Deploying approved artifact to production...'
                 sh 'sleep 3'
@@ -994,6 +996,7 @@ pipeline {
 	jobs = append(jobs, complexParallelJobs()...)
 	// Timestamper plugin and tool-level timestamp fixtures live in timestampjobs.go.
 	jobs = append(jobs, timestampJobs()...)
+	jobs = append(jobs, logStyleJobs()...)
 
 	for _, j := range jobs {
 		path := strings.Join(append(j.parents, j.name), "/")
