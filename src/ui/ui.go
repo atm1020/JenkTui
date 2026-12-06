@@ -16,6 +16,7 @@ import (
 	"github.com/atm1020/jenktui/src/jobref"
 	"github.com/atm1020/jenktui/src/notification"
 	"github.com/atm1020/jenktui/src/poll"
+	"github.com/atm1020/jenktui/src/stagegraph"
 	"github.com/atm1020/jenktui/src/store"
 	colortheme "github.com/atm1020/jenktui/src/theme"
 	"github.com/atm1020/jenktui/src/ui/buildaction"
@@ -174,14 +175,15 @@ func InitAppModel(subdirs *config.Subdirs) (*App, error) {
 	}
 
 	ctx := &context.ProgramContext{
-		Jenkins:      jenkins,
-		ServerConfig: serverCfg,
-		Servers:      servers,
-		Config:       cfg,
-		RunStore:     runStore,
-		ConfigDir:    configDir,
-		CacheDir:     cacheDir,
-		DataDir:      dataDir,
+		Jenkins:           jenkins,
+		ServerConfig:      serverCfg,
+		Servers:           servers,
+		Config:            cfg,
+		RunStore:          runStore,
+		GraphCapabilities: stagegraph.NewCapabilityCache(),
+		ConfigDir:         configDir,
+		CacheDir:          cacheDir,
+		DataDir:           dataDir,
 
 		// Data subdirectories
 		DataLogsDir:      subdirs.DataLogsDir,
@@ -975,6 +977,7 @@ func (a *App) selectServer(server context.ServerConfig) tea.Cmd {
 	}
 
 	a.ctx.Jenkins, a.httpClient = jenkins, httpClient
+	a.ctx.ResetGraphCapabilities()
 	// Close the previous store's SQLite pool; otherwise every server switch
 	// leaks a *sql.DB (connections + management goroutines) for the process
 	// lifetime.
