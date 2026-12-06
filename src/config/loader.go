@@ -213,12 +213,24 @@ func getDefaultKeyMapConfig() context.KeyMapConfig {
 			Right: context.KeyBinding{"right", "l"},
 		},
 		Build: context.BuildKeyMapConfig{
-			NextStage:            context.KeyBinding{"l"},
-			PrevStage:            context.KeyBinding{"h"},
+			FocusStages:          context.KeyBinding{"1"},
+			FocusSteps:           context.KeyBinding{"2"},
+			FocusLog:             context.KeyBinding{"3"},
+			NextPane:             context.KeyBinding{"tab"},
+			PrevPane:             context.KeyBinding{"shift+tab"},
 			Up:                   context.KeyBinding{"k", "up"},
 			Down:                 context.KeyBinding{"j", "down"},
-			OpenStepLog:          context.KeyBinding{"ctrl+l"},
+			Select:               context.KeyBinding{"enter"},
+			BackPane:             context.KeyBinding{"esc"},
+			NextStage:            context.KeyBinding{">"},
+			PrevStage:            context.KeyBinding{"<"},
+			CycleLogScope:        context.KeyBinding{"s"},
+			PrevLogScope:         context.KeyBinding{"S"},
+			ZoomLog:              context.KeyBinding{"z"},
+			ToggleLogSidebar:     context.KeyBinding{"\\"},
 			OpenFullLog:          context.KeyBinding{"L"},
+			RetryLog:             context.KeyBinding{"R"},
+			FollowLog:            context.KeyBinding{"F"},
 			DownloadArtifacts:    context.KeyBinding{"d"},
 			DownloadAllArtifacts: context.KeyBinding{"D"},
 			CopyNode:             context.KeyBinding{"n"},
@@ -529,11 +541,24 @@ func mergeKeyMapConfig(cfg *context.KeyMapConfig, defaults context.KeyMapConfig)
 	migrateMyRunsOpenJob := len(cfg.MyRuns.OpenBuildBrowser) == 0 &&
 		slices.Equal(cfg.MyRuns.OpenJob, context.KeyBinding{"o"})
 
+	// Older generated configs used "h"/"l" for Build prev/next stage on the
+	// former horizontal strip. In the 3-pane vertical timeline, stages use
+	// up/down (k/j) and page-wide stage hopping defaults to "<"/">" so "h"/"l"
+	// stay free for horizontal scrolling inside the log pane. Migrate that exact
+	// old default when the new 3-pane bindings are absent.
+	migrateBuildStageNav := len(cfg.Build.FocusStages) == 0 &&
+		slices.Equal(cfg.Build.NextStage, context.KeyBinding{"l"}) &&
+		slices.Equal(cfg.Build.PrevStage, context.KeyBinding{"h"})
+
 	// Use mergo to merge defaults into cfg for any empty fields
 	if err := mergo.Merge(cfg, defaults); err != nil {
 		log.Warn("Failed to merge keymap config with defaults", "error", err)
 	}
 	if migrateMyRunsOpenJob {
 		cfg.MyRuns.OpenJob = slices.Clone(defaults.MyRuns.OpenJob)
+	}
+	if migrateBuildStageNav {
+		cfg.Build.NextStage = slices.Clone(defaults.Build.NextStage)
+		cfg.Build.PrevStage = slices.Clone(defaults.Build.PrevStage)
 	}
 }

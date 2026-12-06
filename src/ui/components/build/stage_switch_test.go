@@ -9,17 +9,20 @@ import (
 
 	"github.com/atm1020/jenktui/src/config"
 	appcontext "github.com/atm1020/jenktui/src/context"
+	"github.com/atm1020/jenktui/src/ui/stagetimeline"
 	"github.com/atm1020/jenktui/src/ui/util"
 
-	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"github.com/atm1020/gojenkins"
 )
 
 var (
-	nextStageKey = tea.KeyPressMsg{Code: 'l', Text: "l"}
-	prevStageKey = tea.KeyPressMsg{Code: 'h', Text: "h"}
-	stepLogKey   = tea.KeyPressMsg{Code: 'l', Mod: tea.ModCtrl}
+	nextStageKey      = tea.KeyPressMsg{Code: 'j', Text: "j"}
+	prevStageKey      = tea.KeyPressMsg{Code: 'k', Text: "k"}
+	quickNextStageKey = tea.KeyPressMsg{Code: '>', Text: ">"}
+	quickPrevStageKey = tea.KeyPressMsg{Code: '<', Text: "<"}
+	focusStepsKey     = tea.KeyPressMsg{Code: '2', Text: "2"}
+	stepLogKey        = tea.KeyPressMsg{Code: tea.KeyEnter}
 )
 
 func pipelineStage(id, name, stepID string) gojenkins.PipelineNode {
@@ -35,12 +38,11 @@ func newStageSwitchPage(t *testing.T) *Model {
 	t.Helper()
 	cfg := config.GetDefaultConfig()
 	keyMap := UserKeyMap(cfg.KeyMapConfig.Build)
-	stageView := viewport.New()
 	m := &Model{
-		ctx:       &appcontext.ProgramContext{Config: cfg},
-		build:     &gojenkins.Build{Raw: &gojenkins.BuildResponse{}},
-		keyMap:    keyMap,
-		stageView: &stageView,
+		ctx:        &appcontext.ProgramContext{Config: cfg},
+		build:      &gojenkins.Build{Raw: &gojenkins.BuildResponse{}},
+		keyMap:     keyMap,
+		stagesPane: stagetimeline.NewPane(160, 8),
 		pipelineRun: gojenkins.PipelineRun{
 			ID: "558",
 			Job: &gojenkins.Job{
@@ -101,9 +103,15 @@ func TestStepLogDuringStageSwitchDoesNotOpenPreviousStage(t *testing.T) {
 
 	press(m, nextStageKey)
 	got := stepLogRequests(messages(press(m, stepLogKey)))
-
 	if len(got) != 0 {
-		t.Fatalf("step log requested %v while Dependencies was still loading; want no request (Checkout's step is stale)", got)
+		t.Fatalf("step log requested %v from stages while Dependencies was still loading; want no request (Checkout's step is stale)", got)
+	}
+
+	// Even after jumping directly to Steps with '2', Enter must not act on stale Checkout steps.
+	press(m, focusStepsKey)
+	got = stepLogRequests(messages(press(m, stepLogKey)))
+	if len(got) != 0 {
+		t.Fatalf("step log requested %v from steps while Dependencies was still loading; want no request", got)
 	}
 }
 
@@ -115,20 +123,33 @@ func deliverDetails(m *Model, stage gojenkins.PipelineNode) {
 
 func TestStepLogAfterStageSwitchOpensHighlightedStage(t *testing.T) {
 	tests := []struct {
-		name   string
-		key    tea.KeyPressMsg
-		stage  int
-		stepID string
+		name      string
+		startStep bool
+		key       tea.KeyPressMsg
+		stage     int
+		stepID    string
 	}{
-		{"next stage", nextStageKey, 1, "dependencies-step"},
-		{"previous stage wraps to last", prevStageKey, 2, "lint-step"},
+		{"next stage in stages pane", false, nextStageKey, 1, "dependencies-step"},
+		{"previous stage wraps to last in stages pane", false, prevStageKey, 2, "lint-step"},
+		{"quick next stage from steps pane", true, quickNextStageKey, 1, "dependencies-step"},
+		{"quick prev stage from steps pane", true, quickPrevStageKey, 2, "lint-step"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			m := newStageSwitchPage(t)
+			if tt.startStep {
+				press(m, focusStepsKey)
+			}
 
 			press(m, tt.key)
 			deliverDetails(m, m.pipelineRun.Stages[tt.stage])
+			if !tt.startStep {
+				// Enter in stages pane drills into steps pane first.
+				press(m, stepLogKey)
+				if m.activePane != paneSteps {
+					t.Fatalf("after Enter in stages pane, activePane = %v, want paneSteps", m.activePane)
+				}
+			}
 			got := stepLogRequests(messages(press(m, stepLogKey)))
 
 			if len(got) != 1 || got[0] != tt.stepID {
@@ -165,6 +186,7 @@ func TestLateDetailsForSkippedStageDoNotOpenItsStepLog(t *testing.T) {
 		t.Fatalf("step log requested %v after late Dependencies details; want none until Lint's details arrive", got)
 	}
 	deliverDetails(m, m.pipelineRun.Stages[2])
+	press(m, stepLogKey) // drill into Steps pane
 	if got := stepLogRequests(messages(press(m, stepLogKey))); len(got) != 1 || got[0] != "lint-step" {
 		t.Fatalf("step log requested %v, want [lint-step]", got)
 	}
@@ -192,6 +214,7 @@ func TestStepLogRetriesStageWhoseDetailsFailedToLoad(t *testing.T) {
 			m.Update(msg)
 		}
 	}
+	press(m, stepLogKey) // drill into Steps pane
 	got := stepLogRequests(messages(press(m, stepLogKey)))
 
 	if len(got) != 1 || got[0] != "dependencies-step" {
