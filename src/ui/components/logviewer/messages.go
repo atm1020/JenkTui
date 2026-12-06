@@ -5,6 +5,7 @@ type FileReadyMsg struct {
 	FilePath   string
 	LineCount  int
 	generation uint64
+	viewerID   uint64
 }
 
 type ScrollType int
@@ -24,6 +25,7 @@ type chunkCursorTarget struct {
 type chunkLoadRequest struct {
 	generation uint64
 	session    uint64
+	viewerID   uint64
 	from       int
 	to         int
 	scrollType ScrollType
@@ -44,6 +46,7 @@ type SearchCompletedMsg struct {
 	// legacy callers valid while asynchronous searches remain stale-safe.
 	generation uint64
 	session    uint64
+	viewerID   uint64
 }
 
 // loadFailedMsg keeps the viewer's loading animation lifecycle local before
@@ -54,6 +57,7 @@ type loadFailedMsg struct {
 	chunkGeneration  uint64
 	searchGeneration uint64
 	session          uint64
+	viewerID         uint64
 }
 
 // SetCursorMsg requests cursor to jump to specific line. Col is the column
@@ -67,6 +71,7 @@ type SetCursorMsg struct {
 // YankCompletedMsg is sent when the visually-selected line range has been
 // read from disk and is ready to copy to the clipboard.
 type YankCompletedMsg struct {
-	Lines []string
-	Err   error
+	Lines    []string
+	Err      error
+	viewerID uint64
 }

@@ -3,6 +3,7 @@ package logviewer
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -181,5 +182,70 @@ func TestEmbeddedModelStartAtBottomAndDynamicAppendFollowVsPaused(t *testing.T) 
 	_, _ = m.Update(makeKeyPress("G"))
 	if ev := m.ConsumeFollowEvent(); ev != FollowEventResume {
 		t.Fatalf("ConsumeFollowEvent() after 'G' at last line = %v, want FollowEventResume", ev)
+	}
+}
+
+func TestEmbeddedViewerIgnoresMessagesFromReplacedInstance(t *testing.T) {
+	ctx := testContext()
+	fileA := filepath.Join(t.TempDir(), "full.log")
+	fileB := filepath.Join(t.TempDir(), "stage.log")
+	if err := os.WriteFile(fileA, []byte("FULL-LINE-1\nFULL-LINE-2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fileB, []byte("STAGE-LINE-1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	v1 := NewEmbeddedModel(ctx, 80, 12, fileA)
+	v2 := NewEmbeddedModel(ctx, 80, 12, fileB)
+
+	// Start both viewers so both have session=1 and chunkGeneration=1.
+	init1 := v1.Init()
+	runLogViewerCmds(t, v2, v2.Init())
+
+	// Produce FileReadyMsg and ChunkLoadedMsg from v1 and deliver them to v2.
+	var staleReady FileReadyMsg
+	for _, fn := range init1().(tea.BatchMsg) {
+		if fn == nil {
+			continue
+		}
+		if ready, ok := fn().(FileReadyMsg); ok {
+			staleReady = ready
+		}
+	}
+	if staleReady.LineCount != 2 {
+		t.Fatalf("v1 FileReadyMsg = %+v, want LineCount 2", staleReady)
+	}
+
+	// Capture v1's chunk message before discarding v1.
+	_, chunkBatch := v1.Update(staleReady)
+	var staleChunk ChunkLoadedMsg
+	var extractChunk func(tea.Cmd)
+	extractChunk = func(cmd tea.Cmd) {
+		if cmd == nil {
+			return
+		}
+		switch msg := cmd().(type) {
+		case ChunkLoadedMsg:
+			staleChunk = msg
+		case tea.BatchMsg:
+			for _, sub := range msg {
+				extractChunk(sub)
+			}
+		}
+	}
+	extractChunk(chunkBatch)
+	if len(staleChunk.Lines) == 0 {
+		t.Fatal("failed to capture stale ChunkLoadedMsg from v1")
+	}
+
+	_, _ = v2.Update(staleReady)
+	_, _ = v2.Update(staleChunk)
+
+	if got := v2.TotalLines(); got != 1 {
+		t.Fatalf("v2 TotalLines() = %d after stale v1 FileReadyMsg, want 1", got)
+	}
+	if view := ansi.Strip(v2.View()); strings.Contains(view, "FULL-LINE-1") || !strings.Contains(view, "STAGE-LINE-1") {
+		t.Fatalf("v2 rendered stale v1 content:\n%s", view)
 	}
 }

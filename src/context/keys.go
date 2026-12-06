@@ -191,12 +191,24 @@ type JobKeyMapConfig struct {
 
 // Build component keymaps
 type BuildKeyMapConfig struct {
-	NextStage            KeyBinding `json:"next_stage"`
-	PrevStage            KeyBinding `json:"prev_stage"`
+	FocusStages          KeyBinding `json:"focus_stages"`
+	FocusSteps           KeyBinding `json:"focus_steps"`
+	FocusLog             KeyBinding `json:"focus_log"`
+	NextPane             KeyBinding `json:"next_pane"`
+	PrevPane             KeyBinding `json:"prev_pane"`
 	Up                   KeyBinding `json:"up"`
 	Down                 KeyBinding `json:"down"`
-	OpenStepLog          KeyBinding `json:"open_step_log"`
+	Select               KeyBinding `json:"select"`
+	BackPane             KeyBinding `json:"back_pane"`
+	NextStage            KeyBinding `json:"next_stage"`
+	PrevStage            KeyBinding `json:"prev_stage"`
+	CycleLogScope        KeyBinding `json:"cycle_log_scope"`
+	PrevLogScope         KeyBinding `json:"prev_log_scope"`
+	ZoomLog              KeyBinding `json:"zoom_log"`
+	ToggleLogSidebar     KeyBinding `json:"toggle_log_sidebar"`
 	OpenFullLog          KeyBinding `json:"open_full_log"`
+	RetryLog             KeyBinding `json:"retry_log"`
+	FollowLog            KeyBinding `json:"follow_log"`
 	DownloadArtifacts    KeyBinding `json:"download_artifacts"`
 	DownloadAllArtifacts KeyBinding `json:"download_all_artifacts"`
 	CopyNode             KeyBinding `json:"copy_node"`

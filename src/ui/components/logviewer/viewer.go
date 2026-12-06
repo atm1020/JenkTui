@@ -3,6 +3,7 @@ package logviewer
 import (
 	"fmt"
 	"strings"
+	"sync/atomic"
 
 	"github.com/atm1020/jenktui/src/context"
 	"github.com/atm1020/jenktui/src/ui/styles"
@@ -37,9 +38,14 @@ const (
 	FollowEventResume
 )
 
+// nextViewerID assigns a unique identity to each logviewer.Model instance so
+// async read results from a replaced viewer cannot be applied to its successor.
+var nextViewerID atomic.Uint64
+
 type Model struct {
-	width  int
-	height int
+	viewerID uint64
+	width    int
+	height   int
 
 	// Components
 	searchInput textinput.Model
@@ -106,6 +112,7 @@ func NewModel(ctx *context.ProgramContext, width, height int, logFilePath string
 	}
 
 	return &Model{
+		viewerID:         nextViewerID.Add(1),
 		ctx:              ctx,
 		width:            width,
 		height:           height,
@@ -347,10 +354,11 @@ func (m *Model) CleanUp() tea.Cmd {
 // scanLinesAndLoad scans file line metrics and loads the initial chunk.
 func (m *Model) scanLinesAndLoad() tea.Cmd {
 	session := m.session
+	viewerID := m.viewerID
 	return func() tea.Msg {
 		lineCount, err := m.loader.ScanLines()
 		if err != nil {
-			return loadFailedMsg{Error: err, Title: "Failed to read log file", session: session}
+			return loadFailedMsg{Error: err, Title: "Failed to read log file", session: session, viewerID: viewerID}
 		}
 
 		log.Info("File ready", "path", m.filePath, "lines", lineCount)
@@ -358,6 +366,7 @@ func (m *Model) scanLinesAndLoad() tea.Cmd {
 			FilePath:   m.filePath,
 			LineCount:  lineCount,
 			generation: session,
+			viewerID:   viewerID,
 		}
 	}
 }
@@ -381,6 +390,7 @@ func (m *Model) loadChunkRequest(request chunkLoadRequest) tea.Cmd {
 	m.chunkGeneration++
 	request.generation = m.chunkGeneration
 	request.session = m.session
+	request.viewerID = m.viewerID
 	pattern := m.searchInput.Value()
 	tsMode := m.timestampMode
 	loader := m.loader
@@ -402,6 +412,7 @@ func (m *Model) loadChunkRequest(request chunkLoadRequest) tea.Cmd {
 				Title:           "Failed to load log chunk",
 				chunkGeneration: request.generation,
 				session:         request.session,
+				viewerID:        request.viewerID,
 			}
 		}
 
@@ -419,13 +430,14 @@ func (m *Model) searchFile(pattern string) tea.Cmd {
 	m.searchGeneration++
 	generation := m.searchGeneration
 	session := m.session
+	viewerID := m.viewerID
 	return func() tea.Msg {
 		matches, err := SearchFile(m.filePath, pattern)
 		if err != nil {
-			return loadFailedMsg{Error: err, Title: "Search failed", searchGeneration: generation, session: session}
+			return loadFailedMsg{Error: err, Title: "Search failed", searchGeneration: generation, session: session, viewerID: viewerID}
 		}
 
-		return SearchCompletedMsg{Matches: matches, generation: generation, session: session}
+		return SearchCompletedMsg{Matches: matches, generation: generation, session: session, viewerID: viewerID}
 	}
 }
 
@@ -702,6 +714,9 @@ func (m *Model) handleWindowSizeMsg(msg tea.WindowSizeMsg) tea.Cmd {
 }
 
 func (m *Model) handleFileReady(msg FileReadyMsg) tea.Cmd {
+	if msg.viewerID != 0 && msg.viewerID != m.viewerID {
+		return nil
+	}
 	if msg.generation != 0 && msg.generation != m.session {
 		return nil
 	}
@@ -721,6 +736,9 @@ func (m *Model) handleFileReady(msg FileReadyMsg) tea.Cmd {
 }
 
 func (m *Model) handleChunkLoaded(msg ChunkLoadedMsg) tea.Cmd {
+	if msg.request != nil && msg.request.viewerID != 0 && msg.request.viewerID != m.viewerID {
+		return nil
+	}
 	if msg.request != nil && msg.request.generation != m.chunkGeneration {
 		log.Debug("Ignoring stale chunk", "generation", msg.request.generation, "current", m.chunkGeneration)
 		return nil
@@ -797,6 +815,9 @@ func (m *Model) handleSpinnerTick(msg spinner.TickMsg) tea.Cmd {
 }
 
 func (m *Model) handleLoadFailed(msg loadFailedMsg) tea.Cmd {
+	if msg.viewerID != 0 && msg.viewerID != m.viewerID {
+		return nil
+	}
 	if msg.session != 0 && msg.session != m.session {
 		return nil
 	}
@@ -1153,15 +1174,19 @@ func visualModeChangedCmd(enabled bool) tea.Cmd {
 
 func (m *Model) yankSelection() tea.Cmd {
 	from, to := m.bufferedViewport.SelectionRange()
+	viewerID := m.viewerID
 	return func() tea.Msg {
 		lines, err := m.loader.LoadChunk(from, to, nil)
-		return YankCompletedMsg{Lines: lines, Err: err}
+		return YankCompletedMsg{Lines: lines, Err: err, viewerID: viewerID}
 	}
 }
 
 // handleYankCompleted copies the yanked lines to the system clipboard via
 // OSC 52 (tea.SetClipboard) and reports how many lines were copied.
 func (m *Model) handleYankCompleted(msg YankCompletedMsg) tea.Cmd {
+	if msg.viewerID != 0 && msg.viewerID != m.viewerID {
+		return nil
+	}
 	m.bufferedViewport.SetVisualMode(false, 0)
 
 	if msg.Err != nil {
@@ -1208,6 +1233,9 @@ func (m *Model) checkBufferUp() tea.Cmd {
 
 // handleSearchCompleted handles search completion
 func (m *Model) handleSearchCompleted(msg SearchCompletedMsg) tea.Cmd {
+	if msg.viewerID != 0 && msg.viewerID != m.viewerID {
+		return nil
+	}
 	if msg.session != 0 && msg.session != m.session {
 		return nil
 	}
