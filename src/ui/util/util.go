@@ -237,6 +237,35 @@ func FormatDuration(duration int64) string {
 	return fmt.Sprintf("%dmin %ds", minutes, secs)
 }
 
+// FormatCompactDuration renders milliseconds in compact form (e.g. "450ms",
+// "12s", "1m 1s", "2h 5m") for dense headers and table columns.
+func FormatCompactDuration(ms int64) string {
+	if ms < 0 {
+		ms = 0
+	}
+	if ms < 1000 {
+		return fmt.Sprintf("%dms", ms)
+	}
+	totalSec := ms / 1000
+	if totalSec < 60 {
+		return fmt.Sprintf("%ds", totalSec)
+	}
+	totalMin := totalSec / 60
+	remSec := totalSec % 60
+	if totalMin < 60 {
+		if remSec == 0 {
+			return fmt.Sprintf("%dm", totalMin)
+		}
+		return fmt.Sprintf("%dm %ds", totalMin, remSec)
+	}
+	hours := totalMin / 60
+	remMin := totalMin % 60
+	if remMin == 0 {
+		return fmt.Sprintf("%dh", hours)
+	}
+	return fmt.Sprintf("%dh %dm", hours, remMin)
+}
+
 func FormatStartTime(startTime int64) string {
 	t := time.UnixMilli(startTime)
 	return t.Format("2006-01-02 15:04")
