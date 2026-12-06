@@ -55,3 +55,20 @@ func TestViewColorsNotificationByType(t *testing.T) {
 		}
 	}
 }
+
+func TestStaleCleanDoesNotDismissNewerNotification(t *testing.T) {
+	m := NewModel(&context.ProgramContext{}, "jenkins-user")
+	m.Update(util.FooterNotiMsg{Message: "first", Type: util.NotiInfo})
+	firstGen := m.notiGen
+
+	m.Update(util.FooterNotiMsg{Message: "Copied node: linux-1", Type: util.NotiSuccess})
+	m.Update(FooterCleanProcessMsg{Generation: firstGen})
+	if m.currentMsg != "Copied node: linux-1" {
+		t.Fatalf("stale timer cleared newer notification: got %q", m.currentMsg)
+	}
+
+	m.Update(FooterCleanProcessMsg{Generation: m.notiGen})
+	if m.currentMsg != "" {
+		t.Fatalf("matching timer did not clear notification: got %q", m.currentMsg)
+	}
+}

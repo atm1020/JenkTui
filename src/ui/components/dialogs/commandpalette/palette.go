@@ -28,6 +28,7 @@ const (
 	NotificationsOff
 	NotificationsSilent
 	NotificationsBell
+	CopyNode
 )
 
 type Entry struct {
