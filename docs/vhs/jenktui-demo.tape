@@ -1,7 +1,7 @@
 # JenkTui showcase
 #
 # Prerequisites:
-#   - Install VHS and DroidSansM Nerd Font.
+#   - Install VHS and JetBrainsMono Nerd Font.
 #   - Configure JenkTui against the repository's local Jenkins controller.
 #   - Seed the demo jobs with `task jenkins:lts` and `task seed`.
 #   - Use JenkTui's default keybindings.
@@ -19,7 +19,7 @@ Require ./jenktui
 
 Set Shell "bash"
 Set Theme "GitHub Dark"
-Set FontFamily "DroidSansM Nerd Font"
+Set FontFamily "JetBrainsMono Nerd Font"
 Set FontSize 28
 Set LineHeight 1.1
 Set Width 2560

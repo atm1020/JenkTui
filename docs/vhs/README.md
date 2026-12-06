@@ -6,7 +6,7 @@ rendered documentation asset is the optimized animated
 
 ## Render
 
-Install [VHS](https://github.com/charmbracelet/vhs) and DroidSansM Nerd Font,
+Install [VHS](https://github.com/charmbracelet/vhs) and JetBrainsMono Nerd Font,
 then prepare the repository's local Jenkins data. The full render is verified
 with VHS **0.11.0**; VHS 0.12.0 has an upstream render-context cancellation bug
 that can report success without creating the MP4. If affected, install 0.11.0
