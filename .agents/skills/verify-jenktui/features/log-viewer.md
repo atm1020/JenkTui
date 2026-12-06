@@ -1,35 +1,73 @@
-# Console log viewer
+# Console log viewer (integrated Build & Log page)
 
-The log viewer shows a build's full console log. It loads the log in chunks,
-supports vim-style movement, and searches within the log, showing a match
-counter and next/previous navigation. It is built for logs with thousands of
-lines.
+The console log viewer is integrated directly into the Build page's `log` panel
+(replacing separate `joblog` and `flowlogviewer` screens). Opening a log via
+`L` from Job or My Runs lands straight in the Build page's zoomed full-console
+log view (`zoomed`), and pressing `z` (or `Esc`) unzooms into the full split
+Build + Stages + Steps + Log view. It loads logs in chunks, indexes stage/step/
+outside-of-stage lines from Jenkins' `/logText/progressiveHtml` (with
+`/consoleText` fallback), supports vim-style movement, and searches within the
+log with a match counter and next/previous navigation.
 
 ## Sub-features
 
-- `log-open`: `L` on a job page (stage pane's selected build) or a build page opens the
-  full log. The footer breadcrumb ends with `console`.
-- `log-status`: a status line `Loaded: a-b/N | Line: x | Scroll: y%`.
-- `log-move`: `j`/`k` move by line, `{` pages down, `}` pages up, `G` (or
+- `log-open`: `L` on a job page (`[1] builds` pane's selected build) or My Runs row
+  opens the unified Build page in zoomed full console log mode (`zoomed`,
+  footer breadcrumb ends with `console`). On the build page, `L` toggles Full
+  Console ↔ scoped log (focusing the log pane first if already in `full` mode);
+  `z` toggles zoomed log mode (`z`/`Esc` restores the pre-zoom pane; `1`/`2`
+  unzoom straight to stages/steps).
+- `log-sidebar`: in zoomed log mode (`L` or `z`), `\` (configurable via
+  `key_map.build.toggle_log_sidebar`) toggles a collapsible right-hand
+  Stages/Steps outline panel (defaults to closed, resets to closed on unzoom).
+  Opening focuses the panel with only the active stage expanded; `j`/`k` move
+  across stages/steps and live-sync the log; `space` toggles expand/collapse
+  and `l`/`→` expands a stage (fetching steps on demand); `h`/`←` collapses or
+  jumps to parent stage; `Enter` focuses the log while keeping the panel open;
+  `Tab`/`Shift+Tab` toggles focus between log and panel; `Esc` closes the panel
+  first (second `Esc` unzooms).
+- `log-scopes`: `s`/`S` cycle through the 4 scopes: `full` (with instant
+  stage/step jump), `stage` (de-interleaved across parallel branches), `step`,
+  and `outside` (Pre-stage setup & Post-stage errors/stacktraces).
+- `log-status`: a status line `Loaded: a-b/N | Line: x | Scroll: y%` in the
+  embedded log toolbar.
+- `log-move`: when the `[3] log` pane is focused (`3`/`Tab`/`Enter` from
+  steps/zoomed), `j`/`k` move by line, `{` pages down, `}` pages up, `G` (or
   `end`) jumps to the bottom, and `gg` (or `home`) jumps to the top.
-- `log-search`: `/` focuses `Search in logs...`. Type the query and press
-  Enter to show a `k/N` match counter. `n` and `p` go to the next and
-  previous match.
-- `log-wrap`: `w` toggles line wrapping.
+- `log-search`: `/` focuses the inline search input (also works directly from
+  the stages and steps panes). Type the query and press Enter to show a `k/N`
+  match counter (`Esc` cancels search). `n` and `p` go to the next and previous
+  match.
+- `log-wrap`: `w` toggles line wrapping. Exercise wrapped continuation gutters,
+  embedded ANSI colors, timestamps, visual selection, and search highlights on
+  wrapped rows against `DevTeam/Backend/log-wrap-styles`.
 - `log-timestamps`: `t` (configurable via `key_map.log_viewer.cycle_timestamps`)
   cycles leading log timestamp display through `compact` (default, configurable
   via `log_timestamp_mode` in `config.json`: dimmed `HH:MM:SS` with duplicate
   Timestamper/tool timestamps collapsed) → `hide` (leading timestamps stripped)
-  → `full` (raw unmodified lines).
+  → `full` (raw unmodified lines). Works from any pane on the Build page and
+  preserves the chosen mode across scope switches. Exercise against
+  `DevTeam/Backend/timestamper-pipeline` and
+  `DevTeam/Backend/timestamp-formats-log`.
 - `log-visual`: `v` starts visual (line selection) mode, `y` yanks the
   selection to the clipboard, and `esc` exits.
+- `log-live-follow`: opening an in-progress build (via `Enter` or zoomed `L`
+  from Job or My Runs) automatically streams incremental progressive chunks
+  (`/logText/progressiveHtml`, falling back to `/logText/progressiveText` and
+  `/consoleText`) and follows the live tail (`● LIVE` badge + `[F] ■ follow`).
+  Scrolling up (`k`, `}`, `gg`), searching (`/`), or entering visual mode (`v`)
+  auto-pauses follow (`○ PAUSED` + `[F] □ follow`) while lines continue loading
+  in the background; `G` or `F` resumes follow and jumps to the latest output.
+  When the build completes, final lines drain automatically and the live badge
+  clears.
 
 ## How to get to it (user POV)
 
-- Job page → `L` (the stage pane's selected build's log).
-- Build page → `L` (full log), or `ctrl+l` (the selected stage's step log;
-  this uses the selected flow step and leaves the build breadcrumb unchanged).
-- My Runs row → `L`.
+- Job page → `L` (unified Build page opened in zoomed full console log mode).
+- Build page → inline `[3] log` pane (auto-loaded on open; `3`/`Tab`/`Enter`
+  from steps focuses it, `s`/`S` cycle scopes, `L` toggles full/scoped, `z`
+  zooms).
+- My Runs row → `L` (unified Build page opened in zoomed full console log mode).
 
 ## Driving it with jt
 
@@ -40,23 +78,21 @@ Preconditions:
   `$J jenkins RUN '/job/DevTeam/job/Backend/job/log-heavy-job/api/json?tree=lastCompletedBuild[number]'`).
   If it has none, trigger one first, following
   [trigger-and-my-runs.md](./trigger-and-my-runs.md).
-- For observing visual timestamp prefix changes across `compact` / `hide` /
-  `full`, open a completed build whose console log contains leading timestamps
-  (for example a Timestamper-enabled pipeline or lines prefixed with ISO-8601 /
-  `HH:MM:SS` timestamps). If no seeded job on the local Jenkins emits leading
-  timestamps, trigger a disposable local build with timestamped output or use
-  `DevTeam/Backend/log-heavy-job` to confirm mode cycling and post-cycle search
-  stay healthy.
+- For the timestamp-mode steps below, `DevTeam/Backend/timestamp-formats-log`
+  also has a completed build (check with
+  `$J jenkins RUN '/job/DevTeam/job/Backend/job/timestamp-formats-log/api/json?tree=lastCompletedBuild[number]'`).
+  `DevTeam/Backend/timestamper-pipeline` can additionally be used to verify
+  Jenkins Timestamper output across parallel stages.
 
 Steps:
 
 - **Open the job.**
   - Run `$J keys RUN C-p && $J wait RUN 'Global Search'`.
   - Then run `$J keys RUN C-r && $J wait RUN 'Global Search' && $J type RUN log-heavy-job && $J keys RUN Enter && $J wait RUN '‣ .*log-heavy-job'`.
-  - Then run `$J keys RUN Enter && $J crumb RUN 'Backend.*log-heavy-job' && $J wait RUN '│ #[0-9]+ │'`.
-    If you skip the build-box wait, the job page silently drops `L`.
+  - Then run `$J keys RUN Enter && $J crumb RUN 'Backend.*log-heavy-job' && $J wait RUN '\[1\] builds' && $J wait RUN '#[0-9]+'`.
+    If you skip the builds-pane wait, the job page silently drops `L`.
 - **Open the log.**
-  - Run `$J keys RUN L && $J wait RUN 'Loaded:'`.
+  - Run `$J keys RUN L && $J crumb RUN 'log-heavy-job.*console' && $J wait RUN 'Loaded:' && $J wait RUN 'zoomed'`.
   - Expect `Loaded: a-b/N | Line: 1 | Scroll: 0%`, with the actual log's
     total. Buffer windows depend on viewport size, not fixed 250-line
     chunks. The footer matches `log-heavy-job.*console`.
@@ -71,49 +107,60 @@ Steps:
 - **Next and previous match.**
   - Run `$J type RUN nnn && $J wait RUN '4/500'`.
   - Then run `$J keys RUN p && $J wait RUN '3/500'`.
-  - Verified 2026-10-03 on build #33 (`dist/verify/proof-pages/`).
+- **Toggle zoomed stages/steps side panel.**
+  - Run `$J keys RUN '\' && $J wait RUN '\[\\\] stages'`.
+  - Confirm the right-hand outline opens (default was closed) with the active
+    stage expanded. Navigate with `j`/`k` and expand/collapse with `l`/`h` or
+    `Space`, press `Tab` or `Enter` to focus the log while keeping the panel
+    open, and press `Escape` to close the panel while staying zoomed.
+- **Unzoom into the unified Build view.**
+  - Run `$J keys RUN z && $J wait RUN 'Build #' && $J wait RUN 'stages'`.
+  - Confirms `Job -> L` opens the integrated Build + Log page and preserves the
+    inline search/cursor state when switching between zoomed and split views.
 - **Cycle all three timestamp modes (`compact` → `hide` → `full` → `compact`).**
-  - Open a build log (from Job → `L`, Build → `L`, or My Runs → `L`) and wait
-    for `Loaded:`.
-  - Default startup mode is `compact`: snap before cycling
-    (`$J snap RUN log-ts-compact`). On timestamped lines, leading timestamps
-    render as dimmed `HH:MM:SS` (collapsing duplicate Timestamper/tool
-    prefixes).
+  - Open `DevTeam/Backend/timestamp-formats-log` via Global Search (`C-p`,
+    `C-r`, type `timestamp-formats-log`, `Enter`, `Enter`), wait for
+    `\[1\] builds` and `#[0-9]+`, then open the zoomed log with
+    `$J keys RUN L && $J crumb RUN 'timestamp-formats-log.*console' && $J wait RUN 'Loaded:'`.
+  - Confirm default `compact` mode: `$J wait RUN '\[t\] ts:compact'` and
+    `$J snap RUN log-ts-compact`. Leading ISO/RFC3339 timestamps render as
+    dimmed `HH:MM:SS` (e.g., `09:13:47  INFO  [ci-runner]`).
   - Press `t` to switch to `hide`:
-    `$J keys RUN t && $J wait RUN 'Loaded:' && $J snap RUN log-ts-hide`.
-    Leading timestamps are stripped from rendered lines.
+    `$J keys RUN t && $J wait RUN '\[t\] ts:hide' && $J snap RUN log-ts-hide`.
+    Leading timestamps are stripped (e.g., `INFO  [ci-runner]`).
   - Press `t` again to switch to `full`:
-    `$J keys RUN t && $J wait RUN 'Loaded:' && $J snap RUN log-ts-full`.
-    Raw unmodified timestamps appear.
+    `$J keys RUN t && $J wait RUN '\[t\] ts:full' && $J snap RUN log-ts-full`.
+    Raw unmodified timestamps appear (e.g., `2026-12-05T09:13:47Z INFO  [ci-runner]`).
   - Press `t` once more to wrap back to `compact`:
-    `$J keys RUN t && $J wait RUN 'Loaded:' && $J snap RUN log-ts-compact-wrap`.
+    `$J keys RUN t && $J wait RUN '\[t\] ts:compact'`.
 - **Search after changing timestamp modes.**
-  - After switching to `hide` (press `t` from `compact`), run a search for a
-    log payload string (for example `Processing batch` on `log-heavy-job` or a
-    message token on a timestamped build):
-    `$J keys RUN / && $J type RUN 'Processing batch' && $J keys RUN Enter && $J wait RUN '1/[0-9]+'`.
+  - Cycle to `hide` (`$J keys RUN t && $J wait RUN '\[t\] ts:hide'`), then
+    search for a payload string:
+    `$J keys RUN / && $J type RUN 'INFO' && $J keys RUN Enter && $J wait RUN '1/[0-9]+'`.
   - Step matches with `$J keys RUN n && $J wait RUN '2/[0-9]+'` and
     `$J keys RUN p && $J wait RUN '1/[0-9]+'`, then snap
     (`$J snap RUN log-ts-search-hide`).
-  - Press `t` to switch to `full`, repeat `/` search + `Enter` + `n`/`p`, and
-    snap (`$J snap RUN log-ts-search-full`) to confirm match counts,
-    highlighting, and navigation remain accurate after mode changes.
+  - Cycle to `full` (`$J keys RUN t && $J wait RUN '\[t\] ts:full'`) and repeat
+    `/` search (e.g. `Tomcat` or `INFO`) to confirm search highlights and
+    match navigation remain accurate across mode switches
+    (`$J snap RUN log-ts-search-full`).
 - **Configured `log_timestamp_mode` and custom `cycle_timestamps` keybinding.**
-  - Verify explicit startup modes (`"compact"`, `"hide"`, `"full"`) and a
-    custom cycle keybinding using `JT_CONFIG_JSON`:
+  - Start a dedicated RUN with custom config (repeat with
+    `"log_timestamp_mode":"full"` or `"compact"` if verifying a specific
+    startup mode):
     ```bash
     JT_CONFIG_JSON='{"log_timestamp_mode":"hide","key_map":{"log_viewer":{"cycle_timestamps":["T"]}},"notification":{"desktop_enabled":false}}' \
       $J up ts-custom && $J doctor ts-custom
     ```
-  - Open a build log via `L` and wait for `Loaded:`.
-  - Snap the initial `hide` render (`$J snap ts-custom log-ts-custom-hide`).
-  - Confirm default `t` no longer cycles (`$J keys ts-custom t` leaves the
-    rendered lines unchanged), then cycle through the remaining modes with `T`:
-    - `$J keys ts-custom T && $J wait ts-custom 'Loaded:' && $J snap ts-custom log-ts-custom-full`
-    - `$J keys ts-custom T && $J wait ts-custom 'Loaded:' && $J snap ts-custom log-ts-custom-compact`
-  - Run `/` search after cycling to confirm matches still resolve cleanly, then
-    tear down with `$J down ts-custom` (repeat with `"log_timestamp_mode":"full"`
-    or `"compact"` if verifying a specific startup mode).
+  - Open `DevTeam/Backend/timestamp-formats-log` and press `L`.
+  - Confirm the configured startup mode and custom hint:
+    `$J wait ts-custom '\[T\] ts:hide' && $J snap ts-custom log-ts-custom-hide`.
+  - Verify the default `t` key no longer cycles (screen stays `[T] ts:hide`),
+    then cycle through all remaining modes with the custom key `T`:
+    - `$J keys ts-custom T && $J wait ts-custom '\[T\] ts:full' && $J snap ts-custom log-ts-custom-full`
+    - `$J keys ts-custom T && $J wait ts-custom '\[T\] ts:compact' && $J snap ts-custom log-ts-custom-compact`
+  - Run a search after cycling (`/` → `INFO` → `Enter`) and confirm `1/[0-9]+`
+    matches appear, then tear down with `$J down ts-custom`.
 - **Proof.**
   - Run `$J snap RUN log-search-1` after the search.
   - Run `$J snap RUN log-search-4` after `nnn`.
@@ -136,8 +183,7 @@ Steps:
   so search for log message text when testing across `hide` and `full` modes.
 - `y` writes the **host** clipboard (it escapes the sandbox). Use it only
   when verifying yank, and say so in the proof.
-- Full console opening downloads a snapshot; it does not continuously
-  tail a running build. Reopening can fetch newer output. Use a completed,
-  numbered build for count comparisons.
+- In-progress builds auto-follow and stream new output dynamically (`● LIVE`);
+  use a completed, numbered build when asserting an exact static line count.
 - Full `Loaded:` and match-counter handles require a wide terminal; keep
   the default 160 columns for these recipes.

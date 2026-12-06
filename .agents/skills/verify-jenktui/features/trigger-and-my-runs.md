@@ -30,19 +30,19 @@ replay, or delete them.
   `Are you sure you want to trigger…`. `y` confirms, and `n`/`esc` cancel
   without side effects.
 - `trigger-toast`: a confirmed trigger shows `Build triggered` in the footer.
-- `trigger-live`: the new build appears in the job page's stage grid
-  with an animated spinner. The left Builds column can stay stale (see
-  [job-and-build.md](./job-and-build.md)); report that as a product issue.
+- `trigger-live`: the new build appears live in the job page's `[1] builds`
+  pane with an animated spinner (preserving the previous selection until you
+  move onto it).
 - `myruns-row`: `m` opens `My Runs`. The triggered run shows `In progress`,
   then its final status (`Success` for mobile-app) without a manual refresh.
 - `myruns-persist`: the run is a row in `runs.db` table `runs`
   (`server_id='local'`), and its trigger intent is resolved in
   `trigger_intents`.
 - `myruns-actions`: Enter opens the build, `ctrl+j` opens the job immediately
-  in its loading state, `L` the log, `r` replay,
-  `ctrl+b` re-trigger, `d` delete the row, `/` filter, `s`/`S` sort,
-  `t` open the filter editor focused on Status (Up/Down selects), and
-  `R` reset.
+  in its loading state, `L` the log, `r` replay, `ctrl+b` re-trigger,
+  `x` cancel/abort, `o`/`O` open build/job in browser, `d` delete the row,
+  `/` filter, `s`/`S` sort, `t` open the filter editor focused on Status
+  (Up/Down selects), and `R` reset.
 
 ## How to get to it (user POV)
 
@@ -63,7 +63,7 @@ Steps:
 
 - **Open the job.**
   - Run `$J keys RUN C-p && $J wait RUN 'Global Search' && $J type RUN mobile-app && $J keys RUN Enter && $J wait RUN '1 item'`.
-  - Then run `$J keys RUN Enter && $J crumb RUN 'Frontend.*mobile-app' && $J wait RUN '│ #[0-9]+ │'`.
+  - Then run `$J keys RUN Enter && $J crumb RUN 'Frontend.*mobile-app' && $J wait RUN '\[1\] builds' && $J wait RUN '#[0-9]+'`.
   - Then run `$J snap RUN trigger-before`.
 - **Ask to trigger.**
   - Run `$J keys RUN C-b && $J wait RUN 'Are you sure you want to trigger'`.
@@ -79,9 +79,7 @@ Steps:
   - Then run `$J snap RUN trigger-toast`.
 - **Live build on the job page.**
   - Run `$J wait RUN '#B+1' 30`, putting the literal number in the regex.
-  - The new build appears as a stage-grid row with a spinner. The left
-    `Builds` column may stay stale; see Gotchas in
-    [job-and-build.md](./job-and-build.md). Do not wait on `│ #B+1 │`.
+  - The new build appears live at the top of `[1] builds` with a spinner.
 - **My Runs while running.**
   - Run `$J keys RUN m && $J wait RUN 'My Runs' && $J wait RUN 'In progress' 30`.
   - Then run `$J snap RUN myruns-running`.
@@ -89,9 +87,9 @@ Steps:
   - Wait for the actual row (`$J wait RUN '#<B+1>.*In progress'`, substituting
     the build number), not just the `My Runs` header or job-name filter.
   - Run `$J snap RUN myruns-job-before && $J keys RUN C-j`.
-  - Run `$J crumb RUN 'Frontend.*mobile-app' && $J wait RUN '│ #[0-9]+ │'`
+  - Run `$J crumb RUN 'Frontend.*mobile-app' && $J wait RUN '\[1\] builds' && $J wait RUN '#[0-9]+'`
     and `$J snap RUN myruns-job-after`.
-  - The first frame can be `Loading job...`; wait for build boxes before
+  - The first frame can be `Loading job...`; wait for `\[1\] builds` before
     sending job actions. Press `m`, wait for the breadcrumb and actual row,
     then continue observing completion.
 - **Completion tracked.**

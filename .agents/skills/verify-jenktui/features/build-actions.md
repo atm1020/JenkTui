@@ -14,12 +14,14 @@ cancel a running build. Every action has an observable Jenkins side effect.
   and the values reach Jenkins.
 - `params-error`: if Jenkins rejects the request, a `Failed to trigger build` dialog
   appears and the log records `Failed to trigger build`. `esc` closes it.
-- `artifacts-select`: `d` on a build page opens `Download artifacts`, a
-  list of `[ ] name` entries with `N of M selected`. `space` toggles an
-  entry, Enter downloads the selected ones, `a` downloads all, and `D` on
-  the build page downloads everything without the selector. After saving,
-  a confirmation asks `Downloaded N artifact(s). Open folder?`; use `n`
-  to dismiss without launching the host file manager.
+- `artifacts-select`: `d` on a build page opens `Download artifacts` when the
+  build has 2 or more artifacts (a single artifact downloads directly; 0 warns
+  `No artifacts available for this build`). The dialog lists `[ ] name` entries
+  with `N of M selected`: `space` toggles an entry, Enter downloads the selected
+  ones, `a` downloads all, and `D` on the build page downloads everything
+  without the selector. After saving, a confirmation asks
+  `Downloaded N artifact(s). Open folder?`; use `n` to dismiss without
+  launching the host file manager.
 - `artifacts-saved`: the toast reads `Artifacts saved to <path>`. Files land
   under `<data>/artifacts/<server-id>/<job-path-with-underscores>/<build>/`
   with mode `0600`.
@@ -49,7 +51,7 @@ cancel a running build. Every action has an observable Jenkins side effect.
 Preconditions:
 
 - A fresh RUN. Use the canonical "open a job" sequence from `SKILL.md` for
-  each job below, ending on `$J wait RUN '│ #[0-9]+ │'`.
+  each job below, ending on `$J wait RUN '\[1\] builds' && $J wait RUN '#[0-9]+'`.
 - Jobs: `Ops/Deployments/deploy-service` (string param `ENVIRONMENT`, about
   11s), `DevTeam/Backend/artifact-generator` (5 artifacts), and
   `Ops/Monitoring/long-running-scan` (runs long enough to cancel).
@@ -71,8 +73,9 @@ Steps:
     lists `ENVIRONMENT = verify-env`.
 - **Artifacts.**
   - On artifact-generator, run `$J keys RUN Enter`, wait for the actual
-    `Build #N` and `coverage.csv` before acting. The header alone can appear
-    while the page is still loading.
+    `Build #N` and `Artifacts: 1\.` before acting (later filenames in the
+    single-line `Artifacts:` summary can truncate on narrower panes, and the
+    header alone can appear while the page is still loading).
   - Run `$J keys RUN d && $J wait RUN 'Download artifacts'`.
   - Run `$J keys RUN j j Space && $J wait RUN '\[x\] coverage.csv'`.
   - Run `$J keys RUN Enter && $J wait RUN 'Downloaded 1 artifact' 10`.
@@ -97,8 +100,8 @@ Steps:
     `Build triggered`.
   - Poll Jenkins until `…/lastBuild/api/json?tree=number,building` shows
     `building: true`.
-  - Move the selection onto the new build with `$J keys RUN k k k k`. The
-    stage grid's `┃` marker should sit next to `#<new>`.
+  - Wait for `#<new>` to appear at the top of `[1] builds`, then move the
+    selection onto it with `$J keys RUN k` and wait for `▸ .*#<new>`.
   - Run `$J keys RUN x && $J wait RUN 'Are you sure you want to cancel build #<new>'`.
   - Run `$J keys RUN y && $J crumb RUN 'cancelled successfully' 10`.
   - Proof: Jenkins `…/<new>/api/json?tree=result` returns `ABORTED`, and
@@ -125,10 +128,10 @@ ABORTED.
   choice XML and updates existing jobs. Inspect the parameter definitions
   before using this fixture; reseed when appropriate rather than assuming
   all current installations reproduce the rejection.
-- After a trigger, the job page's selection stays on the **previous** build
-  (stale Builds column; see [job-and-build.md](./job-and-build.md)). If
-  you press `x` right away, it targets the old, finished build and warns
-  that the build has already finished. Move the selection first.
+- After a trigger, `[1] builds` updates live with the new build at the top
+  while deliberately preserving selection on the **previous** build
+  (`prevSelectedID`). If you press `x` right away, it targets the old, finished
+  build and warns that the build has already finished. Move up (`k`) first.
 - Every action here runs or aborts real builds on the Docker Jenkins. Use
   short jobs, and do not loop.
 - `jt type` passes `--` to tmux, so text that starts with `-` is sent as

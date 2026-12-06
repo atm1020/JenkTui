@@ -179,6 +179,7 @@ The filename without `.json` is the theme name. A file whose name matches a buil
 {
   "poll_interval": 3,
   "theme": "GitHub Dark",
+  "log_timestamp_mode": "compact",
   "notification": {
     "desktop_enabled": false,
     "sound_enabled": false
@@ -287,6 +288,11 @@ The filename without `.json` is the theme name. A file whose name matches a buil
       }
     },
     "job": {
+      "focus_builds": ["1"],
+      "focus_stages": ["2"],
+      "next_pane": ["tab"],
+      "prev_pane": ["shift+tab"],
+      "back_pane": ["esc"],
       "up": ["up", "k"],
       "down": ["down", "j"],
       "builds_view": ["B"],
@@ -299,15 +305,28 @@ The filename without `.json` is the theme name. A file whose name matches a buil
       "open_build_view": ["enter"],
       "cancel_build": ["x"],
       "trigger_build": ["ctrl+b"],
-      "search": ["/"]
+      "search": ["/"],
+      "favorite": ["F"],
+      "copy_node": ["n"]
     },
     "build": {
-      "next_stage": ["l"],
-      "prev_stage": ["h"],
+      "focus_stages": ["1"],
+      "focus_steps": ["2"],
+      "focus_log": ["3"],
+      "next_pane": ["tab"],
+      "prev_pane": ["shift+tab"],
       "up": ["k", "up"],
       "down": ["j", "down"],
-      "open_step_log": ["ctrl+l"],
+      "select": ["enter"],
+      "back_pane": ["esc"],
+      "next_stage": [">"],
+      "prev_stage": ["<"],
+      "cycle_log_scope": ["s"],
+      "prev_log_scope": ["S"],
+      "zoom_log": ["z"],
       "open_full_log": ["L"],
+      "retry_log": ["R"],
+      "follow_log": ["F"],
       "download_artifacts": ["d"],
       "download_all_artifacts": ["D"],
       "copy_node": ["n"],
@@ -336,7 +355,9 @@ The filename without `.json` is the theme name. A file whose name matches a buil
       "component_up": ["ctrl+k"],
       "component_down": ["ctrl+j"],
       "next": ["n"],
-      "prev": ["p"]
+      "prev": ["p"],
+      "wrap": ["w"],
+      "cycle_timestamps": ["t"]
     },
     "script_view": {
       "run": ["r"],
@@ -600,6 +621,10 @@ task log:gojenkins
 - [gojenkins](https://github.com/atm1020/gojenkins) — Jenkins API client
 - [Chroma](https://github.com/alecthomas/chroma) — Syntax highlighting
 - [beeep](https://github.com/gen2brain/beeep) — Native desktop notifications
+
+## References
+
+- **Omaci** — Design inspiration for the framed master-detail job and build views, Stage Timeline View, smart stage/step focus, and inline log viewer.
 
 ## License
 

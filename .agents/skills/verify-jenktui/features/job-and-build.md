@@ -1,19 +1,43 @@
 # Job and build pages
 
-The job page shows a job's health and recent builds, with each build's
-stages laid out as a grid. Opening a build shows its metadata, its artifacts,
-and its stages, each with a status and duration.
+The job page uses an Omaci-inspired framed master-detail layout matching the
+build page: a compact framed `job` summary bar at the top, a left `[1] builds`
+pane with single-line build rows (status icon/spinner, `#N`, mini stage-status
+dots, compact duration, start time, and inline `/` filter), and a right
+`[2] stages` Stage Timeline View previewing the selected build's stages on a
+shared horizontal time axis with zero horizontal overflow (including indented
+`├─`/`└─` parallel branches and direct stage drill-in). Opening a build shows
+an Omaci-inspired unified layout: a compact framed `build` summary bar, a
+framed `[1] stages` Stage Timeline View plotted on a shared horizontal time
+axis with tree connectors and durations, and a split bottom area pairing a
+compact `[2] steps` list on the left with an inline `[3] log` viewer on the
+right (with instant stage/step jumping, 4 log scopes cycled via `s`/`S` —
+`full`, `stage`, `step`, `outside` — and `[z]` log zoom).
 
 ## Sub-features
 
 - `job-unsupported`: an unresolved target with no supported page stays on
   the destination with `Navigation to ... is not supported` and a configured
   Back-key hint. Back returns to the caller; Forward reopens the message.
-- `job-header`: the job name, `Health Score: N%` (or
-  `No health report available`), and the build stability text.
-- `job-builds`: a `Builds` column of up to 10 `#N` boxes derived from the
-  classic stage view (`wfapi/runs`), newest first, staying live-synced as new
-  builds start. A selected build shows its date and duration.
+- `job-header`: compact 4-line framed `job` bar showing the folder path in its
+  top border, job name, favorite bookmark, `Health Score: N%` (or
+  `No health report available`), run count, and build stability text.
+- `job-builds`: `[1] builds` pane showing recent `#N` runs from classic
+  `wfapi/runs`, newest first, staying live-synced as new builds start. Each
+  row shows its status icon/spinner, `#N`, mini stage-status dots (`●`/`✖`/
+  `◐`/`◔`/`○`), compact duration, and start timestamp. `/` filters inline by
+  build ID, status, or stage name (`Enter` applies, `Esc` clears).
+- `job-insights`: framed `insights` card stacked below `[1] builds` when the
+  terminal height allows (auto-collapsing on short terminals), showing
+  analytics over the loaded run window: pass rate and streak, outcome-colored
+  duration sparkline + average (and min/max range when room), selected build
+  summary (`Selected #N` with failure/active/slowest callout, duration delta
+  vs. avg, stage breakdown, and distinct nodes), root-cause top failing stages,
+  slowest stages (avg with mini bars), and per-run build parameters
+  (`Parameters (#N)`, loaded via one cached background batch query for
+  parameterized jobs with non-default values highlighted and secret/password
+  values masked). Updates `Selected #N` and `Parameters (#N)` live as build
+  selection moves while keeping window trends anchored to all loaded runs.
 - `job-startup`: the first ready content includes stage summaries from classic
   `/wfapi/runs` (without `fullStages=true`), without a second runs fetch or a
   later stage pop-in. Cold URL opens wait for both the projected job record
@@ -24,24 +48,67 @@ and its stages, each with a status and duration.
   failure replaces loading with `Could not load pipeline runs:` plus the
   underlying error and Back hint. A successful retry restores stages; refresh
   failures leave already-loaded runs usable.
-- `job-stages`: for each build, the stage boxes show the stage name and
-  duration (for mobile-app: `Checkout`, `Dependencies`, `Lint`,
-  `Unit Tests`, `Build iOS`, and more).
-- `job-nav`: `j`/`k` move between builds. `B`/`S` focus the builds pane or
-  the stages pane.
-- `build-open`: Enter opens `Build #N` with `Started`, `Duration`,
-  `Status`, `Started by`, `Details`, `Node`, and `Artifacts`. Opening from a
-  job page fetches projected build details (`?tree=` without `depth=1`) and
-  the initial stage node in parallel (1 RTT); opening from My Runs / URL-only
-  fetches projected job details (`?tree=` without `builds`), `wfapi/describe`,
-  and projected build details in parallel before the initial stage node
-  (2 RTTs), preserving instant `ctrl+b` triggers, `p` build params, artifact
-  downloads, browser open, and `ctrl+j` return to the job page.
-- `build-stages`: on the build page, `h`/`l` move the highlighted stage
-  (drawn with a double border); `j`/`k` select a step in its details.
-- `build-step-log`: `ctrl+l` opens the selected flow step's log, not
-  necessarily all output from that stage. The footer **stays** at
-  `…mobile-app  N` (no `console`).
+- `job-stages`: `[2] stages` previews the currently selected build using the
+  shared Stage Timeline View (`STAGE` / time axis / `DUR`, `▄` bars, pulsing
+  running bars + `now` marker, bottom-right `[n] node: <execNode>` border
+  readout showing the build summary while `[1] builds` is focused or the focused
+  stage's node while `[2] stages` is focused — with `n` copying the node or
+  opening the node selector — and `├─`/`└─` tree connectors for parallel
+  branches such as `webapp-build`: `Install`, `Parallel Tests { Unit,
+  Integration, Lint }`, `Bundle`), with zero horizontal overflow.
+- `job-nav`: `[1] builds` is focused initially; `j`/`k` move between builds
+  and update `[2] stages` live. `1`/`2` (or `B`/`S`) and `Tab`/`Shift+Tab`
+  switch between `[1] builds` and `[2] stages`; `Esc` returns from `[2] stages`
+  to `[1] builds`. In `[2] stages`, `j`/`k` step across navigable stages and
+  `Enter` opens the Build page focused directly on that stage.
+- `build-open`: Enter opens the framed `build` bar (`Build #N` with `Started`,
+  `Status`, `Started by`, `Details`, `Node`, and `Artifacts`, without a
+  duplicate top-right status badge), the framed `[1] stages` timeline (sharing
+  the job page's `stagetimeline.Pane` header `#N · <summary>` on the left and
+  status icon + compact duration on the right), and the split `steps` + inline
+  `log` panes. Opening
+  from a job page fetches projected build details (`?tree=` without `depth=1`)
+  and the initial stage node in parallel (1 RTT); opening from My Runs /
+  URL-only fetches projected job details (`?tree=` without `builds`),
+  `wfapi/describe`, and projected build details in parallel before the initial
+  stage node (2 RTTs), preserving instant `ctrl+b` triggers, `p` build params,
+  artifact downloads, browser open, and `ctrl+j` return to the job page.
+  Opening a failed or running build auto-focuses the first failed navigable
+  stage (or active stage if none failed), loads its steps, and loads + indexes
+  the inline console log (auto-following the live tail for in-progress builds,
+  or jumping to the focused stage/step line for completed builds).
+- `build-stages`: on the build page, stages render inside the `[1] stages` frame
+  as a Stage Timeline View (`STAGE` / time axis / `DUR`) with half-block bars
+  (`▄`, shaded/pulsing bars and a live `now` marker while running), a
+  bottom-right `[n] node: <execNode>` border readout tracking the focused stage, and
+  `├─`/`└─` tree connectors for parallel branches. `1`/`2`/`3` jump directly
+  between `[1] stages`, `[2] steps`, and `[3] log` (`Tab`/`Shift+Tab` cycle all
+  3 panes). `j`/`k`/`↑`/`↓` move vertically inside whichever pane is focused
+  (in `[1] stages`, moving the focus marker `▸` skips empty Declarative parallel
+  wrapper headings and jumps the inline log to that stage; `<`/`>` also hop
+  prev/next stage from any pane). `z` on `[1] stages` toggles full-screen zoomed
+  stages mode (`zoomed` in the top border); while zoomed, `j`/`k` navigate
+  stages, `Enter` unzooms and focuses `[3] log`, and `z` or `Esc` unzooms back
+  to the 3-pane view (`1`/`2`/`3` and `Tab`/`Shift+Tab` also unzoom). `Enter`
+  drills down (`stages → steps → log`) and `Esc` backs out (`zoom → log → prior pane → stages`).
+- `build-inline-log`: the right-hand `[3] log` pane supports 4 scopes cycled via
+  `s`/`S`: `full` (with stage/step jumping), `stage` (cleanly de-interleaved
+  across parallel branches via `/logText/progressiveHtml`), `step`, and
+  `outside` (showing Pre-stage setup and Post-stage errors/stacktraces outside
+  stages). In-progress builds stream incremental progressive chunks dynamically
+  with auto-follow (`● LIVE` / `[F] ■ follow`), pause on scroll-up (`○ PAUSED` /
+  `[F] □ follow`), resume on `G` or `F`, and drain final lines automatically on
+  completion. `z` toggles zoomed log mode (`z` unzooms immediately; `\` toggles
+  the collapsible right-hand `[\] stages` outline sidebar while zoomed, with
+  `Tab`/`Shift+Tab` switching focus between log and sidebar and `Esc` closing
+  the sidebar before unzooming; `1`/`2` unzoom straight to stages/steps); `L`
+  toggles full console log ↔ scoped log; `F` toggles live follow; `R` (or
+  `Enter` on error) retries loading.
+- `build-step-log`: `Enter` from `[2] steps` focuses `[3] log` on the selected
+  flow step (preserving the `Loading <stage> stage…` stale-details guard during
+  stage switches from both `[1] stages` and `[2] steps`). The footer **stays**
+  at `…mobile-app  N` (no `console`) in scoped mode, and shows `…console` when
+  focused on Full Console log.
 - `build-help`: `?` expands the footer into the full key list for the page.
 - `build-params`: `p` shows build parameters, or `No parameters used for
   this build` when empty.
@@ -67,9 +134,9 @@ Steps:
 - **Open the job.**
   - Follow `search-open-job` in
     [search-and-browse.md](./search-and-browse.md).
-  - Wait for `$J wait RUN '│ #[0-9]+ │'` before pressing any key. The
-    `Builds` column lists `#<lastBuild>` first (a stale column is possible;
-    see Gotchas).
+  - Wait for `$J wait RUN '\[1\] builds'` and a stage name (`Checkout` for
+    `mobile-app`) before pressing any key. `[1] builds` lists `#<lastBuild>`
+    first.
 - **Shared startup and replay.**
   - Repeat job opening from search, a folder row, Favorites, My Runs `ctrl+j`,
     and a build page `ctrl+j`. Snap the caller before opening and the ready
@@ -102,11 +169,19 @@ Steps:
 - **Inspect the stages.**
   - Run `$J screen RUN | grep -E 'Checkout|Unit Tests'`.
   - Stage names appear in the grid.
-- **Move the selection.**
-  - Run `$J keys RUN j`, then capture `$J snap RUN job-selection` and
-    inspect the ANSI selection against the preceding snapshot.
-  - The selected build changes to the second-newest build. Its date and
-    duration lines appear next to it.
+- **Move the selection and drill into a stage.**
+  - Run `$J keys RUN j`, wait for `[2] stages ─ #<N-1>`, then capture
+    `$J snap RUN job-selection`. The selected build changes to the
+    second-newest build, `[2] stages` updates live to its timeline, and the
+    `insights` card below `[1] builds` updates `Selected #<N-1>` while keeping
+    the job's `Pass rate`, `Duration` sparkline, stage analytics, and
+    `Parameters` (when parameterized, e.g. `complex-parallel-pipeline`) visible.
+  - Press `2` (or `Tab` / `S`) to focus `[2] stages`, `j` to move `▸` to
+    `Dependencies`, and `Enter` to open the Build page with `Dependencies`
+    focused in `[1] stages` and its steps preloaded in `[2] steps`
+    (`Stage: Dependencies`; `Esc` or `1` returns focus to `[1] builds` on the job page).
+  - Press `/` in `[1] builds` to filter builds by ID, status, or stage name
+    (`Enter` commits, `Esc` clears).
 - **Open the build.**
   - Run `$J keys RUN Enter && $J crumb RUN 'mobile-app.*<N>' && $J wait RUN 'Build #<N>'`.
   - Wait for loaded details (`$J wait RUN 'Stage ID:'` on this completed
@@ -114,37 +189,71 @@ Steps:
     Capture `$J snap RUN build-page` while on the build page.
   - Also verify opening a build from My Runs (`m`, wait for `#<N>`, Enter,
     wait for `Build #<N>` and `Stage ID:`) and returning via `ctrl+j` to the
-    job page (`Health Score` and `│ #[0-9]+ │`). Request projections and
+    job page (`Health Score` and `\[1\] builds`). Request projections and
     concurrency (1 RTT job→build, 2 RTTs My Runs→build) are pinned by
     `src/ui/components/build/loading_test.go`.
-- **Move between stages.**
-  - Run `$J keys RUN l`.
-  - The double-bordered box moves from `Checkout` to `Dependencies`.
-- **Switch stage and open its step log at once.**
-  - First restore Checkout with `h` and wait for its details (for this
-    fixture, `Stage ID: 6`). Then send `$J keys RUN l C-l` together.
-    If the footer reports `Loading Dependencies stage…`, wait for the
-    new details and press `C-l` again, then `$J wait RUN 'Loaded:'`.
-  - The log shows the **Dependencies** output (`Installing pods/gradle deps...`),
-    never Checkout's (`Checking out source...`). If you press `ctrl+l` before
-    the details have loaded, the footer may first say
-    `Loading Dependencies stage…`; press it again. Then run `b` and `h` to
-    return to Checkout. Explicitly select the intended flow step before
-    asserting its output. This guards #119.
-- **Step log.**
-  - Select Dependencies with `l`, wait for its details (`Stage ID: 12`
-    for this fixture), and select its `Print Message` step with `j`/`k`.
-    Run `$J keys RUN C-l && $J wait RUN 'Loaded:'`.
-  - The screen shows that step's Dependencies output
-    (`Installing pods/gradle deps...`). Cross-check with
-    `$J jenkins RUN '/job/DevTeam/job/Frontend/job/mobile-app/<N>/consoleText' | grep -c 'Installing pods'`.
-  - Then run `$J keys RUN b && $J wait RUN 'Build #<N>'`.
-- **Full log from the build page.**
-  - Run `$J keys RUN L && $J crumb RUN '<N>.*console' && $J wait RUN 'Loaded:'`.
-  - For #557, the status line reads `Loaded: 1-73/73`, and `jt jenkins …/consoleText | wc -l`
-    gives 74 (`jt jenkins` appends a newline). Then run `b`.
+- **Move between stages and panes.**
+  - From `[1] stages` (initial focus), run `$J keys RUN j`.
+  - The timeline focus marker (`▸`) moves from `Checkout` to `Dependencies`.
+  - Press `2` (or `Enter`) to focus `[2] steps`, `3` (or `Enter`) to focus
+    `[3] log`, `1` to return to `[1] stages`, and `Tab` / `Shift+Tab` to cycle
+    all 3 panes cleanly.
+- **Parallel stages (`DevTeam/Frontend/webapp-build`).**
+  - Open `DevTeam/Frontend/webapp-build` via Global Search (`C-p`), wait for
+    `$J crumb RUN 'Frontend.*webapp-build'`, `$J wait RUN '\[1\] builds'`, and
+    `$J wait RUN 'Parallel Tests'`, then capture `$J snap RUN parallel-job-page`.
+  - Confirm `[2] stages` renders the Stage Timeline View (`STAGE` / axis /
+    `DUR`) with `Install`, `Parallel Tests` (`├─ Unit`, `├─ Integration`,
+    `└─ Lint`), and `Bundle` with zero horizontal overflow, while `[1] builds`
+    shows compact stage-status dots (`●●●` / `●✖●`) per build.
+  - Open a completed build with `Enter`, wait for `$J wait RUN 'Stage ID:'`,
+    and capture `$J snap RUN parallel-build-page`. Confirm the Stage Timeline
+    View renders the `[1] stages` header, `STAGE` / time-axis / `DUR`,
+    horizontal block bars, and indented `├─`/`└─` parallel branches under
+    `Parallel Tests`.
+  - Press `j` from `Install` in `[1] stages` and verify navigation skips the
+    empty `Parallel Tests` wrapper heading and focuses `Unit` directly
+    (`Stage: Unit` in `[2] steps`), jumping the inline log to `Running unit tests...`.
+    Press `s` (`Stage: Unit`) to verify parallel branch de-interleaving (only
+    `Unit` lines), `s` again for step scope, and `s` again (`Outside Stages`)
+    for Pre-stage & Post-stage lines (`S` cycles backward).
+  - On a failed build (such as `#16` where `Integration` failed with an uncaught
+    post-stage `NoSuchMethodError`), verify smart auto-focus lands on `Integration`
+    and cycling to `Outside Stages` (`S` from `full`) surfaces the Post-stage
+    stacktrace.
+  - Trigger a live run (`C-b` → confirm `y`), wait for the new `#N` row and
+    final `SUCCESS` transition, then cross-check `$J db` (`runs` table) and
+    `$J jenkins` (`/job/DevTeam/job/Frontend/job/webapp-build/<N>/api/json`).
+  - For live mid-run parallel verification, open `DevTeam/Frontend/webapp-parallel-long`
+    (`Lint 10s`, `Unit 18s`, `Integration 26s`), trigger a live run (`C-b` → `y`),
+    and capture a mid-run snap while `Parallel Tests` is active: confirm `[2] stages`
+    renders `Parallel Tests` with indented `├─`/`└─` branches, pulsing running
+    bars, live `now` marker, and live elapsed durations on all active branches
+    (staying active even after `Lint` and `Unit` complete while `Integration` is
+    still running). Open the live build with `Enter` to confirm the Build page
+    Stage Timeline View renders the same grouped running branches, live `now`
+    marker, and live-following console log (`● LIVE` / `[F] ■ follow`).
+- **Switch stage and drill into step log at once.**
+  - First restore Checkout with `k` in `[1] stages` and wait for its details
+    (`Stage: Checkout` in `[2] steps`). Then send `$J keys RUN j Enter` together. If the
+    footer reports `Loading Dependencies stage…`, wait for
+    `Stage: Dependencies` and press `Enter` to enter steps and `Enter`
+    again to focus the step log; confirm the inline log shows Dependencies
+    output (`Installing pods/gradle deps...`), never Checkout's. Return focus
+    with `Escape` or `2`. This guards #119.
+- **Zoom stages & focus log with Enter.**
+  - From `[1] stages`, press `z` to zoom the stages view full-screen
+    (`$J wait RUN '\[1\] stages.*zoomed'`), navigate to another stage with `j`,
+    and press `Enter` to unzoom and focus `[3] log` (`$J wait RUN 'Build #<N>'`
+    and `[3] log` active). Verify `z` and `Escape` from zoomed stages also
+    unzoom back to `[1] stages`, and pressing `z` on `[2] steps` does not zoom
+    and shows a footer notification (`Zoom is not available for the steps pane`).
+- **Full log toggle & zoom from the build page.**
+  - Run `$J keys RUN L && $J crumb RUN '<N>.*console' && $J wait RUN 'Loaded:'`
+    to focus Full Console log inline, then `z` to zoom full-screen (`zoomed`)
+    and `Escape` (or `z`) to return to the split build view.
 - **Back to the job.**
-  - Run `$J keys RUN b && $J crumb RUN 'Frontend.*mobile-app' && $J wait RUN '│ #[0-9]+ │'`.
+  - From `[1] stages` or `[2] steps` (`1` or `2`), run `$J keys RUN b && $J crumb RUN 'Frontend.*mobile-app' && $J wait RUN '\[1\] builds'`.
 - **Proof.**
   - Run `$J snap RUN job-page` on the job page; retain the earlier
     `build-page` snap from the actual build page.
@@ -153,15 +262,16 @@ Steps:
 
 ## Gotchas
 
-- The left `Builds` column is capped to the 10 runs returned by classic Stage
+- The left `[1] builds` pane is capped to the 10 runs returned by classic Stage
   View (`wfapi/runs`), so older builds beyond the latest 10 do not appear in
-  the `Builds` filter. Newly triggered builds appear live in both `Builds` and
-  the stage grid as soon as polling observes them.
-- At 160 columns, only the first 5 to 7 stages fit. Later stages are cut
-  off at the right edge. Do not assert on `Deploy`-type stage names unless
-  you raised `JT_COLS`.
+  the filter. Newly triggered builds appear live at the top of `[1] builds` as
+  soon as polling observes them (preserving the previous selection until moved).
+- Both Job `[2] stages` and Build `[1] stages` use the vertical Stage Timeline
+  View with zero horizontal overflow and vertical viewport scrolling (`j`/`k`),
+  so stages are never clipped at the right edge; long parallel pipelines scroll
+  vertically instead.
 - A pipeline or unknown-kind target opens immediately with a centered `Loading job...`
-  spinner before its job data arrives. Wait for build boxes, not a header
+  spinner before its job data arrives. Wait for `\[1\] builds`, not a header
   or breadcrumb alone, before sending job keys; the loading frame may be
   too brief to catch against local Jenkins.
 - The job page animates (spinners) while a build runs. `snap` captures a
