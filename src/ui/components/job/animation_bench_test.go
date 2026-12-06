@@ -18,6 +18,38 @@ const (
 	animationHeight = 50
 )
 
+func fakePipelineRun(id string, stageCount int, status string) *gojenkins.PipelineRun {
+	const baseStart = int64(1710500000000)
+	stages := make([]gojenkins.PipelineNode, stageCount)
+	statuses := []string{"SUCCESS", "FAILED", "IN_PROGRESS", "PENDING", "ABORTED", "NOT_EXECUTED"}
+	cursor := baseStart
+	for i := range stageCount {
+		s := status
+		if s == "MIXED" {
+			s = statuses[i%len(statuses)]
+		}
+		dur := int64(30000 + i*5000)
+		stages[i] = gojenkins.PipelineNode{
+			ID:        fmt.Sprintf("%d", i+1),
+			Name:      fmt.Sprintf("Stage %d with a longer name", i+1),
+			Status:    s,
+			StartTime: cursor,
+			Duration:  dur,
+		}
+		cursor += dur
+	}
+	return &gojenkins.PipelineRun{
+		ID:        id,
+		Status:    status,
+		StartTime: baseStart,
+		Duration:  cursor - baseStart,
+		Stages:    stages,
+		URLs: map[string]map[string]string{
+			"artifacts": {"href": "/artifacts"},
+		},
+	}
+}
+
 // Keep this fixture identical across optimization tickets. No Init call: the
 // loaded message replaces network/store/poll setup at the page boundary, and
 // the page is marked entered as Init would.
@@ -84,9 +116,8 @@ func (w *animationWorkload) advance() {
 }
 
 // BenchmarkJobPageAnimationFrame is the job-animation-frame series. One
-// operation is one Update/View pair that advances header, stage, and pulse
-// together. It is not comparable to BenchmarkJobPageAnimation, whose operation
-// was three Update/View pairs.
+// operation is one Update/View pair that advances header, build-row spinner,
+// and timeline pulse together.
 func BenchmarkJobPageAnimationFrame(b *testing.B) {
 	w := newAnimationWorkload(b)
 	b.ReportAllocs()

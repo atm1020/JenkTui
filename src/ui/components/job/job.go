@@ -4,6 +4,7 @@ import (
 	cc "context"
 	"errors"
 	"fmt"
+	"image/color"
 	"net/http"
 	"strconv"
 	"strings"
@@ -15,12 +16,14 @@ import (
 	"github.com/atm1020/jenktui/src/poll"
 	"github.com/atm1020/jenktui/src/store"
 	"github.com/atm1020/jenktui/src/ui/animation"
+	"github.com/atm1020/jenktui/src/ui/block"
 	"github.com/atm1020/jenktui/src/ui/buildaction"
 	"github.com/atm1020/jenktui/src/ui/components/build"
 	"github.com/atm1020/jenktui/src/ui/styles"
 	"github.com/atm1020/jenktui/src/ui/util"
 
 	"github.com/atm1020/gojenkins"
+	"github.com/charmbracelet/x/ansi"
 
 	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
@@ -30,11 +33,16 @@ import (
 	"charm.land/log/v2"
 )
 
+const (
+	jobHeaderHeight      = 4 // 2 border lines + 2 compact metadata lines
+	narrowSplitThreshold = 56
+)
+
 type ActiveView int
 
 const (
-	StageView ActiveView = iota
-	JobListView
+	JobListView ActiveView = iota
+	StageView
 )
 
 type Model struct {
@@ -56,73 +64,95 @@ type Model struct {
 	pipelineRuns       []gojenkins.PipelineRun
 	isBuildInProgress  bool
 	isFavorite         bool
-	stageView          *StageViewModel
-	jobList            *BuildListModel
-	frame              pageFrame
+	buildsPane         *buildsPane
+	insightsPane       *insightsPane
+	stagesPane         *stagesPane
+	sections           pageSections
 	spinnerModel       spinner.Model
 	animating          bool
 	clock              animation.FrameClock
 	// entered is true between Init and CleanUp. Only an entered page is on
 	// screen, so late messages cannot start the clock on any other.
-	entered           bool
-	pollWatch         *poll.Watch
-	requestGeneration int
-	cancelRequest     cc.CancelFunc
-	paramsRequest     buildaction.ParamsRequest
+	entered             bool
+	pollWatch           *poll.Watch
+	requestGeneration   int
+	cancelRequest       cc.CancelFunc
+	paramsRequest       buildaction.ParamsRequest
+	runParams           map[string][]jobParamInsight
+	runParamsFailed     map[string]bool
+	runParamsLoaded     bool
+	runParamsLoading    bool
+	runParamsLoadingID  string
+	runParamsGeneration int
+	cancelRunParams     cc.CancelFunc
 }
 
 func NewModel(ctx *context.ProgramContext, width, height int, job *gojenkins.Job) *Model {
-	_, stageViewWidth := calcWidths(width)
-	t := styles.GetTheme()
-	return &Model{
-		ctx:        ctx,
-		wWidth:     width,
-		wHeight:    height,
-		job:        job,
-		stageView:  NewStageViewModel(stageViewWidth, height-1, UserStageViewKeyMap(util.UserKeyMap(ctx.Config.KeyMapConfig), ctx.Config.KeyMapConfig.Job)),
-		jobList:    NewJobListModel(UserBuildListViewKeyMap(util.UserKeyMap(ctx.Config.KeyMapConfig), ctx.Config.KeyMapConfig.Job)),
-		activeView: StageView,
-		keyMap:     UserCommonKeyMap(ctx.Config.KeyMapConfig.Job),
-		jobUrl:     jobref.ToAbsolute(ctx.Jenkins.Server, job.Raw.URL),
-		loading:    true,
-		loadingSpinner: spinner.New(
-			spinner.WithSpinner(spinner.Dot),
-			spinner.WithStyle(t.S().Spinner),
-		),
-		spinnerModel: spinner.New(
-			spinner.WithSpinner(spinner.Dot),
-			spinner.WithStyle(t.S().Spinner),
-		),
+	km := jobKeyMap(ctx)
+	m := &Model{
+		ctx:            ctx,
+		wWidth:         width,
+		wHeight:        height,
+		job:            job,
+		activeView:     JobListView,
+		keyMap:         km,
+		jobUrl:         jobref.ToAbsolute(ctx.Jenkins.Server, job.Raw.URL),
+		loading:        true,
+		loadingSpinner: newSpinnerModel(),
+		spinnerModel:   newSpinnerModel(),
+		buildsPane:     newBuildsPane(width, height, km),
+		insightsPane:   newInsightsPane(width, 0),
+		stagesPane:     newStagesPane(width, height, km),
 	}
+	m.syncPaneFocus()
+	m.syncPaneSizes()
+	return m
 }
 
 func NewModelFromUrl(ctx *context.ProgramContext, width, height int, url string) *Model {
-	_, stageViewWidth := calcWidths(width)
-	t := styles.GetTheme()
-	return &Model{
-		ctx:     ctx,
-		wWidth:  width,
-		wHeight: height,
-		jobUrl:  jobref.ToAbsolute(ctx.Jenkins.Server, url),
-		loading: true,
-		loadingSpinner: spinner.New(
-			spinner.WithSpinner(spinner.Dot),
-			spinner.WithStyle(t.S().Spinner),
-		),
-		stageView:  NewStageViewModel(stageViewWidth, height-1, UserStageViewKeyMap(util.UserKeyMap(ctx.Config.KeyMapConfig), ctx.Config.KeyMapConfig.Job)),
-		jobList:    NewJobListModel(UserBuildListViewKeyMap(util.UserKeyMap(ctx.Config.KeyMapConfig), ctx.Config.KeyMapConfig.Job)),
-		activeView: StageView,
-		keyMap:     UserCommonKeyMap(ctx.Config.KeyMapConfig.Job),
-		spinnerModel: spinner.New(
-			spinner.WithSpinner(spinner.Dot),
-			spinner.WithStyle(t.S().Spinner),
-		),
+	km := jobKeyMap(ctx)
+	m := &Model{
+		ctx:            ctx,
+		wWidth:         width,
+		wHeight:        height,
+		jobUrl:         jobref.ToAbsolute(ctx.Jenkins.Server, url),
+		loading:        true,
+		activeView:     JobListView,
+		keyMap:         km,
+		loadingSpinner: newSpinnerModel(),
+		spinnerModel:   newSpinnerModel(),
+		buildsPane:     newBuildsPane(width, height, km),
+		insightsPane:   newInsightsPane(width, 0),
+		stagesPane:     newStagesPane(width, height, km),
 	}
+	m.syncPaneFocus()
+	m.syncPaneSizes()
+	return m
+}
+
+func jobKeyMap(ctx *context.ProgramContext) *CommonKeyMap {
+	if ctx != nil && ctx.Config != nil {
+		return UserCommonKeyMap(ctx.Config.KeyMapConfig.Job)
+	}
+	return &CommonKeyMap{}
+}
+
+func newSpinnerModel() spinner.Model {
+	return spinner.New(
+		spinner.WithSpinner(spinner.Dot),
+		spinner.WithStyle(styles.GetTheme().S().Spinner),
+	)
 }
 
 // SetNavigationName preserves the caller's label for unsupported-kind feedback.
 func (m *Model) SetNavigationName(name string) {
 	m.navigationName = name
+}
+
+// ViewID is the router identity of the job page for a job URL, so the shell can
+// recognise the page a late redirect belongs to without rebuilding the ID.
+func ViewID(jobURL string) string {
+	return "job:" + jobref.ToDisplayName(jobURL)
 }
 
 func (m *Model) Init() tea.Cmd {
@@ -134,6 +164,8 @@ func (m *Model) Init() tea.Cmd {
 	m.lastFailureAt = time.Time{}
 	m.runsError = ""
 	m.entered = true
+	m.resetRunParams()
+	m.sections.invalidate()
 	// Acquire before choosing the fetch path: replay can supply runs now,
 	// while a missing/failed watch requires the standalone runs fetch.
 	watchCmd := m.watchJobWindow()
@@ -161,22 +193,13 @@ func (m *Model) View() string {
 	if m.loading && m.job == nil {
 		return m.renderLoading()
 	}
-	if page, ok := m.renderCachedJobPage(); ok {
-		return page
-	}
-	return m.renderJobPageUncached()
+	return m.renderSections()
 }
 
 func (m *Model) ID() string {
 	id := ViewID(m.jobUrl)
 	log.Debug("job: ID()", "jobUrl", m.jobUrl, "id", id)
 	return id
-}
-
-// ViewID is the router identity of the job page for a job URL, so the shell can
-// recognise the page a late redirect belongs to without rebuilding the ID.
-func ViewID(jobURL string) string {
-	return "job:" + jobref.ToDisplayName(jobURL)
 }
 
 func (m *Model) UpdateFooter() tea.Cmd {
@@ -187,17 +210,18 @@ func (m *Model) UpdateFooter() tea.Cmd {
 }
 
 func (m *Model) CleanUp() tea.Cmd {
-	m.frame = pageFrame{}
+	m.sections.reset()
 	m.cancelInFlightRequest()
 	m.requestGeneration++
+	m.cancelInFlightRunParams()
+	m.runParamsGeneration++
+	m.runParamsLoading = false
+	m.runParamsLoadingID = ""
 	m.paramsRequest.Invalidate()
 	m.entered = false
 	m.stopAnimation()
-	if m.stageView != nil {
-		m.stageView.hasInProgress = false
-		if m.stageView.pulseBar != nil {
-			m.stageView.pulseBar.Stop()
-		}
+	if m.stagesPane != nil {
+		m.stagesPane.stopAnimation()
 	}
 	if m.pollWatch != nil {
 		m.pollWatch.Release()
@@ -208,13 +232,14 @@ func (m *Model) CleanUp() tea.Cmd {
 }
 
 func (m *Model) KeyMap() help.KeyMap {
-	if m.activeView == StageView {
-		return m.stageView.keyMap
-	}
-	return m.jobList.keyMap
+	hasFilter := m.buildsPane != nil && m.buildsPane.hasActiveFilter()
+	return &paneKeyMap{km: m.keyMap, pane: m.activeView, filter: hasFilter}
 }
 
 func (m *Model) handleMsg(msg tea.Msg) tea.Cmd {
+	if _, ok := msg.(animation.FrameMsg); !ok {
+		m.sections.invalidate()
+	}
 	switch msg := msg.(type) {
 	case JobLoadedMsg:
 		return m.handleJobLoadedMsg(msg)
@@ -226,11 +251,12 @@ func (m *Model) handleMsg(msg tea.Msg) tea.Cmd {
 		return m.handleAnimationFrame(msg)
 	case buildaction.ParamsFetchedMsg:
 		return m.paramsRequest.Handle(m.ctx, m.wWidth, msg)
+	case RunParamsLoadedMsg:
+		return m.handleRunParamsLoaded(msg)
 	case FavoriteToggledMsg:
 		return m.handleFavoriteToggled(msg)
 	}
-
-	return tea.Batch(m.updateViews(msg)...)
+	return nil
 }
 
 // RunHistoryQuery returns the My Runs filter for this job. The app shell uses
@@ -243,11 +269,11 @@ func (m *Model) RunHistoryQuery() store.RunQuery {
 	}
 }
 
-// IsCapturingInput reports whether the build list's filter is capturing a query, so
-// the app shell withholds its global letter shortcuts rather than firing them into
-// the filter.
+// IsCapturingInput reports whether the builds pane's filter is capturing a
+// query, so the app shell withholds its global letter shortcuts rather than
+// firing them into the filter.
 func (m *Model) IsCapturingInput() bool {
-	return m.activeView == JobListView && m.jobList != nil && m.jobList.IsFiltering()
+	return m.activeView == JobListView && m.buildsPane != nil && m.buildsPane.isFiltering()
 }
 
 func (m *Model) handleJobLoadedMsg(msg JobLoadedMsg) tea.Cmd {
@@ -255,6 +281,7 @@ func (m *Model) handleJobLoadedMsg(msg JobLoadedMsg) tea.Cmd {
 		log.Debug("job: dropping stale load result", "resultGeneration", msg.Generation, "pageGeneration", m.requestGeneration)
 		return nil
 	}
+	m.sections.invalidate()
 	// The request has completed. Calling its CancelFunc now releases the
 	// deadline timer and clears the cleanup hook; it does not discard the result.
 	m.cancelInFlightRequest()
@@ -277,10 +304,8 @@ func (m *Model) handleJobLoadedMsg(msg JobLoadedMsg) tea.Cmd {
 	if m.pollWatch == nil {
 		m.runsLoaded = true
 		m.pipelineRuns = msg.PipelineRuns
-		m.stageView.SetPipelineRun(msg.PipelineRuns)
-		m.syncBuildList()
+		m.setRuns(msg.PipelineRuns)
 		m.isBuildInProgress = msg.HasInProgressBuild
-		m.stageView.hasInProgress = msg.HasInProgressBuild
 	} else {
 		// A replay/delivery may precede the job record. Bind its runs to the
 		// complete destination job without replacing newer poll state.
@@ -288,19 +313,24 @@ func (m *Model) handleJobLoadedMsg(msg JobLoadedMsg) tea.Cmd {
 			m.pipelineRuns[i].Job = m.job
 			m.pipelineRuns[i].Base = m.job.Base + "/" + m.pipelineRuns[i].ID
 		}
-		m.stageView.SetPipelineRun(m.pipelineRuns)
-		m.syncBuildList()
+		m.setRuns(m.pipelineRuns)
 	}
 	m.loading = !m.runsLoaded && m.runsError == ""
 	m.isFavorite = msg.IsFavorite
-	return nil
+	return m.ensureRunParamsCmd()
 }
 
 func (m *Model) handleUnsupported(message string) tea.Cmd {
+	m.sections.invalidate()
 	m.unsupportedMessage = message
 	m.loading = false
 	m.isBuildInProgress = false
-	m.stageView.SetPipelineRun(nil)
+	if m.buildsPane != nil {
+		m.buildsPane.clearRuns()
+	}
+	if m.stagesPane != nil {
+		m.stagesPane.setRun(nil)
+	}
 	if m.pollWatch != nil {
 		m.pollWatch.Release()
 		m.pollWatch = nil
@@ -312,66 +342,222 @@ func (m *Model) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 	if m.loading || m.unsupportedMessage != "" || m.runsError != "" {
 		return nil
 	}
+	if m.keyMap == nil {
+		return nil
+	}
+	m.sections.invalidate()
 
-	// While the build list is filtering, hand every key to it (typing the query,
-	// enter to apply, esc to cancel) instead of matching the job view's letter
-	// shortcuts.
-	if m.activeView == JobListView && m.jobList.IsFiltering() {
-		return tea.Batch(m.updateViews(msg)...)
+	// While the builds pane is filtering, hand every key to its input
+	// (typing the query, enter to apply, esc to cancel) instead of matching
+	// page letter shortcuts.
+	if m.activeView == JobListView && m.buildsPane != nil && m.buildsPane.isFiltering() {
+		cmd := m.buildsPane.updateFilterInput(msg)
+		m.syncSelectedRun()
+		return tea.Batch(cmd, m.ensureRunParamsCmd())
 	}
 
-	if key.Matches(msg, m.keyMap.Replay) {
-		return m.repley()
-	}
-
-	if key.Matches(msg, m.keyMap.Logs) {
+	switch {
+	case key.Matches(msg, m.keyMap.FocusBuilds), key.Matches(msg, m.keyMap.BuildsView):
+		m.focusPane(JobListView)
+		return nil
+	case key.Matches(msg, m.keyMap.FocusStages), key.Matches(msg, m.keyMap.StagesView):
+		m.focusPane(StageView)
+		return nil
+	case key.Matches(msg, m.keyMap.NextPane), key.Matches(msg, m.keyMap.PrevPane):
+		m.togglePane()
+		return nil
+	case key.Matches(msg, m.keyMap.BackPane):
+		return m.handleBackPane()
+	case key.Matches(msg, m.keyMap.Search):
+		return m.startBuildsFilter()
+	case key.Matches(msg, m.keyMap.Replay):
+		return m.replay()
+	case key.Matches(msg, m.keyMap.Logs):
 		return m.openLogs()
-	}
-
-	if key.Matches(msg, m.keyMap.CancelBuild) {
+	case key.Matches(msg, m.keyMap.CancelBuild):
 		return m.handleCancelBuild()
-	}
-
-	if key.Matches(msg, m.keyMap.TriggerBuild) {
+	case key.Matches(msg, m.keyMap.TriggerBuild):
 		return m.handleTriggerBuild()
-	}
-
-	if key.Matches(msg, m.keyMap.Favorite) {
+	case key.Matches(msg, m.keyMap.Favorite):
 		return m.toggleFavorite()
+	case key.Matches(msg, m.keyMap.CopyNode):
+		return m.CopyNode()
+	case key.Matches(msg, m.keyMap.OpenJobBrowser):
+		return m.openJobBrowser()
+	case key.Matches(msg, m.keyMap.OpenBuildBrowser):
+		return m.openBuildBrowser()
+	case key.Matches(msg, m.keyMap.OpenBuildView):
+		return m.openSelectedBuild()
 	}
 
-	if key.Matches(msg, m.keyMap.BuildsView) {
-		m.activeView = JobListView
-	}
-
-	if key.Matches(msg, m.keyMap.StagesView) {
-		m.activeView = StageView
-	}
-
-	if key.Matches(msg, m.keyMap.OpenJobBrowser) {
-		return buildaction.OpenJobInBrowser(m.job.Raw.URL)
-	}
-
-	if key.Matches(msg, m.keyMap.OpenBuildBrowser) {
-		return buildaction.OpenBuildInBrowser(m.job.Raw.URL, m.stageView.GetCurrentSelectedRun().ID)
-	}
-	if key.Matches(msg, m.keyMap.OpenBuildView) {
-		return m.getBuild()
-	}
-
-	return tea.Batch(m.updateViews(msg)...)
+	return m.handlePaneNavigationKey(msg)
 }
 
-func (m *Model) updateStageView(msg tea.Msg) tea.Cmd {
-	var cmd tea.Cmd
-	m.stageView, cmd = m.stageView.Update(msg)
-	return cmd
+func (m *Model) focusPane(target ActiveView) {
+	m.activeView = target
+	m.syncPaneFocus()
+	m.syncPaneSizes()
+	m.sections.invalidate()
+}
+
+func (m *Model) togglePane() {
+	if m.activeView == JobListView {
+		m.focusPane(StageView)
+		return
+	}
+	m.focusPane(JobListView)
+}
+
+func (m *Model) handleBackPane() tea.Cmd {
+	if m.activeView == StageView {
+		m.focusPane(JobListView)
+		return nil
+	}
+	if m.buildsPane != nil && m.buildsPane.hasActiveFilter() {
+		m.buildsPane.cancelFilter()
+		m.syncSelectedRun()
+		return m.ensureRunParamsCmd()
+	}
+	return nil
+}
+
+func (m *Model) startBuildsFilter() tea.Cmd {
+	if m.buildsPane == nil {
+		return nil
+	}
+	m.focusPane(JobListView)
+	return m.buildsPane.startFilter()
+}
+
+func (m *Model) handlePaneNavigationKey(msg tea.KeyPressMsg) tea.Cmd {
+	if m.activeView == StageView {
+		if m.stagesPane == nil {
+			return nil
+		}
+		return m.stagesPane.handleKeyPress(msg)
+	}
+	if m.buildsPane != nil && m.buildsPane.handleKeyPress(msg) {
+		m.syncSelectedRun()
+		return m.ensureRunParamsCmd()
+	}
+	return nil
+}
+
+func (m *Model) syncPaneFocus() {
+	if m.buildsPane != nil {
+		m.buildsPane.isFocused = m.activeView == JobListView
+	}
+	if m.stagesPane != nil {
+		m.stagesPane.isFocused = m.activeView == StageView
+	}
+}
+
+func (m *Model) splitPaneWidths() (buildsW, stagesW int) {
+	if m.wWidth < narrowSplitThreshold {
+		if m.activeView == StageView {
+			return 0, max(4, m.wWidth)
+		}
+		return max(4, m.wWidth), 0
+	}
+	if m.wWidth >= 80 {
+		buildsW = clampInt(m.wWidth*36/100, 28, 50)
+	} else {
+		buildsW = 24
+	}
+	stagesW = max(20, m.wWidth-buildsW)
+	buildsW = max(4, m.wWidth-stagesW)
+	return buildsW, stagesW
+}
+
+func (m *Model) splitLeftHeights(buildsW, paneH int) (buildsH, insightsH int) {
+	if buildsW < minInsightsPaneWidth || m.loading || m.buildsPane == nil || len(m.buildsPane.allRuns) == 0 {
+		return paneH, 0
+	}
+	if paneH < minBuildsPaneHeight+minInsightsPaneHeight {
+		return paneH, 0
+	}
+	naturalBuildsH := 2 + buildsHeaderLines + max(1, len(m.buildsPane.allRuns))
+	maxBuildsH := max(minBuildsPaneHeight, min(paneH-minInsightsPaneHeight, paneH*60/100))
+	buildsH = clampInt(naturalBuildsH, minBuildsPaneHeight, maxBuildsH)
+	insightsH = paneH - buildsH
+	return buildsH, insightsH
+}
+
+func (m *Model) syncPaneSizes() {
+	paneH := max(4, m.wHeight-jobHeaderHeight)
+	buildsW, stagesW := m.splitPaneWidths()
+	buildsH, insightsH := m.splitLeftHeights(buildsW, paneH)
+	if m.buildsPane != nil && buildsW > 0 {
+		m.buildsPane.setSize(buildsW, buildsH)
+	}
+	if m.insightsPane != nil && buildsW > 0 {
+		m.insightsPane.setSize(buildsW, insightsH)
+	}
+	if m.stagesPane != nil && stagesW > 0 {
+		m.stagesPane.setSize(stagesW, paneH)
+	}
+}
+
+func (m *Model) setRuns(runs []gojenkins.PipelineRun) {
+	if m.buildsPane != nil {
+		m.buildsPane.setRuns(runs)
+	}
+	m.syncPaneSizes()
+	m.syncSelectedRun()
+}
+
+func (m *Model) syncSelectedRun() {
+	if m.stagesPane == nil {
+		return
+	}
+	if m.buildsPane == nil {
+		m.stagesPane.setRun(nil)
+		return
+	}
+	run, ok := m.buildsPane.selectedRun()
+	if !ok {
+		m.stagesPane.setRun(nil)
+		return
+	}
+	m.stagesPane.setRun(run)
+}
+
+func (m *Model) selectedRun() (gojenkins.PipelineRun, bool) {
+	if m.buildsPane == nil {
+		return gojenkins.PipelineRun{}, false
+	}
+	run, ok := m.buildsPane.selectedRun()
+	if !ok || run == nil {
+		return gojenkins.PipelineRun{}, false
+	}
+	return *run, true
+}
+
+// CopyNode copies the selected build's executor name or opens the node selector
+// when its stages ran across multiple nodes.
+func (m *Model) CopyNode() tea.Cmd {
+	if m.loading {
+		return build.CopyRunNodesCmd(m.ctx, nil, m.wWidth, m.wHeight)
+	}
+	run, ok := m.selectedRun()
+	if !ok {
+		return build.CopyRunNodesCmd(m.ctx, nil, m.wWidth, m.wHeight)
+	}
+	return build.CopyRunNodesCmd(m.ctx, run.Stages, m.wWidth, m.wHeight)
+}
+
+// CopyNodeShortcut returns the user's configured shortcut label for Copy Node.
+func (m *Model) CopyNodeShortcut() string {
+	if m.keyMap == nil {
+		return ""
+	}
+	return m.keyMap.CopyNode.Help().Key
 }
 
 // jobDetailsTree projects only the job fields needed for header rendering,
 // container/unsupported classification, and instant trigger dialogs. Omitting
-// builds, actions, and extra build refs keeps startup fast; the left Builds
-// menu is populated from the classic 10-run stage view instead.
+// builds, actions, and extra build refs keeps startup fast; the builds pane is
+// populated from the classic 10-run stage view instead.
 const jobDetailsTree = "_class,name,url,color," +
 	"healthReport[description,score]," +
 	"lastBuild[number]," +
@@ -456,57 +642,267 @@ func (m *Model) cancelInFlightRequest() {
 	}
 }
 
-// renderJobPageUncached is the pre-cache composition. It remains the fallback
-// when a section is not a fixed size the frame cache can wrap, and the oracle
-// tests compare against it.
-func (m *Model) renderJobPageUncached() string {
-	jobListWidth, stageViewWidth := calcWidths(m.wWidth)
+func (m *Model) cancelInFlightRunParams() {
+	if m.cancelRunParams != nil {
+		m.cancelRunParams()
+		m.cancelRunParams = nil
+	}
+}
 
-	healthStatus := m.renderHealthStatus()
-	healthStatusHeight := lipgloss.Height(healthStatus)
-	panelHeight := m.wHeight - panelGutter - healthStatusHeight
-	jobListContentWidth := jobListWidth - (2 * panelGutter)
-	stageViewContentWidth := stageViewWidth - (2 * panelGutter)
+func (m *Model) resetRunParams() {
+	m.cancelInFlightRunParams()
+	m.runParamsGeneration++
+	m.runParams = nil
+	m.runParamsFailed = nil
+	m.runParamsLoaded = false
+	m.runParamsLoading = false
+	m.runParamsLoadingID = ""
+}
 
+func (m *Model) insightsRunParamsState() runParamsState {
+	return runParamsState{
+		byRun:        m.runParams,
+		loadingBatch: m.runParamsLoading,
+		loadingRunID: m.runParamsLoadingID,
+	}
+}
+
+func (m *Model) ensureRunParamsCmd() tea.Cmd {
+	if m.loading || !m.entered || m.job == nil || m.job.Base == "" || !hasJobParams(m.job) {
+		return nil
+	}
+	if m.ctx == nil || m.ctx.Jenkins == nil || m.ctx.Jenkins.Requester == nil {
+		return nil
+	}
+	if !m.runParamsLoaded {
+		if m.runParamsLoading {
+			return nil
+		}
+		m.cancelInFlightRunParams()
+		requestCtx, cancel := m.ctx.RequestContext()
+		m.cancelRunParams = cancel
+		m.runParamsGeneration++
+		generation := m.runParamsGeneration
+		m.runParamsLoading = true
+		m.runParamsLoadingID = ""
+		jenkins := m.ctx.Jenkins
+		jobBase := m.job.Base
+		return func() tea.Msg {
+			params, err := fetchRecentRunParams(requestCtx, jenkins, jobBase)
+			return RunParamsLoadedMsg{
+				Generation: generation,
+				Params:     params,
+				Err:        err,
+			}
+		}
+	}
+
+	if m.buildsPane == nil {
+		return nil
+	}
+	run, ok := m.buildsPane.selectedRun()
+	if !ok || run == nil || run.ID == "" || run.ID == queuedRunID {
+		return nil
+	}
+	if _, cached := m.runParams[run.ID]; cached {
+		return nil
+	}
+	if m.runParamsFailed[run.ID] || m.runParamsLoadingID == run.ID {
+		return nil
+	}
+
+	m.cancelInFlightRunParams()
+	requestCtx, cancel := m.ctx.RequestContext()
+	m.cancelRunParams = cancel
+	m.runParamsGeneration++
+	generation := m.runParamsGeneration
+	m.runParamsLoadingID = run.ID
+	jenkins := m.ctx.Jenkins
+	jobBase := m.job.Base
+	runID := run.ID
+	return func() tea.Msg {
+		params, err := fetchSingleRunParams(requestCtx, jenkins, jobBase, runID)
+		var mapped map[string][]jobParamInsight
+		if err == nil {
+			mapped = map[string][]jobParamInsight{runID: params}
+		}
+		return RunParamsLoadedMsg{
+			Generation: generation,
+			Params:     mapped,
+			RunID:      runID,
+			Err:        err,
+		}
+	}
+}
+
+func (m *Model) handleRunParamsLoaded(msg RunParamsLoadedMsg) tea.Cmd {
+	if msg.Generation != m.runParamsGeneration {
+		return nil
+	}
+	m.cancelInFlightRunParams()
+	m.sections.invalidate()
+
+	if msg.RunID == "" {
+		m.runParamsLoading = false
+		m.runParamsLoaded = true
+	} else if m.runParamsLoadingID == msg.RunID {
+		m.runParamsLoadingID = ""
+	}
+
+	if msg.Err != nil {
+		if !errors.Is(msg.Err, cc.Canceled) {
+			log.Debug("job: failed to load build parameters", "runID", msg.RunID, "err", msg.Err)
+			if msg.RunID != "" {
+				if m.runParamsFailed == nil {
+					m.runParamsFailed = make(map[string]bool)
+				}
+				m.runParamsFailed[msg.RunID] = true
+			}
+		}
+		return nil
+	}
+
+	if m.runParams == nil {
+		m.runParams = make(map[string][]jobParamInsight, len(msg.Params))
+	}
+	for id, params := range msg.Params {
+		m.runParams[id] = params
+	}
+	if msg.RunID == "" {
+		// If the user already selected a run outside the initial 10-build batch,
+		// fetch that single run's parameters now.
+		return m.ensureRunParamsCmd()
+	}
+	return nil
+}
+
+// renderJobHeader draws the compact Omaci-inspired framed job summary bar
+// (4 lines tall including borders), matching the Build page's compact build bar.
+func (m *Model) renderJobHeader(spinnerView string) string {
 	t := styles.GetTheme()
-	var stageView, jobList string
-	if m.loading {
-		stageView = m.renderPanelLoading(stageViewContentWidth, panelHeight)
-		jobList = m.renderPanelLoading(jobListContentWidth, panelHeight)
-	} else {
-		stageView = m.stageView.View(stageViewContentWidth, panelHeight)
-		jobList = m.jobList.View(jobListContentWidth, panelHeight)
+	width := m.wWidth
+	if width <= 0 {
+		width = 100
+	}
+	width = max(20, width)
+	innerW := width - 2
+
+	sep := t.S().Base.Foreground(t.SecondaryBorder).Render("  ·  ")
+	keyStyle := t.S().Base.Foreground(t.SubtleText)
+
+	var jobName, jobColor string
+	var hasHealth bool
+	var score int64
+	var description string
+	if m.job != nil {
+		jobName = m.job.GetName()
+		if details := m.job.GetDetails(); details != nil {
+			jobColor = details.Color
+			if len(details.HealthReport) > 0 {
+				hasHealth = true
+				score = details.HealthReport[0].Score
+				description = details.HealthReport[0].Description
+			}
+		}
+	}
+	if jobName == "" {
+		jobName = jobref.ToDisplayName(m.jobURL())
 	}
 
-	// The two panels sit flush, so the stage view drops its left border: the job
-	// list's right border becomes the single divider between them, instead of two
-	// adjacent borders reading as a "||" gutter.
-	if m.activeView == JobListView {
-		jobList = t.S().SelectedBorder.Render(jobList)
-		stageView = t.S().DefaultBorder.BorderLeft(false).Render(stageView)
-	} else {
-		stageView = t.S().SelectedBorder.BorderLeft(false).Render(stageView)
-		jobList = t.S().DefaultBorder.Render(jobList)
+	var jobIcon string
+	switch buildstatus.JobColor(jobColor).Outcome() {
+	case buildstatus.OutcomeSuccess:
+		jobIcon = t.S().StyledIcons.Success
+	case buildstatus.OutcomeFailure:
+		jobIcon = t.S().StyledIcons.Failure
+	case buildstatus.OutcomeUnstable:
+		jobIcon = t.S().StyledIcons.Pending
 	}
 
-	panels := lipgloss.JoinHorizontal(
-		lipgloss.Left,
-		jobList,
-		stageView,
-	)
-	body := lipgloss.JoinVertical(
-		lipgloss.Left,
-		healthStatus,
-		panels,
-	)
+	var spinnerStr string
+	if m.animating {
+		spinnerStr = spinnerView
+		if !strings.HasSuffix(ansi.Strip(spinnerView), " ") {
+			spinnerStr += " "
+		}
+	}
 
-	return lipgloss.Place(
-		m.wWidth,
-		m.wHeight,
-		lipgloss.Top,
-		lipgloss.Left,
-		body,
-	)
+	title := t.S().Title.Render(jobName)
+	if m.isFavorite {
+		title = t.S().StyledIcons.BookMark + title
+	}
+	iconPrefix := ""
+	if jobIcon != "" {
+		iconPrefix = jobIcon + " "
+	}
+
+	var healthPart string
+	if hasHealth {
+		healthIcon := healthScoreIcon(score, t)
+		scoreStyle := t.S().Base.Foreground(healthScoreColor(score, t))
+		healthPart = keyStyle.Render("Health Score:") + " " + scoreStyle.Render(fmt.Sprintf("%d%%", score)) + " " + healthIcon
+	} else {
+		healthPart = keyStyle.Italic(true).Render("No health report available")
+	}
+
+	row1 := " " + spinnerStr + iconPrefix + title + sep + healthPart
+	if m.buildsPane != nil && len(m.buildsPane.allRuns) > 0 {
+		runCount := len(m.buildsPane.allRuns)
+		runsText := fmt.Sprintf("%d runs", runCount)
+		if runCount == 1 {
+			runsText = "1 run"
+		}
+		row1 += sep + t.S().Base.Foreground(t.SubtleText).Render(runsText)
+	}
+
+	row2Text := description
+	if row2Text == "" {
+		row2Text = "No build stability report"
+	}
+	row2 := " " + t.S().Base.Foreground(t.SubtleText).Render(row2Text)
+
+	body := strings.Join([]string{
+		ansi.Truncate(row1, innerW, "…"),
+		ansi.Truncate(row2, innerW, "…"),
+	}, "\n")
+
+	note := ""
+	if display := jobref.ToDisplayName(m.jobURL()); display != "" && display != jobName {
+		note = display
+	}
+	return block.RenderFrame(block.FrameOpts{
+		Title:  "job",
+		Note:   note,
+		Width:  width,
+		Height: jobHeaderHeight,
+		Active: false,
+	}, body)
+}
+
+func healthScoreColor(score int64, t *styles.Theme) color.Color {
+	switch {
+	case score >= 80:
+		return t.Success
+	case score >= 40:
+		return t.Warning
+	default:
+		return t.Error
+	}
+}
+
+func healthScoreIcon(score int64, t *styles.Theme) string {
+	switch score {
+	case 100:
+		return t.S().StyledIcons.Sunny
+	case 80:
+		return t.S().StyledIcons.OneCloud
+	case 60:
+		return t.S().StyledIcons.Cloudy
+	case 40:
+		return t.S().StyledIcons.ThunderStorm
+	default:
+		return t.S().StyledIcons.Thunder
+	}
 }
 
 func (m *Model) renderLoading() string {
@@ -520,12 +916,6 @@ func (m *Model) renderNotice(message string) string {
 	back := m.ctx.Config.KeyMapConfig.Global.Back.HelpText()
 	content := base.Render(message + "\n\n" + back + ": Back returns to the previous page")
 	return lipgloss.Place(m.wWidth, m.wHeight, lipgloss.Center, lipgloss.Center, content, lipgloss.WithWhitespaceStyle(base))
-}
-
-func (m *Model) renderPanelLoading(width, height int) string {
-	base := styles.GetTheme().S().Base
-	content := base.Render(fmt.Sprintf("%s Loading...", m.loadingSpinner.View()))
-	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, content)
 }
 
 // watchJobWindow acquires this view's polling demand and applies cached state.
@@ -551,6 +941,7 @@ func (m *Model) ApplyPollSnapshot(snapshot poll.Snapshot) tea.Cmd {
 	if m.pollWatch == nil || !m.pollWatch.Matches(snapshot) || m.observedBefore(snapshot.ObservedAt) {
 		return nil
 	}
+	m.sections.invalidate()
 	m.lastSnapshotAt = snapshot.ObservedAt
 	// Runs — even an empty set — are only one of the two loading prerequisites,
 	// and a success clears startup failure feedback so a retry can recover.
@@ -572,6 +963,7 @@ func (m *Model) ApplyPollFailure(failure poll.PollFailure) tea.Cmd {
 		m.observedBefore(failure.At) {
 		return nil
 	}
+	m.sections.invalidate()
 	m.lastFailureAt = failure.At
 	id, _ := jobref.ToIDAndParents(m.jobUrl)
 	m.runsError = fmt.Sprintf("Could not load pipeline runs: %s\n\n%s", id, failure.Err)
@@ -630,19 +1022,11 @@ func (m *Model) pipelineRunsFromSnapshots(snapshots []poll.RunSnapshot) []gojenk
 }
 
 func (m *Model) applySnapshotData(runs []gojenkins.PipelineRun, hasInProgress bool) tea.Cmd {
+	m.sections.invalidate()
 	m.pipelineRuns = runs
-	m.stageView.SetPipelineRun(runs)
-	m.syncBuildList()
+	m.setRuns(runs)
 	m.isBuildInProgress = hasInProgress
-	m.stageView.hasInProgress = hasInProgress
-	return m.ensureAnimation()
-}
-
-func (m *Model) syncBuildList() {
-	if m.jobList == nil || m.stageView == nil {
-		return
-	}
-	m.jobList.setRuns(m.stageView.pipelineRuns)
+	return tea.Batch(m.ensureAnimation(), m.ensureRunParamsCmd())
 }
 
 // hasResolvedPipelineJob reports whether m.job already holds a classified
@@ -659,7 +1043,7 @@ func (m *Model) hasResolvedPipelineJob() bool {
 // jobURL returns the canonical URL for this job, regardless of how the model
 // was constructed (NewModel with *Job or NewModelFromUrl with raw URL string).
 func (m *Model) jobURL() string {
-	if m.job != nil {
+	if m.job != nil && m.job.GetDetails() != nil && m.job.GetDetails().URL != "" {
 		return m.job.GetDetails().URL
 	}
 	return m.jobUrl
@@ -684,24 +1068,50 @@ func (m *Model) hasInProgressRun(runs []gojenkins.PipelineRun) bool {
 }
 
 func (m *Model) openLogs() tea.Cmd {
-	return buildaction.OpenLog(m.stageView.GetCurrentSelectedRun())
+	run, ok := m.selectedRun()
+	if !ok {
+		return nil
+	}
+	return buildaction.OpenLog(run)
 }
 
-func (m *Model) repley() tea.Cmd {
+func (m *Model) replay() tea.Cmd {
+	run, ok := m.selectedRun()
+	if !ok {
+		return nil
+	}
 	return util.CmdHandler(OpenScriptViewMsg{
 		Job:         m.job,
-		PipelineRun: m.stageView.GetCurrentSelectedRun(),
+		PipelineRun: run,
 	})
 }
 
+func (m *Model) openJobBrowser() tea.Cmd {
+	if m.job == nil || m.job.Raw == nil {
+		return nil
+	}
+	return buildaction.OpenJobInBrowser(m.job.Raw.URL)
+}
+
+func (m *Model) openBuildBrowser() tea.Cmd {
+	if m.job == nil || m.job.Raw == nil {
+		return nil
+	}
+	run, ok := m.selectedRun()
+	if !ok {
+		return nil
+	}
+	return buildaction.OpenBuildInBrowser(m.job.Raw.URL, run.ID)
+}
+
 func (m *Model) handleCancelBuild() tea.Cmd {
-	if m.stageView == nil || len(m.stageView.pipelineRuns) == 0 {
+	run, ok := m.selectedRun()
+	if !ok {
 		return util.CmdHandler(util.FooterNotiMsg{
 			Message: "No build available to cancel",
 			Type:    util.NotiWarning,
 		})
 	}
-	run := m.stageView.GetCurrentSelectedRun()
 	finished := buildstatus.PipelineStatus(run.Status).IsTerminal(run.EndTime)
 	return buildaction.ConfirmAbort(m.ctx, run.Job, run.ID, finished)
 }
@@ -737,6 +1147,7 @@ func (m *Model) toggleFavorite() tea.Cmd {
 }
 
 func (m *Model) handleFavoriteToggled(msg FavoriteToggledMsg) tea.Cmd {
+	m.sections.invalidate()
 	m.isFavorite = msg.Favorited
 	message := "Removed from favorites"
 	if msg.Favorited {
@@ -745,138 +1156,24 @@ func (m *Model) handleFavoriteToggled(msg FavoriteToggledMsg) tea.Cmd {
 	return util.CmdHandler(util.FooterNotiMsg{Message: message})
 }
 
-func (m *Model) getBuild() tea.Cmd {
-	run, ok := m.selectedRunForBuildView()
+func (m *Model) openSelectedBuild() tea.Cmd {
+	run, ok := m.selectedRun()
 	if !ok {
 		return nil
 	}
-	return util.CmdHandler(build.OpenBuildMsg{PipelineRun: run})
-}
-
-func (m *Model) selectedRunForBuildView() (gojenkins.PipelineRun, bool) {
-	if m.activeView != JobListView {
-		return m.stageView.GetCurrentSelectedRun(), true
-	}
-
-	item, ok := m.jobList.selectedItem()
-	if !ok {
-		return gojenkins.PipelineRun{}, false
-	}
-	buildID := strings.TrimPrefix(item.BuildId, "#")
-	for _, run := range m.stageView.pipelineRuns {
-		if run != nil && run.ID == buildID {
-			return *run, true
+	msg := build.OpenBuildMsg{PipelineRun: run}
+	if m.activeView == StageView && m.stagesPane != nil {
+		if stage, ok := m.stagesPane.focusedStage(); ok && stage.ID != "" {
+			msg.InitialStageID = stage.ID
 		}
 	}
-
-	return gojenkins.PipelineRun{
-		ID:   buildID,
-		Job:  m.job,
-		Base: strings.TrimSuffix(item.Url, "/"),
-	}, true
-}
-
-func (m *Model) updateViews(msg tea.Msg) []tea.Cmd {
-	var cmds []tea.Cmd
-	var cmd tea.Cmd
-	if m.activeView == StageView {
-		m.stageView, cmd = m.stageView.Update(msg)
-		cmds = append(cmds, cmd)
-	}
-	if m.activeView == JobListView {
-		m.jobList, cmd = m.jobList.Update(msg)
-		cmds = append(cmds, cmd)
-	}
-	return cmds
-}
-
-func (m *Model) renderHealthStatus() string {
-	renderWitdhStyle := lipgloss.NewStyle().Foreground(lipgloss.White).Padding(1, 2).Render
-
-	if len(m.job.GetDetails().HealthReport) == 0 {
-		return renderWitdhStyle("No health report available")
-	}
-
-	h := m.job.GetDetails().HealthReport[0]
-	var healthIcon string
-	switch h.Score {
-	case 100:
-		healthIcon = styles.GetTheme().S().StyledIcons.Sunny
-	case 80:
-		healthIcon = styles.GetTheme().S().StyledIcons.OneCloud
-	case 60:
-		healthIcon = styles.GetTheme().S().StyledIcons.Cloudy
-	case 40:
-		healthIcon = styles.GetTheme().S().StyledIcons.ThunderStorm
-	default:
-		healthIcon = styles.GetTheme().S().StyledIcons.Thunder
-	}
-
-	t := styles.GetTheme()
-
-	var jobIcon string
-	switch buildstatus.JobColor(m.job.GetDetails().Color).Outcome() {
-	case buildstatus.OutcomeSuccess:
-		jobIcon = t.S().StyledIcons.Success
-	case buildstatus.OutcomeFailure:
-		jobIcon = t.S().StyledIcons.Failure
-	case buildstatus.OutcomeUnstable:
-		jobIcon = t.S().StyledIcons.Pending
-	}
-
-	var spinner string
-	if m.animating {
-		spinner = m.spinnerModel.View()
-	}
-
-	title := t.S().Title.Render(m.job.GetName())
-	if m.isFavorite {
-		title = t.S().StyledIcons.BookMark + title
-	}
-
-	data := lipgloss.JoinVertical(
-		lipgloss.Left,
-		fmt.Sprintf("%s %s  %s", spinner, jobIcon, title),
-		"",
-		fmt.Sprintf("Health Score: %d%% %s", h.Score, healthIcon),
-		"",
-		h.Description,
-	)
-
-	return renderWitdhStyle(data)
+	return util.CmdHandler(msg)
 }
 
 func (m *Model) onWindowSizeChanged(msg tea.WindowSizeMsg) tea.Cmd {
-	var cmds []tea.Cmd
-	var cmd tea.Cmd
+	m.sections.invalidate()
 	m.wWidth = msg.Width
 	m.wHeight = msg.Height
-
-	// Resize has always reserved one row rather than panelGutter. Keep that
-	// separate from View's layout so child viewport sizes do not change.
-	healthStatusHeight := m.currentHealthHeight()
-	calcHeight := msg.Height - healthStatusHeight - 1
-	jobListWidth, stageViewWidth := calcWidths(msg.Width)
-
-	m.stageView, cmd = m.stageView.Update(tea.WindowSizeMsg{Width: stageViewWidth, Height: calcHeight})
-	cmds = append(cmds, cmd)
-
-	m.jobList, cmd = m.jobList.Update(tea.WindowSizeMsg{Width: jobListWidth, Height: calcHeight})
-	cmds = append(cmds, cmd)
-
-	return tea.Batch(cmds...)
-}
-
-// panelGutter is the space View subtracts before measuring panel content.
-// FIXME: calculate it from the border frame instead of assuming 2.
-const panelGutter = 2
-
-func calcWidths(full int) (int, int) {
-	// The job list holds short build-number chips (e.g. "#1234") in bordered boxes.
-	// full/12 squeezed it to ~8 columns on a typical terminal, collapsing the title
-	// to "B…" and overflowing the chips past their panel. Give it a legible minimum
-	// and a cap so it never crowds the stage view on very wide terminals.
-	jobListWidth := min(24, max(16, full/8))
-	stageViewWidth := full - jobListWidth
-	return jobListWidth, stageViewWidth
+	m.syncPaneSizes()
+	return nil
 }

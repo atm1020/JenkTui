@@ -156,6 +156,11 @@ func getDefaultKeyMapConfig() context.KeyMapConfig {
 			},
 		},
 		Job: context.JobKeyMapConfig{
+			FocusBuilds:        context.KeyBinding{"1"},
+			FocusStages:        context.KeyBinding{"2"},
+			NextPane:           context.KeyBinding{"tab"},
+			PrevPane:           context.KeyBinding{"shift+tab"},
+			BackPane:           context.KeyBinding{"esc"},
 			Up:                 context.KeyBinding{"up", "k"},
 			Down:               context.KeyBinding{"down", "j"},
 			BuildsView:         context.KeyBinding{"B"},
@@ -170,6 +175,7 @@ func getDefaultKeyMapConfig() context.KeyMapConfig {
 			TriggerBuild:       context.KeyBinding{"ctrl+b"},
 			Search:             context.KeyBinding{"/"},
 			Favorite:           context.KeyBinding{"F"},
+			CopyNode:           context.KeyBinding{"n"},
 		},
 		Folder: context.FolderKeyMapConfig{
 			Down:     context.KeyBinding{"down", "j"},

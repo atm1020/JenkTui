@@ -645,7 +645,7 @@ func (m *Model) handleKeyPressMsgStageView(msg tea.KeyPressMsg) tea.Cmd {
 		case 1:
 			return tea.Batch(
 				tea.SetClipboard(nodes[0].Name),
-				util.CmdHandler(util.FooterNotiMsg{Message: copyNoti(nodes[0]), Type: util.NotiInfo}),
+				util.CmdHandler(nodeselector.CopyNotification(nodes[0].Name)),
 			)
 		default:
 			items := make([]nodeselector.NodeItem, len(nodes))

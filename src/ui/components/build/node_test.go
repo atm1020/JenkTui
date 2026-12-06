@@ -164,7 +164,7 @@ func TestHandleCopyNode(t *testing.T) {
 			t.Fatalf("clipboard message = %#v, want %#v", got, want)
 		}
 		noti, ok := batch[1]().(util.FooterNotiMsg)
-		if !ok || noti.Message != "Copied node name" || noti.Type != util.NotiInfo {
+		if !ok || noti.Message != "Copied node: linux-1" || noti.Type != util.NotiSuccess {
 			t.Fatalf("notification = %#v", noti)
 		}
 	})
@@ -179,7 +179,7 @@ func TestHandleCopyNode(t *testing.T) {
 			t.Fatalf("clipboard message = %#v, want empty clipboard message %#v", got, want)
 		}
 		noti := batch[1]().(util.FooterNotiMsg)
-		if noti.Message != "Copied node name (built-in — empty)" {
+		if noti.Message != "Copied node: built-in (empty)" || noti.Type != util.NotiSuccess {
 			t.Fatalf("notification = %#v", noti)
 		}
 	})

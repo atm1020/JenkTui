@@ -8,9 +8,10 @@ import (
 // Pass a known PipelineRun from Job, or JobURL and BuildID from My Runs.
 // The destination fetches missing data after navigation.
 type OpenBuildMsg struct {
-	PipelineRun gojenkins.PipelineRun
-	JobURL      string
-	BuildID     string
+	PipelineRun    gojenkins.PipelineRun
+	JobURL         string
+	BuildID        string
+	InitialStageID string
 }
 
 // BuildFetchedMsg contains all data needed for the initial build render.
