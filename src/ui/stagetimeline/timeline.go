@@ -306,7 +306,7 @@ func middleTruncate(s string, maxWidth int) string {
 
 func stageNodeDisplay(node stagegraph.StageNode) (text string, isNamed bool) {
 	if node.ExecNode != "" {
-		return node.ExecNode, true
+		return util.SanitizeDisplayText(node.ExecNode), true
 	}
 	if node.IsWrapper && node.IsGroup() {
 		return "", false
@@ -332,7 +332,7 @@ func renderLabel(row *stagegraph.TimelineRow, colW int, focused bool, t *styles.
 	iconW := ansi.StringWidth(icon) + 1 // icon + trailing space
 
 	availNameW := max(0, colW-prefixW-iconW)
-	name := ansi.Truncate(row.Node.Name, availNameW, "…")
+	name := ansi.Truncate(util.SanitizeDisplayText(row.Node.Name), availNameW, "…")
 	usedW := prefixW + iconW + ansi.StringWidth(name)
 	pad := strings.Repeat(" ", max(0, colW-usedW))
 

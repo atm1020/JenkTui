@@ -167,6 +167,11 @@ type DialogKeyMapConfig struct {
 
 // Job component keymaps
 type JobKeyMapConfig struct {
+	FocusBuilds        KeyBinding `json:"focus_builds"`
+	FocusStages        KeyBinding `json:"focus_stages"`
+	NextPane           KeyBinding `json:"next_pane"`
+	PrevPane           KeyBinding `json:"prev_pane"`
+	BackPane           KeyBinding `json:"back_pane"`
 	Up                 KeyBinding `json:"up"`
 	Down               KeyBinding `json:"down"`
 	BuildsView         KeyBinding `json:"builds_view"`
@@ -181,6 +186,7 @@ type JobKeyMapConfig struct {
 	TriggerBuild       KeyBinding `json:"trigger_build"`
 	Search             KeyBinding `json:"search"`
 	Favorite           KeyBinding `json:"favorite"`
+	CopyNode           KeyBinding `json:"copy_node"`
 }
 
 // Build component keymaps

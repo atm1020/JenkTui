@@ -65,6 +65,27 @@ func TestCollectNodes(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("skips unexecuted empty exec node", func(t *testing.T) {
+		stages := []gojenkins.PipelineNode{
+			{Name: "Build", ExecNode: "linux-1", Status: "SUCCESS"},
+			{Name: "Deploy", ExecNode: "", Status: "NOT_EXECUTED"},
+			{Name: "Queued", ExecNode: "", Status: "QUEUED"},
+		}
+		want := []NodeUsage{{Name: "linux-1", Stages: []string{"Build"}}}
+		if got := collectNodes(stages); !reflect.DeepEqual(got, want) {
+			t.Fatalf("collectNodes() = %#v, want %#v", got, want)
+		}
+	})
+
+	t.Run("all unexecuted stages yield no nodes", func(t *testing.T) {
+		stages := []gojenkins.PipelineNode{
+			{Name: "Deploy", ExecNode: "", Status: "NOT_EXECUTED"},
+		}
+		if got := collectNodes(stages); len(got) != 0 {
+			t.Fatalf("collectNodes() = %#v, want empty", got)
+		}
+	})
 }
 
 func TestMiddleTruncate(t *testing.T) {
@@ -164,7 +185,7 @@ func TestHandleCopyNode(t *testing.T) {
 			t.Fatalf("clipboard message = %#v, want %#v", got, want)
 		}
 		noti, ok := batch[1]().(util.FooterNotiMsg)
-		if !ok || noti.Message != "Copied node name" || noti.Type != util.NotiInfo {
+		if !ok || noti.Message != "Copied node: linux-1" || noti.Type != util.NotiSuccess {
 			t.Fatalf("notification = %#v", noti)
 		}
 	})
@@ -179,7 +200,7 @@ func TestHandleCopyNode(t *testing.T) {
 			t.Fatalf("clipboard message = %#v, want empty clipboard message %#v", got, want)
 		}
 		noti := batch[1]().(util.FooterNotiMsg)
-		if noti.Message != "Copied node name (built-in — empty)" {
+		if noti.Message != "Copied node: built-in (empty)" || noti.Type != util.NotiSuccess {
 			t.Fatalf("notification = %#v", noti)
 		}
 	})

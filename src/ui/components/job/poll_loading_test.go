@@ -94,7 +94,7 @@ func TestJobPollLoadingOrder(t *testing.T) {
 				t.Fatal("both prerequisites available but still loading")
 			}
 			if order != "empty-snapshot" {
-				run := model.stageView.pipelineRuns[0]
+				run := model.buildsPane.allRuns[0]
 				if run.Job != job || run.Base != job.Base+"/42" || len(run.Stages) != 1 {
 					t.Fatalf("unbound/incomplete run: %+v", run)
 				}
@@ -143,7 +143,7 @@ func TestJobStandaloneLoadsFullStages(t *testing.T) {
 		t.Fatal(loaded.Error)
 	}
 	model.handleJobLoadedMsg(loaded)
-	if model.loading || len(model.stageView.pipelineRuns) != 1 || len(model.stageView.pipelineRuns[0].Stages) != 1 {
+	if model.loading || len(model.buildsPane.allRuns) != 1 || len(model.buildsPane.allRuns[0].Stages) != 1 {
 		t.Fatal("standalone load failed")
 	}
 }
@@ -167,11 +167,11 @@ func TestResolvedPipelineRevisitRendersImmediatelyFromReplay(t *testing.T) {
 	if strings.Contains(view, "Loading") || !strings.Contains(view, "Compile") || !strings.Contains(view, "#42") {
 		t.Fatalf("instant revisit view missing cached content:\n%s", view)
 	}
-	if len(model.stageView.pipelineRuns) != 1 || model.stageView.pipelineRuns[0].Base != resolvedJob.Base+"/42" {
-		t.Fatalf("replayed run not bound to resolved job: %+v", model.stageView.pipelineRuns)
+	if len(model.buildsPane.allRuns) != 1 || model.buildsPane.allRuns[0].Base != resolvedJob.Base+"/42" {
+		t.Fatalf("replayed run not bound to resolved job: %+v", model.buildsPane.allRuns)
 	}
-	if items := model.jobList.list.Items(); len(items) != 1 || items[0].(BuildListItem).BuildId != "#42" {
-		t.Fatalf("builds list = %#v, want [#42]", items)
+	if run, ok := model.buildsPane.selectedRun(); !ok || run.ID != "42" {
+		t.Fatalf("selected build = (%+v, %v), want #42", run, ok)
 	}
 
 	// Case 2: Router Back/Forward reuse (CleanUp followed by Init on the same model).

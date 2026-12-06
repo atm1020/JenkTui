@@ -27,8 +27,11 @@ and its stages, each with a status and duration.
 - `job-stages`: for each build, the stage boxes show the stage name and
   duration (for mobile-app: `Checkout`, `Dependencies`, `Lint`,
   `Unit Tests`, `Build iOS`, and more).
-- `job-nav`: `j`/`k` move between builds. `B`/`S` focus the builds pane or
-  the stages pane.
+- `job-nav`: `j`/`k`, `g`/`G`, `h`/`l`, `Home`/`End`, `PgUp`/`PgDn` move
+  between builds. `1`/`2`, `Tab`/`Shift+Tab`, and `B`/`S` focus `[1] builds` or
+  `[2] stages`. `/` filters builds by ID, status, or stage name (`Enter` or
+  `Up`/`Down` commits, `Esc` clears). `n` copies the build/stage node. `Enter`
+  on a focused stage drills into the Build page focused on that stage.
 - `build-open`: Enter opens `Build #N` with `Started`, `Duration`,
   `Status`, `Started by`, `Details`, `Node`, and `Artifacts`. Opening from a
   job page fetches projected build details (`?tree=` without `depth=1`) and
@@ -67,8 +70,8 @@ Steps:
 - **Open the job.**
   - Follow `search-open-job` in
     [search-and-browse.md](./search-and-browse.md).
-  - Wait for `$J wait RUN '│ #[0-9]+ │'` before pressing any key. The
-    `Builds` column lists `#<lastBuild>` first (a stale column is possible;
+  - Wait for `$J wait RUN '│▸ .*#[0-9]+'` before pressing any key. The
+    `[1] builds` pane lists `#<lastBuild>` first (a stale list is possible;
     see Gotchas).
 - **Shared startup and replay.**
   - Repeat job opening from search, a folder row, Favorites, My Runs `ctrl+j`,
@@ -114,7 +117,7 @@ Steps:
     Capture `$J snap RUN build-page` while on the build page.
   - Also verify opening a build from My Runs (`m`, wait for `#<N>`, Enter,
     wait for `Build #<N>` and `Stage ID:`) and returning via `ctrl+j` to the
-    job page (`Health Score` and `│ #[0-9]+ │`). Request projections and
+    job page (`Health Score` and `│▸ .*#[0-9]+`). Request projections and
     concurrency (1 RTT job→build, 2 RTTs My Runs→build) are pinned by
     `src/ui/components/build/loading_test.go`.
 - **Move between stages.**
@@ -144,7 +147,7 @@ Steps:
   - For #557, the status line reads `Loaded: 1-73/73`, and `jt jenkins …/consoleText | wc -l`
     gives 74 (`jt jenkins` appends a newline). Then run `b`.
 - **Back to the job.**
-  - Run `$J keys RUN b && $J crumb RUN 'Frontend.*mobile-app' && $J wait RUN '│ #[0-9]+ │'`.
+  - Run `$J keys RUN b && $J crumb RUN 'Frontend.*mobile-app' && $J wait RUN '│▸ .*#[0-9]+'`.
 - **Proof.**
   - Run `$J snap RUN job-page` on the job page; retain the earlier
     `build-page` snap from the actual build page.

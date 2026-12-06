@@ -76,4 +76,20 @@ func TestCopyNotificationIncludesNodeNameAndTruncatesLongPods(t *testing.T) {
 		!strings.Contains(podNoti.Message, "…") || !strings.HasSuffix(podNoti.Message, "x7k9p") {
 		t.Fatalf("long pod notification = %#v", podNoti)
 	}
+
+	injected := CopyNotification("linux-\x1b[31m1\x1b[0m\x07\n")
+	if injected.Message != "Copied node: linux-1" {
+		t.Fatalf("injected notification = %q, want %q", injected.Message, "Copied node: linux-1")
+	}
+}
+
+func TestNodeDelegateSanitizesMultilineStageNames(t *testing.T) {
+	items := []list.Item{NewNodeItem("linux-1", []string{"Build\nline2\nline3"})}
+	l := list.New(items, NodeDelegate{width: 60, horizontalLineWidth: 60}, 60, 6)
+	var out strings.Builder
+	NodeDelegate{width: 60, horizontalLineWidth: 60}.Render(&out, l, 0, items[0])
+	lines := strings.Split(ansi.Strip(out.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("NodeDelegate.Render produced %d lines, want 2: %q", len(lines), out.String())
+	}
 }

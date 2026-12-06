@@ -63,7 +63,7 @@ Steps:
 
 - **Open the job.**
   - Run `$J keys RUN C-p && $J wait RUN 'Global Search' && $J type RUN mobile-app && $J keys RUN Enter && $J wait RUN '1 item'`.
-  - Then run `$J keys RUN Enter && $J crumb RUN 'Frontend.*mobile-app' && $J wait RUN '│ #[0-9]+ │'`.
+  - Then run `$J keys RUN Enter && $J crumb RUN 'Frontend.*mobile-app' && $J wait RUN '│▸ .*#[0-9]+'`.
   - Then run `$J snap RUN trigger-before`.
 - **Ask to trigger.**
   - Run `$J keys RUN C-b && $J wait RUN 'Are you sure you want to trigger'`.
@@ -89,7 +89,7 @@ Steps:
   - Wait for the actual row (`$J wait RUN '#<B+1>.*In progress'`, substituting
     the build number), not just the `My Runs` header or job-name filter.
   - Run `$J snap RUN myruns-job-before && $J keys RUN C-j`.
-  - Run `$J crumb RUN 'Frontend.*mobile-app' && $J wait RUN '│ #[0-9]+ │'`
+  - Run `$J crumb RUN 'Frontend.*mobile-app' && $J wait RUN '│▸ .*#[0-9]+'`
     and `$J snap RUN myruns-job-after`.
   - The first frame can be `Loading job...`; wait for build boxes before
     sending job actions. Press `m`, wait for the breadcrumb and actual row,

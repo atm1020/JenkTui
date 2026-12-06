@@ -43,7 +43,7 @@ Steps:
   - Run `$J type RUN mobile-app && $J keys RUN Enter && $J wait RUN '1 item'`.
   - The result shows `mobile-app` above `DevTeam » Frontend`.
 - **Open the job.**
-  - Run `$J keys RUN Enter && $J crumb RUN 'Frontend.*mobile-app' && $J wait RUN '│ #[0-9]+ │'`.
+  - Run `$J keys RUN Enter && $J crumb RUN 'Frontend.*mobile-app' && $J wait RUN '│▸ .*#[0-9]+'`.
   - The footer breadcrumb matches `DevTeam.*Frontend.*mobile-app`, and
     build boxes are drawn, which means the page is ready for keys.
 - **Search for a folder.**
@@ -55,7 +55,7 @@ Steps:
     so on. The footer matches `DevTeam.*Backend`.
 - **Browse into a child.**
   - Inspect the child order first. With `ansi-color-log` first and
-    `api-service` second, run `$J keys RUN j Enter && $J crumb RUN 'Backend.*api-service' && $J wait RUN '│ #[0-9]+ │'`.
+    `api-service` second, run `$J keys RUN j Enter && $J crumb RUN 'Backend.*api-service' && $J wait RUN '│▸ .*#[0-9]+'`.
     Otherwise use `j`/`k` to select the named child before Enter.
   - The footer matches `DevTeam.*Backend.*api-service`.
 - **Back.**

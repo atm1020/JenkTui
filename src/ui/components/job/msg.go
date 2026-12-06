@@ -29,3 +29,22 @@ type AttachmentDownloadCompletedMsg struct{}
 type FavoriteToggledMsg struct {
 	Favorited bool
 }
+
+// RunParamsLoadedMsg delivers build parameter values fetched asynchronously for
+// runs displayed on the job page.
+type RunParamsLoadedMsg struct {
+	RequestID uint64
+	Params    map[string][]jobParamInsight
+	RunID     string // non-empty for a single-run fetch
+	Err       error
+}
+
+// CopyNodesResolvedMsg delivers stage executor names resolved from Jenkins
+// stage-detail endpoints before executing Copy Node.
+type CopyNodesResolvedMsg struct {
+	RequestID     uint64
+	RunID         string
+	Stages        []gojenkins.PipelineNode
+	ResolvedNodes map[string]string
+	Err           error
+}

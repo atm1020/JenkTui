@@ -229,6 +229,24 @@ func TestGetDefaultConfig(t *testing.T) {
 	if len(cfg.KeyMapConfig.Build.DownloadAllArtifacts) == 0 {
 		t.Error("Build.DownloadAllArtifacts should not be empty in default config")
 	}
+	if !reflect.DeepEqual(cfg.KeyMapConfig.Job.FocusBuilds, kb("1")) {
+		t.Errorf("Job.FocusBuilds = %v, want [1]", cfg.KeyMapConfig.Job.FocusBuilds)
+	}
+	if !reflect.DeepEqual(cfg.KeyMapConfig.Job.FocusStages, kb("2")) {
+		t.Errorf("Job.FocusStages = %v, want [2]", cfg.KeyMapConfig.Job.FocusStages)
+	}
+	if !reflect.DeepEqual(cfg.KeyMapConfig.Job.NextPane, kb("tab")) {
+		t.Errorf("Job.NextPane = %v, want [tab]", cfg.KeyMapConfig.Job.NextPane)
+	}
+	if !reflect.DeepEqual(cfg.KeyMapConfig.Job.PrevPane, kb("shift+tab")) {
+		t.Errorf("Job.PrevPane = %v, want [shift+tab]", cfg.KeyMapConfig.Job.PrevPane)
+	}
+	if !reflect.DeepEqual(cfg.KeyMapConfig.Job.BackPane, kb("esc")) {
+		t.Errorf("Job.BackPane = %v, want [esc]", cfg.KeyMapConfig.Job.BackPane)
+	}
+	if !reflect.DeepEqual(cfg.KeyMapConfig.Job.CopyNode, kb("n")) {
+		t.Errorf("Job.CopyNode = %v, want [n]", cfg.KeyMapConfig.Job.CopyNode)
+	}
 	if !reflect.DeepEqual(cfg.KeyMapConfig.MyRuns.OpenJob, kb("ctrl+j")) {
 		t.Errorf("MyRuns.OpenJob = %v, want ctrl+j", cfg.KeyMapConfig.MyRuns.OpenJob)
 	}

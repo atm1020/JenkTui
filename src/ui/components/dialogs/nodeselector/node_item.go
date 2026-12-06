@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/atm1020/jenktui/src/ui/styles"
+	"github.com/atm1020/jenktui/src/ui/util"
 
 	"charm.land/bubbles/v2/list"
 	tea "charm.land/bubbletea/v2"
@@ -56,10 +57,14 @@ func (d NodeDelegate) Render(w io.Writer, m list.Model, index int, item list.Ite
 	}
 
 	rowWidth := max(1, min(d.width, d.horizontalLineWidth))
-	name := truncateMiddle("  "+node.DisplayName(), rowWidth)
+	name := truncateMiddle("  "+util.SanitizeDisplayText(node.DisplayName()), rowWidth)
 	name += strings.Repeat(" ", max(0, rowWidth-lipgloss.Width(name)))
 
-	stageNames := strings.Join(node.Stages, ", ")
+	safeStages := make([]string, len(node.Stages))
+	for i, s := range node.Stages {
+		safeStages[i] = util.SanitizeDisplayText(strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(s))
+	}
+	stageNames := strings.Join(safeStages, ", ")
 	stages := ansi.Truncate(fmt.Sprintf("    Stages: %s", stageNames), rowWidth, "…")
 	stages += strings.Repeat(" ", max(0, rowWidth-lipgloss.Width(stages)))
 
