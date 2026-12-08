@@ -26,13 +26,11 @@ import (
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/serverselector"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/serversetup"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/themeselector"
-	"github.com/atm1020/jenktui/src/ui/components/flowlogviewer"
 	"github.com/atm1020/jenktui/src/ui/components/folder"
 	"github.com/atm1020/jenktui/src/ui/components/footer"
 	"github.com/atm1020/jenktui/src/ui/components/header"
 	"github.com/atm1020/jenktui/src/ui/components/home"
 	"github.com/atm1020/jenktui/src/ui/components/job"
-	"github.com/atm1020/jenktui/src/ui/components/joblog"
 	"github.com/atm1020/jenktui/src/ui/components/scriptview"
 	"github.com/atm1020/jenktui/src/ui/router"
 	"github.com/atm1020/jenktui/src/ui/styles"
@@ -421,8 +419,6 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, a.handleOpenBuild(msg)
 	case build.LoadFailedMsg:
 		return a, a.handleBuildLoadFailed(msg)
-	case build.OpenLogViewerMsg:
-		return a, a.navigateTo(flowlogviewer.NewModel(a.ctx, a.wWidth, a.wHeight, msg.FilePath))
 	case build.ReplayMsg:
 		return a, a.navigateTo(scriptview.NewModel(a.ctx, a.wWidth, a.wHeight, msg.Job, &msg.PipelineRun))
 	case pollDeliveryMsg:
@@ -559,17 +555,23 @@ func (a *App) replaceDialog(next util.JenkTuiDialogModel) tea.Cmd {
 }
 
 func (a *App) handleOpenBuild(msg build.OpenBuildMsg) tea.Cmd {
+	var model *build.Model
 	if msg.JobURL != "" {
-		return a.navigateTo(build.NewModelFromURL(a.ctx, msg.JobURL, msg.BuildID, a.wWidth, a.wHeight))
+		model = build.NewModelFromURL(a.ctx, msg.JobURL, msg.BuildID, a.wWidth, a.wHeight)
+	} else {
+		model = build.NewModel(a.ctx, msg.PipelineRun, a.wWidth, a.wHeight)
 	}
-	return a.navigateTo(build.NewModel(a.ctx, msg.PipelineRun, a.wWidth, a.wHeight))
+	if msg.InitialStageID != "" {
+		model.SetInitialStageID(msg.InitialStageID)
+	}
+	return a.navigateTo(model)
 }
 
 func (a *App) handleOpenLog(msg buildaction.OpenLogMsg) tea.Cmd {
 	if msg.PipelineRun != nil {
-		return a.navigateTo(joblog.NewModel(a.ctx, a.wWidth, a.wHeight, msg.PipelineRun))
+		return a.navigateTo(build.NewModelForLog(a.ctx, *msg.PipelineRun, a.wWidth, a.wHeight))
 	}
-	return a.navigateTo(joblog.NewModelFromURL(a.ctx, a.wWidth, a.wHeight, msg.JobURL, msg.BuildID))
+	return a.navigateTo(build.NewModelForLogFromURL(a.ctx, msg.JobURL, msg.BuildID, a.wWidth, a.wHeight))
 }
 
 func (a *App) handleBuildLoadFailed(msg build.LoadFailedMsg) tea.Cmd {
