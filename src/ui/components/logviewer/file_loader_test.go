@@ -74,8 +74,8 @@ func TestLoader_HandlesLongAndUnterminatedLines(t *testing.T) {
 	if count != 2 {
 		t.Fatalf("ScanLines() = %d, want 2", count)
 	}
-	if loader.maxLineLength != len(longLine) {
-		t.Fatalf("maxLineLength = %d, want %d", loader.maxLineLength, len(longLine))
+	if got := int(loader.maxLineLength.Load()); got != len(longLine) {
+		t.Fatalf("maxLineLength = %d, want %d", got, len(longLine))
 	}
 	lines, err := loader.LoadChunk(0, 2, nil)
 	if err != nil {

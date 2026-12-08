@@ -213,24 +213,25 @@ type FolderKeyMapConfig struct {
 
 // Log viewer keymaps shared by log viewing components.
 type LogviewerKeyMapConfig struct {
-	Up             KeyBinding `json:"up"`
-	Down           KeyBinding `json:"down"`
-	Right          KeyBinding `json:"right"`
-	Left           KeyBinding `json:"left"`
-	PageUp         KeyBinding `json:"page_up"`
-	PageDown       KeyBinding `json:"page_down"`
-	GoToTop        KeyBinding `json:"go_to_top"`
-	GoToBottom     KeyBinding `json:"go_to_bottom"`
-	Search         KeyBinding `json:"search"`
-	Enter          KeyBinding `json:"enter"`
-	ComponentUp    KeyBinding `json:"component_up"`
-	ComponentDown  KeyBinding `json:"component_down"`
-	Next           KeyBinding `json:"next"`
-	Prev           KeyBinding `json:"prev"`
-	Wrap           KeyBinding `json:"wrap"`
-	VisualMode     KeyBinding `json:"visual_mode"`
-	Yank           KeyBinding `json:"yank"`
-	ExitVisualMode KeyBinding `json:"exit_visual_mode"`
+	Up              KeyBinding `json:"up"`
+	Down            KeyBinding `json:"down"`
+	Right           KeyBinding `json:"right"`
+	Left            KeyBinding `json:"left"`
+	PageUp          KeyBinding `json:"page_up"`
+	PageDown        KeyBinding `json:"page_down"`
+	GoToTop         KeyBinding `json:"go_to_top"`
+	GoToBottom      KeyBinding `json:"go_to_bottom"`
+	Search          KeyBinding `json:"search"`
+	Enter           KeyBinding `json:"enter"`
+	ComponentUp     KeyBinding `json:"component_up"`
+	ComponentDown   KeyBinding `json:"component_down"`
+	Next            KeyBinding `json:"next"`
+	Prev            KeyBinding `json:"prev"`
+	Wrap            KeyBinding `json:"wrap"`
+	CycleTimestamps KeyBinding `json:"cycle_timestamps"`
+	VisualMode      KeyBinding `json:"visual_mode"`
+	Yank            KeyBinding `json:"yank"`
+	ExitVisualMode  KeyBinding `json:"exit_visual_mode"`
 }
 
 // Scriptview component keymaps

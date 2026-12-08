@@ -40,6 +40,7 @@ func GetDefaultConfig() *context.Config {
 		PollMaxParallelJobs:          2,
 		JenkinsRequestTimeoutSeconds: 15,
 		Theme:                        "GitHub Dark",
+		LogTimestampMode:             context.LogTimestampCompact,
 		Notification: context.NotificationConfig{
 			DesktopEnabled: false,
 			SoundEnabled:   false,
@@ -177,24 +178,25 @@ func getDefaultKeyMapConfig() context.KeyMapConfig {
 			Favorite: context.KeyBinding{"F"},
 		},
 		Logviewer: context.LogviewerKeyMapConfig{
-			Up:             context.KeyBinding{"k", "up"},
-			Down:           context.KeyBinding{"j", "down"},
-			Right:          context.KeyBinding{"l", "right"},
-			Left:           context.KeyBinding{"h", "left"},
-			PageUp:         context.KeyBinding{"}"},
-			PageDown:       context.KeyBinding{"{"},
-			GoToTop:        context.KeyBinding{"gg", "home"},
-			GoToBottom:     context.KeyBinding{"G", "end"},
-			Search:         context.KeyBinding{"/"},
-			Enter:          context.KeyBinding{"enter"},
-			ComponentUp:    context.KeyBinding{"ctrl+k"},
-			ComponentDown:  context.KeyBinding{"ctrl+j"},
-			Next:           context.KeyBinding{"n"},
-			Prev:           context.KeyBinding{"p"},
-			Wrap:           context.KeyBinding{"w"},
-			VisualMode:     context.KeyBinding{"v"},
-			Yank:           context.KeyBinding{"y"},
-			ExitVisualMode: context.KeyBinding{"esc"},
+			Up:              context.KeyBinding{"k", "up"},
+			Down:            context.KeyBinding{"j", "down"},
+			Right:           context.KeyBinding{"l", "right"},
+			Left:            context.KeyBinding{"h", "left"},
+			PageUp:          context.KeyBinding{"}"},
+			PageDown:        context.KeyBinding{"{"},
+			GoToTop:         context.KeyBinding{"gg", "home"},
+			GoToBottom:      context.KeyBinding{"G", "end"},
+			Search:          context.KeyBinding{"/"},
+			Enter:           context.KeyBinding{"enter"},
+			ComponentUp:     context.KeyBinding{"ctrl+k"},
+			ComponentDown:   context.KeyBinding{"ctrl+j"},
+			Next:            context.KeyBinding{"n"},
+			Prev:            context.KeyBinding{"p"},
+			Wrap:            context.KeyBinding{"w"},
+			CycleTimestamps: context.KeyBinding{"t"},
+			VisualMode:      context.KeyBinding{"v"},
+			Yank:            context.KeyBinding{"y"},
+			ExitVisualMode:  context.KeyBinding{"esc"},
 		},
 		Scriptview: context.ScriptviewKeyMapConfig{
 			Run:   context.KeyBinding{"r"},
@@ -355,6 +357,8 @@ func LoadConfig(configDir string) (*context.Config, error) {
 		cfg.Theme = defaults.Theme
 	}
 
+	cfg.LogTimestampMode = normalizeLogTimestampMode(cfg.LogTimestampMode, defaults.LogTimestampMode)
+
 	// Resolve both built-in names and custom <config-dir>/themes/*.json files.
 	// Keeping this check in config loading preserves the existing safe fallback
 	// while allowing the available set to be data-driven.
@@ -492,6 +496,22 @@ func validateTheme(cfg *context.Config) error {
 		return fmt.Errorf("theme cannot be empty")
 	}
 	return nil
+}
+
+func normalizeLogTimestampMode(mode, fallback string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case context.LogTimestampCompact:
+		return context.LogTimestampCompact
+	case context.LogTimestampHide:
+		return context.LogTimestampHide
+	case context.LogTimestampFull:
+		return context.LogTimestampFull
+	case "":
+		return fallback
+	default:
+		log.Warn("Invalid log_timestamp_mode in config, using default", "mode", mode, "default", fallback)
+		return fallback
+	}
 }
 
 // mergeKeyMapConfig merges user keymap config with defaults for any missing fields

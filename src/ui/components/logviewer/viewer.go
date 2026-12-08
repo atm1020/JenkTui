@@ -17,6 +17,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"charm.land/log/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type ActiveView int
@@ -24,6 +25,16 @@ type ActiveView int
 const (
 	LogView ActiveView = iota
 	SearchView
+)
+
+// FollowEvent reports user navigation inside the log viewer that should pause
+// or resume live tail following owned by the parent view.
+type FollowEvent int
+
+const (
+	FollowEventNone FollowEvent = iota
+	FollowEventPause
+	FollowEventResume
 )
 
 type Model struct {
@@ -56,6 +67,26 @@ type Model struct {
 	// Search state
 	searchState *SearchState
 
+	// Embedded mode omits the standalone outer search box and viewport border so
+	// a parent framed panel (e.g. Build page's inline log pane) owns the frame.
+	embedded      bool
+	scopeKey      string // "full", "stage", "step", or "outside"
+	zoomedHint    bool
+	scopeKeyHint  string
+	zoomKeyHint   string
+	liveHint      bool
+	followingHint bool
+	followKeyHint string
+
+	// Live follow / dynamic tailing state
+	startAtBottom       bool
+	pendingResync       bool
+	pendingResyncFollow bool
+	followEvent         FollowEvent
+
+	// Timestamp display formatting mode (compact, hide, full).
+	timestampMode TimestampMode
+
 	// Context
 	ctx *context.ProgramContext
 }
@@ -67,7 +98,12 @@ func NewModel(ctx *context.ProgramContext, width, height int, logFilePath string
 	ti.SetWidth(width)
 
 	headerSize := 3
-	viewportHeight := height - headerSize
+	viewportHeight := max(1, height-headerSize)
+
+	timestampMode := TimestampCompact
+	if ctx != nil && ctx.Config != nil {
+		timestampMode = ParseTimestampMode(ctx.Config.LogTimestampMode)
+	}
 
 	return &Model{
 		ctx:              ctx,
@@ -81,7 +117,194 @@ func NewModel(ctx *context.ProgramContext, width, height int, logFilePath string
 		loading:          true,
 		spinner:          newSpinner(),
 		loader:           NewLoader(logFilePath),
+		timestampMode:    timestampMode,
 	}
+}
+
+// NewEmbeddedModel creates a borderless compact logviewer meant to live inside
+// a parent panel frame (such as the Build page's inline log pane).
+func NewEmbeddedModel(ctx *context.ProgramContext, width, height int, logFilePath string) *Model {
+	m := NewModel(ctx, max(1, width), max(1, height), logFilePath)
+	m.embedded = true
+	m.Resize(width, height)
+	return m
+}
+
+// Resize updates the viewer and its viewport dimensions cleanly.
+func (m *Model) Resize(width, height int) {
+	m.width = max(1, width)
+	m.height = max(1, height)
+	vpHeight := m.height
+	if m.embedded {
+		vpHeight = max(1, m.height-1)
+	}
+	_ = m.bufferedViewport.Update(tea.WindowSizeMsg{Width: m.width, Height: vpHeight})
+}
+
+// SetEmbeddedToolbar configures context hints shown in the compact embedded bar.
+// activeScope is one of "full", "stage", "step", or "outside".
+func (m *Model) SetEmbeddedToolbar(activeScope string, zoomed bool) {
+	m.scopeKey = activeScope
+	m.zoomedHint = zoomed
+}
+
+// SetEmbeddedKeys sets the key labels shown for parent-owned scope and zoom
+// shortcuts in the compact embedded toolbar.
+func (m *Model) SetEmbeddedKeys(scopeKey, zoomKey string) {
+	m.scopeKeyHint = scopeKey
+	m.zoomKeyHint = zoomKey
+}
+
+// SetEmbeddedFollow configures the live-log follow state shown in the compact
+// embedded toolbar. When live is false, the follow toggle hint is hidden.
+func (m *Model) SetEmbeddedFollow(live, following bool, followKey string) {
+	m.liveHint = live
+	m.followingHint = following
+	m.followKeyHint = followKey
+}
+
+// SetStartAtBottom requests that the initial file load open directly on the
+// tail chunk with the cursor at the last line (used when opening a live build).
+func (m *Model) SetStartAtBottom(atBottom bool) {
+	m.startAtBottom = atBottom
+}
+
+// ConsumeFollowEvent returns and clears the last user navigation event that
+// affects parent-owned live follow state.
+func (m *Model) ConsumeFollowEvent() FollowEvent {
+	ev := m.followEvent
+	m.followEvent = FollowEventNone
+	return ev
+}
+
+// GoToBottom jumps the cursor to the last line of the loaded log.
+func (m *Model) GoToBottom() tea.Cmd {
+	return m.goToBottom()
+}
+
+// AppendLines dynamically appends newly streamed plain-text lines to the viewer
+// without destroying scroll, wrap, or search state. When follow is true, the
+// cursor and viewport advance to the new tail.
+func (m *Model) AppendLines(lines []string, follow bool) tea.Cmd {
+	if len(lines) == 0 {
+		if follow && !m.loading && m.bufferedViewport.TotalLines() > 0 && !m.bufferedViewport.IsRealLastLine() {
+			return m.goToBottom()
+		}
+		return nil
+	}
+	m.loader.NoteLineLengths(lines)
+	if m.loading {
+		m.pendingResync = true
+		m.pendingResyncFollow = follow
+		return nil
+	}
+
+	pattern := m.searchInput.Value()
+	tsMode := m.timestampMode
+	styled := make([]string, len(lines))
+	for i, line := range lines {
+		line = StyleLogLine(line, tsMode)
+		if pattern != "" {
+			line = HighlightMatches(line, pattern, styles.GetTheme().S().TextMatchStyle)
+		}
+		styled[i] = line
+	}
+
+	if needsTailLoad := m.bufferedViewport.AppendLines(styled, follow); needsTailLoad {
+		return m.goToBottom()
+	}
+	return nil
+}
+
+// MatchesSearchKey reports whether msg triggers this viewer's configured search key.
+func (m *Model) MatchesSearchKey(msg tea.KeyPressMsg) bool {
+	return key.Matches(msg, m.keymap.Search)
+}
+
+// MatchesWrapKey reports whether msg triggers this viewer's configured wrap key.
+func (m *Model) MatchesWrapKey(msg tea.KeyPressMsg) bool {
+	return key.Matches(msg, m.keymap.Wrap)
+}
+
+// MatchesTimestampKey reports whether msg triggers this viewer's configured
+// timestamp-mode cycle key.
+func (m *Model) MatchesTimestampKey(msg tea.KeyPressMsg) bool {
+	return key.Matches(msg, m.keymap.CycleTimestamps)
+}
+
+func (m *Model) FilePath() string             { return m.filePath }
+func (m *Model) TotalLines() int              { return m.bufferedViewport.TotalLines() }
+func (m *Model) CursorLine() int              { return m.bufferedViewport.CursorLine() + 1 }
+func (m *Model) IsLoading() bool              { return m.loading }
+func (m *Model) InSearchView() bool           { return m.activeView == SearchView }
+func (m *Model) InVisualMode() bool           { return m.bufferedViewport.VisualMode() }
+func (m *Model) WrapEnabled() bool            { return m.bufferedViewport.WrapEnabled() }
+func (m *Model) TimestampMode() TimestampMode { return m.timestampMode }
+
+// SetTimestampMode updates the active timestamp display mode without reloading.
+// Used when preserving mode across viewer recreation before Init runs.
+func (m *Model) SetTimestampMode(mode TimestampMode) {
+	m.timestampMode = mode
+}
+
+// CycleTimestampMode advances compact -> hide -> full -> compact and reloads
+// the currently buffered window in-place so visible lines reflect the new mode.
+func (m *Model) CycleTimestampMode() tea.Cmd {
+	m.timestampMode = m.timestampMode.Next()
+	if m.filePath == "" || m.loader == nil || m.bufferedViewport.TotalLines() == 0 {
+		return nil
+	}
+	return m.loadChunk(None)
+}
+
+// JumpToLine moves the cursor to a 1-based line in the loaded log and scrolls
+// so the target sits near the top of the viewport (with a couple lines of
+// context above when available, Omaci-style). Reloads the buffer window if the
+// line falls outside the currently buffered chunk.
+func (m *Model) JumpToLine(line int) tea.Cmd {
+	total := m.bufferedViewport.TotalLines()
+	if total == 0 {
+		return nil
+	}
+	target := max(1, min(line, total))
+	from, to := m.bufferedViewport.GetRange()
+	if target-1 >= from && target-1 < to {
+		m.bufferedViewport.SetCursorLine(target - 1)
+		contextRel := max(0, (target-1)-from-2)
+		yOff, _ := m.bufferedViewport.visualRangeForLogical(contextRel)
+		m.bufferedViewport.SetYOffset(yOff)
+		m.bufferedViewport.ensureCursorVisible()
+		m.bufferedViewport.updateCursorHighlight()
+		return nil
+	}
+	return m.handleSetCursor(SetCursorMsg{Line: target, Col: 0})
+}
+
+func (m *Model) ToggleWrap() {
+	m.bufferedViewport.ToggleWrap()
+}
+
+// FocusSearch enters search mode and focuses the search text input.
+func (m *Model) FocusSearch() tea.Cmd {
+	m.followEvent = FollowEventPause
+	m.activeView = SearchView
+	m.searchInput.Reset()
+	return m.searchInput.Focus()
+}
+
+// ExitSearch leaves search mode without clearing the current query results.
+func (m *Model) ExitSearch() {
+	m.searchInput.Blur()
+	m.activeView = LogView
+}
+
+// LineCountLabel formats the line total for a framed panel's top-right corner.
+func (m *Model) LineCountLabel() string {
+	total := m.bufferedViewport.TotalLines()
+	if total == 1 {
+		return "1 line"
+	}
+	return fmt.Sprintf("%d lines", total)
 }
 
 func newSpinner() spinner.Model {
@@ -159,11 +382,12 @@ func (m *Model) loadChunkRequest(request chunkLoadRequest) tea.Cmd {
 	request.generation = m.chunkGeneration
 	request.session = m.session
 	pattern := m.searchInput.Value()
+	tsMode := m.timestampMode
 	loader := m.loader
 
 	load := func() tea.Msg {
 		styleFn := func(line string) string {
-			line = DefaultLogStyle(line)
+			line = StyleLogLine(line, tsMode)
 			if pattern != "" {
 				line = HighlightMatches(line, pattern, styles.GetTheme().S().TextMatchStyle)
 			}
@@ -244,6 +468,10 @@ func (m *Model) handleCursorBlink(msg cursor.BlinkMsg) tea.Cmd {
 
 // View renders the model
 func (m Model) View() string {
+	if m.embedded {
+		return m.renderEmbeddedView()
+	}
+
 	t := styles.GetTheme()
 
 	// Border styles based on active view
@@ -301,6 +529,162 @@ func (m Model) View() string {
 	)
 }
 
+func (m Model) renderEmbeddedView() string {
+	t := styles.GetTheme()
+	width := max(1, m.width)
+
+	tier := styles.WidthTierFor(width)
+	statsText := strings.TrimSpace(m.renderStats(tier))
+	statsRendered := t.S().Base.Foreground(t.SubtleText).Render(statsText)
+	statsW := ansi.StringWidth(statsRendered)
+
+	var left string
+	availLeft := max(0, width-statsW-2)
+	switch {
+	case m.activeView == SearchView:
+		prefix := t.S().Base.Foreground(t.Primary).Bold(true).Render("/") + " "
+		inputW := max(6, availLeft-ansi.StringWidth(prefix))
+		m.searchInput.SetWidth(inputW)
+		left = prefix + ansi.Truncate(m.searchInput.View(), max(0, availLeft-ansi.StringWidth(prefix)), "")
+	case m.bufferedViewport.VisualMode():
+		badge := t.S().Base.Background(t.Warning).Foreground(t.HighlightForeground).Bold(true).Render(" VISUAL ")
+		hints := m.renderHint("[y]", "yank", false, t) + "  " + m.renderHint("[esc]", "exit", false, t)
+		left = ansi.Truncate(badge+" "+hints, availLeft, "")
+	default:
+		left = m.renderEmbeddedHints(availLeft, t)
+	}
+
+	leftW := ansi.StringWidth(left)
+	gap := max(1, width-leftW-statsW)
+	if leftW+1+statsW > width {
+		left = ansi.Truncate(left, max(0, width-statsW-1), "")
+		gap = max(0, width-ansi.StringWidth(left)-statsW)
+	}
+	header := left + strings.Repeat(" ", gap) + statsRendered
+	header = ansi.Truncate(header, width, "")
+
+	m.bufferedViewport.SetStyle(lipgloss.NewStyle())
+	body := m.bufferedViewport.View()
+
+	return header + "\n" + body
+}
+
+func (m Model) renderEmbeddedHints(maxWidth int, t *styles.Theme) string {
+	if maxWidth <= 0 {
+		return ""
+	}
+	scopeHint := m.scopeKeyHint
+	if scopeHint == "" {
+		scopeHint = "s"
+	}
+	zoomHint := m.zoomKeyHint
+	if zoomHint == "" {
+		zoomHint = "z"
+	}
+	searchHint := firstBindingKey(m.keymap.Search, "/")
+	wrapHint := firstBindingKey(m.keymap.Wrap, "w")
+	tsHint := firstBindingKey(m.keymap.CycleTimestamps, "t")
+
+	wrapMark := "□"
+	if m.bufferedViewport.WrapEnabled() {
+		wrapMark = "■"
+	}
+	tsActive := m.timestampMode != TimestampFull
+	tsLabel := "ts:" + m.timestampMode.String()
+	zoomLabel := "zoom"
+	if m.zoomedHint {
+		zoomLabel = "unzoom"
+	}
+
+	scopeBar := m.renderEmbeddedScopeBar(scopeHint, t)
+	if ansi.StringWidth(scopeBar) > maxWidth {
+		active := m.scopeKey
+		if active == "" {
+			active = "full"
+		}
+		scopeBar = m.renderHint("["+scopeHint+"]", active, true, t)
+	}
+
+	candidates := make([]string, 0, 6)
+	candidates = append(candidates, scopeBar)
+	if m.liveHint {
+		followHint := m.followKeyHint
+		if followHint == "" {
+			followHint = "F"
+		}
+		followMark := "□"
+		if m.followingHint {
+			followMark = "■"
+		}
+		candidates = append(candidates, m.renderHint("["+followHint+"]", followMark+" follow", m.followingHint, t))
+	}
+	candidates = append(candidates,
+		m.renderHint("["+searchHint+"]", "search", false, t),
+		m.renderHint("["+wrapHint+"]", wrapMark+" wrap", m.bufferedViewport.WrapEnabled(), t),
+		m.renderHint("["+zoomHint+"]", zoomLabel, m.zoomedHint, t),
+		m.renderHint("["+tsHint+"]", tsLabel, tsActive, t),
+	)
+
+	var b strings.Builder
+	used := 0
+	for _, item := range candidates {
+		w := ansi.StringWidth(item)
+		sep := 0
+		if used > 0 {
+			sep = 2
+		}
+		if used+sep+w > maxWidth {
+			break
+		}
+		if sep > 0 {
+			b.WriteString("  ")
+		}
+		b.WriteString(item)
+		used += sep + w
+	}
+	return b.String()
+}
+
+func (m Model) renderEmbeddedScopeBar(scopeHint string, t *styles.Theme) string {
+	keyStyle := t.S().Base.Foreground(t.Primary).Bold(true)
+	inactiveStyle := t.S().Base.Foreground(t.SubtleText)
+	activeStyle := t.S().Base.Background(t.SelectedBackground).Foreground(t.FgBase).Bold(true)
+	sep := t.S().Base.Foreground(t.FaintBorder).Render("·")
+
+	scopes := []string{"full", "stage", "step", "outside"}
+	var b strings.Builder
+	b.WriteString(keyStyle.Render("[" + scopeHint + "]"))
+	b.WriteString(" ")
+	for i, s := range scopes {
+		if i > 0 {
+			b.WriteString(sep)
+		}
+		if m.scopeKey == s {
+			b.WriteString(activeStyle.Render(" " + s + " "))
+		} else {
+			b.WriteString(inactiveStyle.Render(" " + s + " "))
+		}
+	}
+	return b.String()
+}
+
+func firstBindingKey(b key.Binding, fallback string) string {
+	if keys := b.Keys(); len(keys) > 0 && keys[0] != "" {
+		return keys[0]
+	}
+	return fallback
+}
+
+func (m Model) renderHint(keyLabel, desc string, active bool, t *styles.Theme) string {
+	keyStyle := t.S().Base.Foreground(t.Primary).Bold(true)
+	descStyle := t.S().Base.Foreground(t.SubtleText)
+	if active {
+		keyStyle = t.S().Base.Background(t.SelectedBackground).Foreground(t.Primary).Bold(true)
+		descStyle = t.S().Base.Background(t.SelectedBackground).Foreground(t.FgBase)
+	}
+	return keyStyle.Render(keyLabel) + descStyle.Render(" "+desc)
+}
+
 func (m Model) KeyMap() help.KeyMap {
 	return m.keymap
 }
@@ -308,6 +692,12 @@ func (m Model) KeyMap() help.KeyMap {
 func (m *Model) handleWindowSizeMsg(msg tea.WindowSizeMsg) tea.Cmd {
 	m.width = msg.Width
 	m.height = msg.Height
+	if m.embedded {
+		return m.bufferedViewport.Update(tea.WindowSizeMsg{
+			Width:  max(1, msg.Width),
+			Height: max(1, msg.Height-1),
+		})
+	}
 	return m.bufferedViewport.Update(msg)
 }
 
@@ -316,6 +706,17 @@ func (m *Model) handleFileReady(msg FileReadyMsg) tea.Cmd {
 		return nil
 	}
 	m.bufferedViewport.SetTotalLines(msg.LineCount)
+	if m.startAtBottom && msg.LineCount > 0 {
+		m.startAtBottom = false
+		from, to := m.bufferedViewport.bufferRangeDownFor(msg.LineCount)
+		return m.loadChunkRequest(chunkLoadRequest{
+			from:       from,
+			to:         to,
+			scrollType: Down,
+			cursor:     &chunkCursorTarget{line: msg.LineCount},
+		})
+	}
+	m.startAtBottom = false
 	return tea.Batch(m.loadChunk(None))
 }
 
@@ -334,15 +735,28 @@ func (m *Model) handleChunkLoaded(msg ChunkLoadedMsg) tea.Cmd {
 	}
 	m.bufferedViewport.SetContentLines(msg.Lines)
 
+	atLastLine := false
 	if msg.request != nil && msg.request.cursor != nil {
 		m.applyLoadedCursor(*msg.request.cursor, msg.request.scrollType)
+		atLastLine = msg.request.cursor.line >= m.bufferedViewport.TotalLines() && msg.request.scrollType == Down
 	} else {
 		m.adjustAfterLegacyChunkLoad(msg.ScrollType)
 	}
 
 	m.bufferedViewport.updateCursorHighlight()
+	if atLastLine {
+		m.bufferedViewport.GotoBottom()
+	}
 	m.loading = false
 	m.stopSpinner()
+	if m.pendingResync {
+		follow := m.pendingResyncFollow
+		m.pendingResync = false
+		m.pendingResyncFollow = false
+		m.startAtBottom = follow
+		m.loading = true
+		return tea.Batch(m.scanLinesAndLoad(), m.startSpinner())
+	}
 	return nil
 }
 
@@ -460,6 +874,7 @@ func (m *Model) handleKeyMsg(msg tea.KeyMsg) tea.Cmd {
 
 	// Switch between views
 	if key.Matches(msg, m.keymap.ComponentUp) {
+		m.followEvent = FollowEventPause
 		m.activeView = SearchView
 		return m.searchInput.Focus()
 	}
@@ -472,6 +887,7 @@ func (m *Model) handleKeyMsg(msg tea.KeyMsg) tea.Cmd {
 	// Open search only from the log view; while the search box is already focused,
 	// the search key ("/") types into the query instead of resetting it.
 	if m.activeView == LogView && key.Matches(msg, m.keymap.Search) {
+		m.followEvent = FollowEventPause
 		m.activeView = SearchView
 		m.searchInput.Reset()
 		return m.searchInput.Focus()
@@ -494,6 +910,10 @@ func (m *Model) IsCapturingInput() bool {
 
 // handleSearchViewKeys handles keys in search view
 func (m *Model) handleSearchViewKeys(msg tea.KeyMsg) tea.Cmd {
+	if key.Matches(msg, m.keymap.ExitVisualMode) {
+		m.ExitSearch()
+		return nil
+	}
 	if key.Matches(msg, m.keymap.Enter) {
 		m.loading = true
 		return tea.Batch(m.searchFile(m.searchInput.Value()), m.startSpinner())
@@ -523,17 +943,20 @@ func (m *Model) handleLogViewKeys(msg tea.KeyMsg) tea.Cmd {
 	}
 
 	if key.Matches(msg, m.keymap.VisualMode) {
+		m.followEvent = FollowEventPause
 		m.bufferedViewport.SetVisualMode(true, m.bufferedViewport.CursorLine())
 		return visualModeChangedCmd(true)
 	}
 
 	// Search navigation
 	if key.Matches(msg, m.keymap.Next) && m.searchState != nil {
+		m.followEvent = FollowEventPause
 		match := m.searchState.NextMatch()
 		return m.handleSetCursor(SetCursorMsg{Line: match.Line, Col: match.Col})
 	}
 
 	if key.Matches(msg, m.keymap.Prev) && m.searchState != nil {
+		m.followEvent = FollowEventPause
 		match := m.searchState.PrevMatch()
 		return m.handleSetCursor(SetCursorMsg{Line: match.Line, Col: match.Col})
 	}
@@ -554,12 +977,17 @@ func (m *Model) handleLogViewKeys(msg tea.KeyMsg) tea.Cmd {
 		return nil
 	}
 
+	if key.Matches(msg, m.keymap.CycleTimestamps) {
+		return m.CycleTimestampMode()
+	}
+
 	// Vertical scrolling
 	if key.Matches(msg, m.keymap.Down) {
 		return m.scrollDown()
 	}
 
 	if key.Matches(msg, m.keymap.Up) {
+		m.followEvent = FollowEventPause
 		return m.scrollUp()
 	}
 
@@ -568,6 +996,7 @@ func (m *Model) handleLogViewKeys(msg tea.KeyMsg) tea.Cmd {
 	}
 
 	if key.Matches(msg, m.keymap.PageUp) {
+		m.followEvent = FollowEventPause
 		return m.pageUp()
 	}
 
@@ -625,7 +1054,7 @@ func (m *Model) pageDown() tea.Cmd {
 		return nil
 	}
 	target := min(
-		m.bufferedViewport.CursorLine()+m.bufferedViewport.VisibleLineCount(),
+		m.bufferedViewport.CursorLine()+m.bufferedViewport.PageStep(),
 		m.bufferedViewport.TotalLines()-1,
 	)
 	return m.handleSetCursor(SetCursorMsg{Line: target + 1})
@@ -635,7 +1064,7 @@ func (m *Model) pageUp() tea.Cmd {
 	if m.bufferedViewport.IsRealFirstLine() {
 		return nil
 	}
-	target := max(m.bufferedViewport.CursorLine()-m.bufferedViewport.VisibleLineCount(), 0)
+	target := max(m.bufferedViewport.CursorLine()-m.bufferedViewport.PageStep(), 0)
 	return m.handleSetCursor(SetCursorMsg{Line: target + 1})
 }
 
@@ -650,8 +1079,12 @@ func (m *Model) handleGotoKeys(msg tea.KeyMsg) (tea.Cmd, bool) {
 
 	switch {
 	case matchesKey(typed, m.keymap.GoToTop):
+		m.followEvent = FollowEventPause
 		return m.goToTop(), true
 	case matchesKey(typed, m.keymap.GoToBottom):
+		if !m.bufferedViewport.VisualMode() {
+			m.followEvent = FollowEventResume
+		}
 		return m.goToBottom(), true
 	case isSequencePrefix(typed, m.keymap.GoToTop), isSequencePrefix(typed, m.keymap.GoToBottom):
 		m.pendingSeq = typed

@@ -623,6 +623,31 @@ func TestHandleLogViewKeys_ToggleWrap(t *testing.T) {
 	}
 }
 
+func TestHandleLogViewKeys_CycleTimestamps(t *testing.T) {
+	m, _ := testModelWithFile(t, 10)
+	m.activeView = LogView
+	m.loading = false
+
+	if got := m.TimestampMode(); got != TimestampCompact {
+		t.Fatalf("initial TimestampMode = %v, want compact", got)
+	}
+
+	m.handleLogViewKeys(makeKeyPress("t"))
+	if got := m.TimestampMode(); got != TimestampHide {
+		t.Fatalf("after 1st t = %v, want hide", got)
+	}
+
+	m.handleLogViewKeys(makeKeyPress("t"))
+	if got := m.TimestampMode(); got != TimestampFull {
+		t.Fatalf("after 2nd t = %v, want full", got)
+	}
+
+	m.handleLogViewKeys(makeKeyPress("t"))
+	if got := m.TimestampMode(); got != TimestampCompact {
+		t.Fatalf("after 3rd t = %v, want compact", got)
+	}
+}
+
 func TestHandleLogViewKeys_ScrollLeftStopsAtStart(t *testing.T) {
 	m, _ := testModelWithFile(t, 10)
 	m.activeView = LogView

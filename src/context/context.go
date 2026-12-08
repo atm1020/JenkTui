@@ -44,6 +44,13 @@ type NotificationConfig struct {
 	SoundEnabled   bool `json:"sound_enabled"`
 }
 
+// Log timestamp display modes for the log viewer.
+const (
+	LogTimestampCompact = "compact"
+	LogTimestampHide    = "hide"
+	LogTimestampFull    = "full"
+)
+
 type Config struct {
 	PollInterval        int `json:"poll_interval"`
 	PollMaxParallelJobs int `json:"poll_max_parallel_jobs"`
@@ -51,6 +58,7 @@ type Config struct {
 	// requests. The legacy JSON key is retained for config compatibility.
 	JenkinsRequestTimeoutSeconds int                `json:"poll_request_timeout_seconds"`
 	Theme                        string             `json:"theme"`
+	LogTimestampMode             string             `json:"log_timestamp_mode"`
 	Notification                 NotificationConfig `json:"notification"`
 	KeyMapConfig                 KeyMapConfig       `json:"key_map"`
 	// LastServerID is the ID of the last connected-to server (see ServerConfig.ID).
