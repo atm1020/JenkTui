@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.0.0-beta.7](https://github.com/atm1020/JenkTui/compare/v1.0.0-beta.6...v1.0.0-beta.7) (2026-12-08)
+
+
+### Features
+
+* **logviewer:** [3/8] embedded mode, timestamp display modes, and wrap-aware buffered viewport ([da40741](https://github.com/atm1020/JenkTui/commit/da4074196dd719a296618de21e0786195a3b6299))
+* **logviewer:** add embedded mode, timestamp display modes, and wrap-aware buffered viewport ([ab2c235](https://github.com/atm1020/JenkTui/commit/ab2c235e8d14522ff4686c1ca45f8609d4541293))
+* **stagegraph:** [1/8] unified stage graph, plugin client, and timeline layout ([8422764](https://github.com/atm1020/JenkTui/commit/84227640a5364969691c194bf525634fa3a34250))
+* **stagegraph:** add unified stage graph, plugin client, and timeline layout ([f88c80b](https://github.com/atm1020/JenkTui/commit/f88c80b4609d3925c71de9201fdaa94f5b65c5b9))
+* **ui:** [2/8] framed panel primitive, shared stage timeline widget, and compact duration ([d103cdc](https://github.com/atm1020/JenkTui/commit/d103cdc47176d6406a8d8e2534226e228641be73))
+* **ui:** add framed panel primitive, shared stage timeline widget, and compact duration ([e7f8171](https://github.com/atm1020/JenkTui/commit/e7f8171ef70c86ce273686402751bc6794d3b219))
+
+
+### Bug Fixes
+
+* **ui:** [4/8] footer timer guard, completion footer dedup, and CopyNode helpers ([5f6fb93](https://github.com/atm1020/JenkTui/commit/5f6fb9375dcea7690afa769d77f765c4c59c3abe))
+* **ui:** guard footer timers, deduplicate completion footers, and add CopyNode palette/notification helpers ([b6c4216](https://github.com/atm1020/JenkTui/commit/b6c421699b9d7a45e676fd1fd4dbc3b618793109))
+
 ## [1.0.0-beta.6](https://github.com/atm1020/JenkTui/compare/v1.0.0-beta.5...v1.0.0-beta.6) (2026-11-27)
 
 
