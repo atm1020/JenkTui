@@ -45,8 +45,8 @@ func (m *Model) stopAnimation() {
 
 func (m *Model) advanceBuildAnimations() {
 	m.spinnerModel = animation.AdvanceSpinner(m.spinnerModel)
-	if m.stageView != nil {
-		m.stageView.advanceAnimation()
+	if m.stagesPane != nil {
+		m.stagesPane.advanceAnimation()
 	}
 }
 
@@ -55,10 +55,10 @@ func (m *Model) advanceBuildAnimations() {
 // keep the frame scheduler alive. hasInProgressRun remains the broader
 // active-work check.
 func (m *Model) buildsShouldAnimate() bool {
-	if m.stageView == nil {
+	if m.buildsPane == nil {
 		return false
 	}
-	for _, run := range m.stageView.pipelineRuns {
+	for _, run := range m.buildsPane.allRuns {
 		if run == nil {
 			continue
 		}

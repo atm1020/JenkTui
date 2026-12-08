@@ -125,7 +125,7 @@ func TestJobStartupSharesPollRuns(t *testing.T) {
 	if model.job == nil || len(model.job.Raw.Property) != 1 || len(model.job.Raw.Property[0].ParameterDefinitions) != 1 || model.job.Raw.Property[0].ParameterDefinitions[0].Name != "BRANCH" {
 		t.Fatal("trigger parameters lost")
 	}
-	if items := model.jobList.list.Items(); len(items) != 1 || items[0].(BuildListItem).BuildId != "#12" {
-		t.Fatalf("jobList items = %#v, want [#12] derived from stage runs", items)
+	if len(model.buildsPane.allRuns) != 1 || model.buildsPane.allRuns[0].ID != "12" {
+		t.Fatalf("buildsPane runs = %#v, want [#12] derived from stage runs", model.buildsPane.allRuns)
 	}
 }

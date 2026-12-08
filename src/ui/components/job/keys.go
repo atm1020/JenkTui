@@ -1,18 +1,27 @@
 package job
 
 import (
+	"fmt"
+
 	"github.com/atm1020/jenktui/src/context"
 	"github.com/atm1020/jenktui/src/ui/util"
 
+	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
 )
 
 type CommonKeyMap struct {
 	util.GlobalKeyMap
+	FocusBuilds        key.Binding
+	FocusStages        key.Binding
+	NextPane           key.Binding
+	PrevPane           key.Binding
+	BackPane           key.Binding
 	Up                 key.Binding
 	Down               key.Binding
 	BuildsView         key.Binding
 	StagesView         key.Binding
+	Search             key.Binding
 	Replay             key.Binding
 	Logs               key.Binding
 	OpenBuildBrowser   key.Binding
@@ -22,77 +31,38 @@ type CommonKeyMap struct {
 	CancelBuild        key.Binding
 	TriggerBuild       key.Binding
 	Favorite           key.Binding
-}
-
-func GetCommonKeyMap() *CommonKeyMap {
-	return &CommonKeyMap{
-		Up: key.NewBinding(
-			key.WithKeys("up", "k"),
-			key.WithHelp("↑/k", "move up"),
-		),
-		Down: key.NewBinding(
-			key.WithKeys("down", "j"),
-			key.WithHelp("↓/j", "move down"),
-		),
-
-		BuildsView: key.NewBinding(
-			key.WithKeys("B"),
-			key.WithHelp("B/shift+b", "builds"),
-		),
-
-		StagesView: key.NewBinding(
-			key.WithKeys("S"),
-			key.WithHelp("S/shift+s", "stages"),
-		),
-
-		Replay: key.NewBinding(
-			key.WithKeys("r"),
-			key.WithHelp("r", "replay job"),
-		),
-		Logs: key.NewBinding(
-			key.WithKeys("L"),
-			key.WithHelp("L", "view logs"),
-		),
-		OpenBuildBrowser: key.NewBinding(
-			key.WithKeys("o"),
-			key.WithHelp("o", "open build in browser"),
-		),
-		OpenJobBrowser: key.NewBinding(
-			key.WithKeys("O"),
-			key.WithHelp("O", "open job in browser"),
-		),
-		DownloadAttachment: key.NewBinding(
-			key.WithKeys("A"),
-			key.WithKeys("A", "download attachment"),
-		),
-		OpenBuildView: key.NewBinding(
-			key.WithKeys("enter"),
-			key.WithHelp("enter", "open build view"),
-		),
-		CancelBuild: key.NewBinding(
-			key.WithKeys("x"),
-			key.WithHelp("x", "cancel build"),
-		),
-		TriggerBuild: key.NewBinding(
-			key.WithKeys("b"),
-			key.WithHelp("b", "trigger build"),
-		),
-		Favorite: key.NewBinding(
-			key.WithKeys("F"),
-			key.WithHelp("F", "toggle favorite"),
-		),
-	}
+	CopyNode           key.Binding
 }
 
 func UserCommonKeyMap(conf context.JobKeyMapConfig) *CommonKeyMap {
 	return &CommonKeyMap{
+		FocusBuilds: key.NewBinding(
+			key.WithKeys(conf.FocusBuilds...),
+			key.WithHelp(conf.FocusBuilds.HelpText(), "builds pane"),
+		),
+		FocusStages: key.NewBinding(
+			key.WithKeys(conf.FocusStages...),
+			key.WithHelp(conf.FocusStages.HelpText(), "stages pane"),
+		),
+		NextPane: key.NewBinding(
+			key.WithKeys(conf.NextPane...),
+			key.WithHelp(conf.NextPane.HelpText(), "next pane"),
+		),
+		PrevPane: key.NewBinding(
+			key.WithKeys(conf.PrevPane...),
+			key.WithHelp(conf.PrevPane.HelpText(), "prev pane"),
+		),
+		BackPane: key.NewBinding(
+			key.WithKeys(conf.BackPane...),
+			key.WithHelp(conf.BackPane.HelpText(), "back pane"),
+		),
 		Up: key.NewBinding(
 			key.WithKeys(conf.Up...),
-			key.WithHelp(conf.Up.HelpText(), "move up"),
+			key.WithHelp(conf.Up.HelpText(), "up"),
 		),
 		Down: key.NewBinding(
 			key.WithKeys(conf.Down...),
-			key.WithHelp(conf.Down.HelpText(), "move down"),
+			key.WithHelp(conf.Down.HelpText(), "down"),
 		),
 		BuildsView: key.NewBinding(
 			key.WithKeys(conf.BuildsView...),
@@ -101,6 +71,10 @@ func UserCommonKeyMap(conf context.JobKeyMapConfig) *CommonKeyMap {
 		StagesView: key.NewBinding(
 			key.WithKeys(conf.StagesView...),
 			key.WithHelp(conf.StagesView.HelpText(), "stages"),
+		),
+		Search: key.NewBinding(
+			key.WithKeys(conf.Search...),
+			key.WithHelp(conf.Search.HelpText(), "filter builds"),
 		),
 		Replay: key.NewBinding(
 			key.WithKeys(conf.Replay...),
@@ -124,7 +98,7 @@ func UserCommonKeyMap(conf context.JobKeyMapConfig) *CommonKeyMap {
 		),
 		OpenBuildView: key.NewBinding(
 			key.WithKeys(conf.OpenBuildView...),
-			key.WithHelp(conf.OpenBuildView.HelpText(), "open build view"),
+			key.WithHelp(conf.OpenBuildView.HelpText(), "open build"),
 		),
 		CancelBuild: key.NewBinding(
 			key.WithKeys(conf.CancelBuild...),
@@ -138,76 +112,103 @@ func UserCommonKeyMap(conf context.JobKeyMapConfig) *CommonKeyMap {
 			key.WithKeys(conf.Favorite...),
 			key.WithHelp(conf.Favorite.HelpText(), "toggle favorite"),
 		),
-	}
-}
-
-type StageViewKeyMap struct {
-	util.GlobalKeyMap
-	*CommonKeyMap
-}
-
-func GetStageViewKeyMap() StageViewKeyMap {
-	return StageViewKeyMap{
-		CommonKeyMap: GetCommonKeyMap(),
-	}
-}
-
-func UserStageViewKeyMap(globalKM util.GlobalKeyMap, conf context.JobKeyMapConfig) StageViewKeyMap {
-	return StageViewKeyMap{
-		GlobalKeyMap: globalKM,
-		CommonKeyMap: UserCommonKeyMap(conf),
-	}
-}
-
-func (sk StageViewKeyMap) ShortHelp() []key.Binding {
-	return []key.Binding{}
-}
-
-func (sk StageViewKeyMap) FullHelp() [][]key.Binding {
-	return [][]key.Binding{
-		{sk.Up, sk.Down},
-		{sk.Replay, sk.Logs, sk.CancelBuild, sk.TriggerBuild},
-		{sk.BuildsView, sk.OpenBuildView, sk.Favorite},
-		{sk.OpenBuildBrowser, sk.OpenJobBrowser},
-	}
-}
-
-type BuildListViewKeyMap struct {
-	util.GlobalKeyMap
-	*CommonKeyMap
-
-	Search key.Binding
-}
-
-func GetBuildListViewKeyMap() BuildListViewKeyMap {
-	return BuildListViewKeyMap{
-		CommonKeyMap: GetCommonKeyMap(),
-
-		Search: key.NewBinding(
-			key.WithKeys("/"),
-			key.WithHelp("/", "search builds"),
+		CopyNode: key.NewBinding(
+			key.WithKeys(conf.CopyNode...),
+			key.WithHelp(conf.CopyNode.HelpText(), "copy node"),
 		),
 	}
 }
 
-func UserBuildListViewKeyMap(globalKM util.GlobalKeyMap, conf context.JobKeyMapConfig) BuildListViewKeyMap {
-	return BuildListViewKeyMap{
-		GlobalKeyMap: globalKM,
-		CommonKeyMap: UserCommonKeyMap(conf),
-		Search: key.NewBinding(
-			key.WithKeys(conf.Search...),
-			key.WithHelp(conf.Search.HelpText(), "search builds"),
-		),
+// paneKeyMap tailors the footer help descriptions to the currently focused
+// pane ([1] builds or [2] stages), matching the Build page's paneKeyMap.
+type paneKeyMap struct {
+	km     *CommonKeyMap
+	pane   ActiveView
+	filter bool
+}
+
+var _ help.KeyMap = (*paneKeyMap)(nil)
+
+func (p *paneKeyMap) ShortHelp() []key.Binding {
+	if p.km == nil {
+		return nil
 	}
+	selectDesc := "open build"
+	if p.pane == StageView {
+		selectDesc = "open stage"
+	}
+	out := []key.Binding{
+		p.km.Up,
+		p.km.Down,
+		withHelpDesc(p.km.OpenBuildView, selectDesc),
+	}
+	if p.pane == StageView {
+		out = append(out, withHelpDesc(p.km.BackPane, "builds"))
+	} else if p.filter {
+		out = append(out, withHelpDesc(p.km.BackPane, "clear filter"))
+	}
+	out = append(out,
+		combinedPanesHelp(p.km),
+		p.km.NextPane,
+		p.km.Search,
+		p.km.Logs,
+		p.km.Replay,
+		p.km.TriggerBuild,
+		p.km.CancelBuild,
+		p.km.CopyNode,
+		p.km.Favorite,
+	)
+	return out
 }
 
-func (bl BuildListViewKeyMap) ShortHelp() []key.Binding {
-	return []key.Binding{}
-}
-
-func (bl BuildListViewKeyMap) FullHelp() [][]key.Binding {
+func (p *paneKeyMap) FullHelp() [][]key.Binding {
+	if p.km == nil {
+		return nil
+	}
+	selectDesc := "open build"
+	if p.pane == StageView {
+		selectDesc = "open stage"
+	}
+	navGroup := []key.Binding{p.km.Up, p.km.Down, withHelpDesc(p.km.OpenBuildView, selectDesc)}
+	if p.pane == StageView {
+		navGroup = append(navGroup, withHelpDesc(p.km.BackPane, "builds"))
+	} else {
+		navGroup = append(navGroup, withHelpDesc(p.km.BackPane, "clear filter"))
+	}
 	return [][]key.Binding{
-		{bl.StagesView, bl.Search},
-		{bl.OpenBuildBrowser, bl.OpenJobBrowser},
+		{p.km.FocusBuilds, p.km.FocusStages, p.km.NextPane, p.km.PrevPane, p.km.BuildsView, p.km.StagesView},
+		navGroup,
+		{p.km.Search, p.km.Logs, p.km.Replay, p.km.TriggerBuild, p.km.CancelBuild},
+		{p.km.CopyNode, p.km.Favorite, p.km.OpenBuildBrowser, p.km.OpenJobBrowser},
 	}
+}
+
+func withHelpDesc(b key.Binding, desc string) key.Binding {
+	return key.NewBinding(
+		key.WithKeys(b.Keys()...),
+		key.WithHelp(b.Help().Key, desc),
+	)
+}
+
+func combinedPanesHelp(km *CommonKeyMap) key.Binding {
+	k1 := firstKey(km.FocusBuilds, "1")
+	k2 := firstKey(km.FocusStages, "2")
+	return key.NewBinding(
+		key.WithKeys(k1, k2),
+		key.WithHelp(fmt.Sprintf("%s/%s", k1, k2), "panes"),
+	)
+}
+
+func firstKey(b key.Binding, fallback string) string {
+	if keys := b.Keys(); len(keys) > 0 && keys[0] != "" {
+		return keys[0]
+	}
+	return fallback
+}
+
+func paneTitle(b key.Binding, name string) string {
+	if keys := b.Keys(); len(keys) > 0 && keys[0] != "" {
+		return fmt.Sprintf("[%s] %s", keys[0], name)
+	}
+	return name
 }
