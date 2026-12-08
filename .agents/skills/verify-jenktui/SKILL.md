@@ -63,9 +63,11 @@ Options:
 
 - `JT_COLS`/`JT_ROWS` change the terminal size.
 - `JT_CONFIG_JSON='{"theme":"Nord"}'` replaces config.json. Fields you leave
-  out fall back to defaults. If you set `JT_CONFIG_JSON`, also set
-  `"notification":{"desktop_enabled":false}` unless you really want a desktop
-  popup.
+  out fall back to defaults (for example `log_timestamp_mode` defaults to
+  `"compact"`, accepts `"compact"`, `"hide"`, or `"full"`, and custom log
+  timestamp cycling uses `key_map.log_viewer.cycle_timestamps`). If you set
+  `JT_CONFIG_JSON`, also set `"notification":{"desktop_enabled":false}` unless
+  you really want a desktop popup.
 - `JT_SECOND_SERVER=1` adds a second server (`local-b`, "Local B", same
   Jenkins) so the server selector has something to switch to.
 - `JT_JENKINS_URL=http://127.0.0.1:8081` with `task jenkins:2479` and
@@ -174,6 +176,10 @@ active dialogs and text-input modes can intercept global keys):
   `F` favorite, `B`/`S` builds/stages pane
 - **Build:** `h`/`l` stage, `ctrl+l` step log, `L` full log, `p` params,
   `d`/`D` artifacts, `ctrl+j` job
+- **Log viewer:** `j`/`k` scroll, `{`/`}` page down/up, `gg`/`G` top/bottom,
+  `/` search, `n`/`p` next/prev match, `w` wrap, `t` cycle timestamps
+  (`compact`/`hide`/`full`; config: `log_timestamp_mode`,
+  `key_map.log_viewer.cycle_timestamps`), `v`/`y`/`esc` visual/yank
 
 The home view has **no job list**. The way into jobs and folders is global
 search (`C-p`) or Favorites/My Runs.

@@ -77,7 +77,7 @@ sub-feature or optional external effect below.
 | Folder listing | [search-and-browse.md](./search-and-browse.md) |
 | Job page + shared poll startup / failure / replay / unsupported-kind states | [job-and-build.md](./job-and-build.md) |
 | Build page + step log (`ctrl+l`) | [job-and-build.md](./job-and-build.md) |
-| Console log viewer | [log-viewer.md](./log-viewer.md) |
+| Console log viewer (chunked scroll, search, wrap, `t` timestamp modes / `log_timestamp_mode` / `key_map.log_viewer.cycle_timestamps`) | [log-viewer.md](./log-viewer.md) |
 | Trigger loading feedback + confirm + My Runs | [trigger-and-my-runs.md](./trigger-and-my-runs.md) |
 | Favorites scope, navigation hints, result focus, and saved items | [favorites.md](./favorites.md) |
 | Build form, artifacts/open-folder confirmation, replay, cancellation | [build-actions.md](./build-actions.md) |
