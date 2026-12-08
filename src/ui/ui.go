@@ -92,6 +92,8 @@ type App struct {
 	triggerUserCacheMu  sync.Mutex
 	triggerUserCache    map[string]string
 	notifiedCompletions map[string]struct{}
+	// Footer display succeeds independently of retryable desktop delivery/ack.
+	shownCompletionFooters map[poll.CompletionKey]struct{}
 }
 
 func newJenkinsClient(server *context.ServerConfig, logsDir string) (*gojenkins.Jenkins, *http.Client, error) {
@@ -809,10 +811,16 @@ func (a *App) handlePollDelivery(msg pollDeliveryMsg) tea.Cmd {
 			continue
 		}
 		notify = append(notify, completion)
-		completionCmds = append(completionCmds, util.CmdHandler(util.FooterNotiMsg{
-			Message: fmt.Sprintf("Build #%s completed: %s", completion.Key.BuildNumber.BuildID(), completion.Status.Label()),
-			Type:    footerNotiTypeForStatus(completion.Status),
-		}))
+		if _, shown := a.shownCompletionFooters[completion.Key]; !shown {
+			if a.shownCompletionFooters == nil {
+				a.shownCompletionFooters = make(map[poll.CompletionKey]struct{})
+			}
+			a.shownCompletionFooters[completion.Key] = struct{}{}
+			completionCmds = append(completionCmds, util.CmdHandler(util.FooterNotiMsg{
+				Message: fmt.Sprintf("Build #%s completed: %s", completion.Key.BuildNumber.BuildID(), completion.Status.Label()),
+				Type:    footerNotiTypeForStatus(completion.Status),
+			}))
+		}
 	}
 	if len(notify)+len(alreadyHandled) > 0 {
 		completionCmds = append(completionCmds, a.deliverCompletionBatchCmd(notify, alreadyHandled, msg.delivery.Ack))
@@ -992,6 +1000,7 @@ func (a *App) selectServer(server context.ServerConfig) tea.Cmd {
 	a.router.SetInitialView(home.NewModel(a.ctx))
 	a.triggerUserCache = make(map[string]string)
 	a.notifiedCompletions = make(map[string]struct{})
+	a.shownCompletionFooters = nil
 
 	// The replacement components did not receive the terminal's original resize
 	// event. Apply the current dimensions immediately; otherwise the new home

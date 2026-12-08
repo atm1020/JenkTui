@@ -56,10 +56,24 @@ func TestSelectCopiesRawBuiltInNodeAndCloses(t *testing.T) {
 		t.Fatalf("clipboard message = %#v, want %#v", got, want)
 	}
 	notification, ok := batch[1]().(util.FooterNotiMsg)
-	if !ok || notification.Message != "Copied node name (built-in — empty)" {
-		t.Fatalf("notification = %#v", notification)
+	if !ok || notification.Message != "Copied node: built-in (empty)" || notification.Type != util.NotiSuccess {
+		t.Fatalf("notification = %#v, want NotiSuccess built-in message", notification)
 	}
 	if _, ok := batch[2]().(util.CloseDialogMsg); !ok {
 		t.Fatalf("close message = %T, want CloseDialogMsg", batch[2]())
+	}
+}
+
+func TestCopyNotificationIncludesNodeNameAndTruncatesLongPods(t *testing.T) {
+	named := CopyNotification("linux-1")
+	if named.Type != util.NotiSuccess || named.Message != "Copied node: linux-1" {
+		t.Fatalf("named notification = %#v", named)
+	}
+
+	longPod := "jenkins-agent-go-1-24-multi-region-canary-verification-worker-x7k9p"
+	podNoti := CopyNotification(longPod)
+	if podNoti.Type != util.NotiSuccess || !strings.HasPrefix(podNoti.Message, "Copied node: ") ||
+		!strings.Contains(podNoti.Message, "…") || !strings.HasSuffix(podNoti.Message, "x7k9p") {
+		t.Fatalf("long pod notification = %#v", podNoti)
 	}
 }
