@@ -50,7 +50,8 @@ Type@50ms "mobile-app"
 Enter
 Wait+Screen /‣ .*mobile-app/
 Enter
-Wait+Screen /│ #[0-9]+ │/
+Wait+Screen /\[1\] builds/
+Wait+Screen /▸ .*#[0-9]+/
 Sleep 700ms
 
 # Trigger mobile-app, then show its live row in the job-scoped My Runs view.
@@ -80,7 +81,8 @@ Wait+Screen /pipeline/
 Sleep 700ms
 Type "r"
 Wait+Screen /Build triggered/
-Wait+Screen /│ #[0-9]+ │/
+Wait+Screen /\[1\] builds/
+Wait+Screen /▸ .*#[0-9]+/
 Sleep 1500ms
 
 # Find the seeded large-log pipeline.
@@ -92,7 +94,8 @@ Type@50ms "log-heavy-job"
 Enter
 Wait+Screen /‣ .*log-heavy-job/
 Enter
-Wait+Screen /│ #[0-9]+ │/
+Wait+Screen /\[1\] builds/
+Wait+Screen /▸ .*#[0-9]+/
 Sleep 700ms
 
 # Open its console log, jump to the end and back to the beginning,

@@ -34,6 +34,92 @@ func TestChoiceParamXML(t *testing.T) {
 	}
 }
 
+func TestComplexParallelJobsXML(t *testing.T) {
+	jobs := complexParallelJobs()
+	if len(jobs) == 0 {
+		t.Fatal("expected at least one complex parallel job")
+	}
+	for _, j := range jobs {
+		var flow struct {
+			XMLName    xml.Name `xml:"flow-definition"`
+			Definition struct {
+				Script string `xml:"script"`
+			} `xml:"definition"`
+		}
+		if err := xml.Unmarshal([]byte(j.config), &flow); err != nil {
+			t.Fatalf("job %s produced invalid XML: %v", j.name, err)
+		}
+		if !strings.Contains(flow.Definition.Script, "parallel {") {
+			t.Fatalf("job %s pipeline script missing parallel blocks", j.name)
+		}
+		if !strings.Contains(flow.Definition.Script, "currentBuild.displayName") {
+			t.Fatalf("job %s pipeline script missing custom build displayName", j.name)
+		}
+	}
+}
+
+func TestTimestampJobsXML(t *testing.T) {
+	jobs := timestampJobs()
+	if len(jobs) != 3 {
+		t.Fatalf("expected 3 timestamp fixture jobs, got %d", len(jobs))
+	}
+	for _, j := range jobs {
+		switch j.name {
+		case "timestamper-freestyle":
+			var project struct {
+				XMLName       xml.Name `xml:"project"`
+				BuildWrappers struct {
+					Timestamper *struct{} `xml:"hudson.plugins.timestamper.TimestamperBuildWrapper"`
+				} `xml:"buildWrappers"`
+			}
+			if err := xml.Unmarshal([]byte(j.config), &project); err != nil {
+				t.Fatalf("job %s produced invalid XML: %v", j.name, err)
+			}
+			if project.BuildWrappers.Timestamper == nil {
+				t.Fatalf("job %s missing TimestamperBuildWrapper", j.name)
+			}
+		default:
+			var flow struct {
+				XMLName    xml.Name `xml:"flow-definition"`
+				Definition struct {
+					Script string `xml:"script"`
+				} `xml:"definition"`
+			}
+			if err := xml.Unmarshal([]byte(j.config), &flow); err != nil {
+				t.Fatalf("job %s produced invalid XML: %v", j.name, err)
+			}
+			if j.name == "timestamper-pipeline" && !strings.Contains(flow.Definition.Script, "timestamps()") {
+				t.Fatalf("job %s pipeline script missing timestamps() option", j.name)
+			}
+			if j.name == "timestamp-formats-log" && !strings.Contains(flow.Definition.Script, "timestamps {") {
+				t.Fatalf("job %s pipeline script missing timestamps block", j.name)
+			}
+		}
+	}
+}
+
+func TestLogStyleJobsXML(t *testing.T) {
+	jobs := logStyleJobs()
+	if len(jobs) != 1 {
+		t.Fatalf("expected 1 log style fixture job, got %d", len(jobs))
+	}
+	j := jobs[0]
+	var flow struct {
+		XMLName    xml.Name `xml:"flow-definition"`
+		Definition struct {
+			Script string `xml:"script"`
+		} `xml:"definition"`
+	}
+	if err := xml.Unmarshal([]byte(j.config), &flow); err != nil {
+		t.Fatalf("job %s produced invalid XML: %v", j.name, err)
+	}
+	for _, want := range []string{"ansiColor('xterm')", "WRAP_MATCH_TOKEN", "GroovySandbox.java:162", "width-260:"} {
+		if !strings.Contains(flow.Definition.Script, want) {
+			t.Fatalf("job %s pipeline script missing %q", j.name, want)
+		}
+	}
+}
+
 func TestSeedFolders(t *testing.T) {
 	for _, mode := range []string{"new", "existing", "html-success", "missing-plugin"} {
 		t.Run(mode, func(t *testing.T) {

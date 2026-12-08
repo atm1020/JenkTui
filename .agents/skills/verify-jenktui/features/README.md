@@ -29,8 +29,22 @@ with `J=dist/bin/jt` (build it once per session with
   sit between the parts.
 - Seed job paths used throughout:
   - `DevTeam/Frontend/mobile-app`: pipeline, about 26s per build, 9 stages
+  - `DevTeam/Frontend/webapp-build`: Declarative parallel pipeline (`Install` →
+    `Parallel Tests { Unit, Integration, Lint }` → `Bundle`)
+  - `DevTeam/Frontend/webapp-parallel-long`: longer-running staggered Declarative
+    parallel pipeline (`Lint 10s`, `Unit 18s`, `Integration 26s`) for verifying
+    live parallel grouping and elapsed durations while running
+  - `complex-parallel-pipeline` (root): long multistage release matrix with 5
+    parallel waves (25 parallel branches, 29 navigable stages) and `SCENARIO` /
+    `SPEED` / `REQUIRE_APPROVAL` parameters for testing the Stage Timeline View
+    under deep parallel flows, scrolling, unstable/failed branches, and live runs
   - `DevTeam/Backend/log-heavy-job`: 1,500+ log lines, including 500 lines of
     `Processing batch`
+  - `DevTeam/Backend/timestamper-pipeline`: Pipeline with `options { timestamps() }`,
+    ANSI colors, and parallel stages for verifying Timestamper log output
+  - `DevTeam/Backend/timestamp-formats-log`: real-world tool/CI timestamp formats
+    (ISO-8601, RFC 3339, Log4j, Go, Syslog, elapsed, and double-timestamped) for
+    verifying `log_timestamp_mode` (`compact`/`hide`/`full`) and `cycle_timestamps`
   - `DevTeam/Backend`: currently five seeded children; check the actual
     Jenkins count and row order rather than assuming a fixed fixture.
 
@@ -62,10 +76,12 @@ order:
 
 One row per feature file; related surfaces share a recipe. Historical
 end-to-end evidence is in `dist/verify/proof-*` (2026-10-03, Jenkins 2.568.3).
-All eight files received source review and feature-level live coverage on
-2026-11-08 against Jenkins 2.580.1: `dist/verify/maintain-map/` and
-`dist/verify/maintain-server/`. That maintenance pass does not establish every
-sub-feature or optional external effect below.
+All twelve feature files received source review and feature-level live coverage
+on 2026-12-05 against Jenkins 2.580.3: `dist/verify/maintain-main/` and
+`dist/verify/maintain-srv/` (with `crumb-preflight.md` and `error-details.md`
+covered by source audit + unit tests due to disposable API-token / build-delete
+prerequisites). That maintenance pass does not establish every sub-feature or
+optional external effect below.
 
 | Surfaces | Recipe |
 |---|---|
@@ -75,10 +91,11 @@ sub-feature or optional external effect below.
 | Command palette, notification-style popup, chooser styling, shortcuts, and action dispatch | [command-palette.md](./command-palette.md) |
 | Global search dialog | [search-and-browse.md](./search-and-browse.md) |
 | Folder listing | [search-and-browse.md](./search-and-browse.md) |
-| Job page + shared poll startup / failure / replay / unsupported-kind states | [job-and-build.md](./job-and-build.md) |
-| Build page + step log (`ctrl+l`) | [job-and-build.md](./job-and-build.md) |
-| Console log viewer (chunked scroll, search, wrap, `t` timestamp modes / `log_timestamp_mode` / `key_map.log_viewer.cycle_timestamps`) | [log-viewer.md](./log-viewer.md) |
+| Job page (master-detail `[1] builds`, `insights`, vertical `[2] stages` timeline) + poll startup/failure/replay/unsupported-kind states | [job-and-build.md](./job-and-build.md) |
+| Unified Build & inline Log page (Omaci-style framed `build`/`stages`/`steps`/`log`, 4 log scopes, zoom, `\` stages sidebar) | [job-and-build.md](./job-and-build.md) |
+| Integrated console log viewer (zoomed full log, `\` stages sidebar, chunked scroll, search, `t` timestamp modes / `log_timestamp_mode` / `key_map.log_viewer.cycle_timestamps`, 4 scopes) | [log-viewer.md](./log-viewer.md) |
 | Trigger loading feedback + confirm + My Runs | [trigger-and-my-runs.md](./trigger-and-my-runs.md) |
+| Completion footer expiry and delivery-retry deduplication | [completion-footer.md](./completion-footer.md) |
 | Favorites scope, navigation hints, result focus, and saved items | [favorites.md](./favorites.md) |
 | Build form, artifacts/open-folder confirmation, replay, cancellation | [build-actions.md](./build-actions.md) |
 | Server picker, add/edit setup, private-CA test/save | [server-selector.md](./server-selector.md) |
@@ -104,13 +121,10 @@ harness failures:
 
 1. Build params: `j`, `k`, and `?` cannot be typed into string or text
    fields ([build-actions.md](./build-actions.md)).
-2. Job page: the Builds column and selection stay stale after a trigger
-   ([job-and-build.md](./job-and-build.md)). This is suspected, not
-   root-caused.
-3. Favorites: `d` gives no feedback, and the old toast lingers
+2. Favorites: `d` gives no feedback when nothing is selected, and an old toast can linger
    ([favorites.md](./favorites.md)).
-4. Older seed data: `all-param-types` can retain empty `REGION` choices
+3. Older seed data: `all-param-types` can retain empty `REGION` choices
    and return 500. Current seed XML is fixed; check/reseed the fixture
    ([build-actions.md](./build-actions.md)).
-5. Logging: router evictions are logged at `ERRO`, so `ERRO` lines are
+4. Logging: router evictions are logged at `ERRO`, so `ERRO` lines are
    noise. `doctor` counts them instead of failing on them.
