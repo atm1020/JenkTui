@@ -1,11 +1,17 @@
 package ui
 
 import (
+	"reflect"
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/atm1020/gojenkins"
+	"github.com/atm1020/jenktui/src/ui/components/build"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/commandpalette"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/globalsearch"
+	"github.com/atm1020/jenktui/src/ui/components/job"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestCommandPaletteOpensSearchWithoutChangingItsShortcut(t *testing.T) {
@@ -38,4 +44,87 @@ func TestCommandPaletteOpensSearchWithoutChangingItsShortcut(t *testing.T) {
 	if _, ok := a.dialog.(*globalsearch.GlobalSearchDialogCmp); !ok {
 		t.Fatalf("Ctrl+P opened %T", a.dialog)
 	}
+}
+
+func TestCommandPaletteCopyNodeContextualOnBuildAndJobPages(t *testing.T) {
+	// On Home, Copy Node is not listed.
+	homeApp := buildNavigationApp(t)
+	_, _ = homeApp.Update(tea.KeyPressMsg{Code: 'P', Text: "P"})
+	if homeApp.dialog == nil {
+		t.Fatal("P did not open command palette on Home")
+	}
+	if strings.Contains(ansi.Strip(homeApp.dialog.View()), "Copy Node") {
+		t.Fatalf("Home command palette should not list Copy Node:\n%s", ansi.Strip(homeApp.dialog.View()))
+	}
+
+	// On Build page, Copy Node is listed with shortcut and copies the build's node.
+	buildApp := buildNavigationApp(t)
+	buildModel := build.NewModel(buildApp.ctx, gojenkins.PipelineRun{
+		ID: "20", Name: "#20", Status: "SUCCESS",
+		Stages: []gojenkins.PipelineNode{{ID: "6", Name: "Build", Status: "SUCCESS", ExecNode: "k8s-pod-abc12"}},
+	}, 120, 40)
+	buildApp.router.SetInitialView(buildModel)
+
+	_, _ = buildApp.Update(tea.KeyPressMsg{Code: 'P', Text: "P"})
+	if buildApp.dialog == nil || !strings.Contains(ansi.Strip(buildApp.dialog.View()), "Copy Node") {
+		t.Fatalf("Build command palette missing Copy Node:\n%v", buildApp.dialog)
+	}
+	_, _ = buildApp.Update(tea.PasteMsg{Content: "copy node"})
+	_, cmd := buildApp.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if cmd == nil {
+		t.Fatal("Enter on Copy Node returned nil command")
+	}
+	_, actionCmd := buildApp.Update(cmd())
+	if actionCmd == nil {
+		t.Fatal("palette selection for Copy Node returned nil command")
+	}
+	if !commandContainsClipboard(actionCmd, "k8s-pod-abc12") {
+		t.Fatalf("Build palette Copy Node did not emit clipboard copy for k8s-pod-abc12")
+	}
+
+	// On Job page, Copy Node is listed and copies the selected build's node.
+	jobApp := buildNavigationApp(t)
+	jenkinsJob := &gojenkins.Job{Raw: &gojenkins.JobResponse{Name: "demo", URL: "http://jenkins/job/demo/"}}
+	jobModel := job.NewModel(jobApp.ctx, 120, 40, jenkinsJob)
+	_, _ = jobModel.Update(job.JobLoadedMsg{
+		Job: jenkinsJob,
+		PipelineRuns: []gojenkins.PipelineRun{{
+			ID: "7", Name: "#7", Status: "SUCCESS",
+			Stages: []gojenkins.PipelineNode{{ID: "1", Name: "Build", Status: "SUCCESS", ExecNode: "linux-agent-9"}},
+		}},
+	})
+	jobApp.router.SetInitialView(jobModel)
+
+	_, _ = jobApp.Update(tea.KeyPressMsg{Code: 'P', Text: "P"})
+	if jobApp.dialog == nil || !strings.Contains(ansi.Strip(jobApp.dialog.View()), "Copy Node") {
+		t.Fatalf("Job command palette missing Copy Node:\n%v", jobApp.dialog)
+	}
+	_, _ = jobApp.Update(tea.PasteMsg{Content: "pod"})
+	_, cmd = jobApp.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if cmd == nil {
+		t.Fatal("Enter on Copy Node (alias pod) returned nil command")
+	}
+	_, actionCmd = jobApp.Update(cmd())
+	if !commandContainsClipboard(actionCmd, "linux-agent-9") {
+		t.Fatalf("Job palette Copy Node did not emit clipboard copy for linux-agent-9")
+	}
+}
+
+func commandContainsClipboard(cmd tea.Cmd, want string) bool {
+	if cmd == nil {
+		return false
+	}
+	wantMsg := tea.SetClipboard(want)()
+	msg := cmd()
+	if reflect.DeepEqual(msg, wantMsg) {
+		return true
+	}
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		for _, child := range batch {
+			if commandContainsClipboard(child, want) {
+				return true
+			}
+		}
+	}
+	return false
 }
