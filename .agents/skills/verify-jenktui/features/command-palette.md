@@ -27,6 +27,12 @@ From a healthy isolated home view (`jt up`, `jt doctor`):
 | `keybindings` | Help shows `P +commands` | `?` |
 | `notification` | Separate `Notification Style` popup | Escape (cancel) |
 
+On Job and Build pages, the Command Palette also lists `Copy Node` (aliases
+`executor agent pod host clipboard`, shortcut from `copy_node`, default `n`),
+which copies the node directly when all stages used one executor or opens
+`Select node to copy` when multiple nodes were used. On Home, `Copy Node` is
+omitted.
+
 In Notification Style, check that the current option is selected and marked
 `current`. Filter `silent` and press Enter: the popup closes and the isolated
 `config.json` has `desktop_enabled: true`, `sound_enabled: false`. Reopen via

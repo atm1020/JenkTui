@@ -8,5 +8,7 @@ scm-api
 pipeline-rest-api
 # Colorizes ANSI SGR in /console; consoleText keeps the raw CSI codes for the TUI.
 ansicolor
+# Adds timestamps to Pipeline (options { timestamps() }) and Freestyle console logs.
+timestamper
 # Active Choices: dynamic/cascading parameters used by the Dynamic/* seed jobs.
 uno-choice
