@@ -81,7 +81,7 @@ Steps:
   clears the query while the dialog is already open and the input is focused.
 - Opening a pipeline or unknown-kind target first shows `Loading job...`, without job-page
   chrome. The breadcrumb identifies the destination, not readiness; keep
-  waiting for `\[1\] builds` before sending job keys. The spinner can be too
+  waiting for `│▸ .*#[0-9]+` before sending job keys. The spinner can be too
   brief to capture on local Jenkins, so do not require it as a wait handle.
 - Legacy HTML suggestions still need URL resolution before emitting a
   target; this change removes classification after resolution, not that lookup.

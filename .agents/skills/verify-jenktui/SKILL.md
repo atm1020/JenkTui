@@ -135,7 +135,8 @@ proof runs hit:
   page chrome. The job page drops every key while it is loading, and its
   `Health Score` header can render before loading finishes. A breadcrumb
   alone identifies the destination, not readiness. The job page is ready only when
-  the master-detail build list has drawn a selected run row: `$J wait RUN '│▸ .*#[0-9]+'`. Folder pages are ready
+  the master-detail build list has drawn a selected run row: `$J wait RUN '│▸ .*#[0-9]+'`
+  (or `No pipeline runs found` on an empty job). Folder pages are ready
   at `N items`. If classification finds an unsupported kind, wait for
   `Navigation to ... is not supported` and the configured `Back returns` hint
   instead of build boxes. Back returns normally; Forward reopens that page.

@@ -178,11 +178,13 @@ Steps:
     `insights` card below `[1] builds` updates `Selected #<N-1>` while keeping
     the job's `Pass rate`, `Duration` sparkline, stage analytics, and
     `Parameters` (when parameterized, e.g. `complex-parallel-pipeline`) visible.
-  - Press `2` (or `Tab` / `S`) to focus `[2] stages`, `j` to move `▸` to
+  - Press `2` (or `Tab` / `S`) to focus `[2] stages` (`Esc` or `1` returns
+    focus to `[1] builds` while on the job page), `j` to move `▸` to
     `Dependencies`, and `Enter` to open the Build page with `Dependencies`
     focused in `[1] stages` and its steps preloaded in `[2] steps`
-    (`Stage: Dependencies`; `Esc` or `1` returns focus to `[1] builds` on the job page).
-  - Press `/` in `[1] builds` to filter builds by ID, status, or stage name
+    (`Stage: Dependencies`).
+  - Return to the job page with `$J keys RUN C-j && $J crumb RUN 'Frontend.*mobile-app' && $J wait RUN '│▸ .*#[0-9]+'`,
+    then press `/` in `[1] builds` to filter builds by ID, status, or stage name
     (`Enter` commits, `Esc` clears).
 - **Open the build.**
   - Run `$J keys RUN Enter && $J crumb RUN 'mobile-app.*<N>' && $J wait RUN 'Build #<N>'`.
@@ -202,7 +204,7 @@ Steps:
     all 3 panes cleanly.
 - **Parallel stages (`DevTeam/Frontend/webapp-build`).**
   - Open `DevTeam/Frontend/webapp-build` via Global Search (`C-p`), wait for
-    `$J crumb RUN 'Frontend.*webapp-build'`, `$J wait RUN '\[1\] builds'`, and
+    `$J crumb RUN 'Frontend.*webapp-build'`, `$J wait RUN '│▸ .*#[0-9]+'`, and
     `$J wait RUN 'Parallel Tests'`, then capture `$J snap RUN parallel-job-page`.
   - Confirm `[2] stages` renders the Stage Timeline View (`STAGE` / axis /
     `DUR`) with `Install`, `Parallel Tests` (`├─ Unit`, `├─ Integration`,
@@ -236,8 +238,10 @@ Steps:
     Stage Timeline View renders the same grouped running branches, live `now`
     marker, and live-following console log (`● LIVE` / `[F] ■ follow`).
 - **Switch stage and drill into step log at once.**
-  - First restore Checkout with `k` in `[1] stages` and wait for its details
-    (`Stage: Checkout` in `[2] steps`). Then send `$J keys RUN j Enter` together. If the
+  - Reopen a completed `DevTeam/Frontend/mobile-app` build (via Global Search
+    `C-p` → `mobile-app` → `Enter`, wait for `│▸ .*#[0-9]+`, then `Enter` and
+    `$J wait RUN 'Stage ID:'`), select `Checkout` in `[1] stages`, and wait for
+    its details (`Stage: Checkout` in `[2] steps`). Then send `$J keys RUN j Enter` together. If the
     footer reports `Loading Dependencies stage…`, wait for
     `Stage: Dependencies` and press `Enter` to enter steps and `Enter`
     again to focus the step log; confirm the inline log shows Dependencies
@@ -273,9 +277,9 @@ Steps:
   so stages are never clipped at the right edge; long parallel pipelines scroll
   vertically instead.
 - A pipeline or unknown-kind target opens immediately with a centered `Loading job...`
-  spinner before its job data arrives. Wait for `\[1\] builds`, not a header
-  or breadcrumb alone, before sending job keys; the loading frame may be
-  too brief to catch against local Jenkins.
+  spinner before its job data arrives. Wait for `│▸ .*#[0-9]+` (or `No pipeline
+  runs found` on an empty job), not a header or breadcrumb alone, before sending
+  job keys; the loading frame may be too brief to catch against local Jenkins.
 - The job page animates (spinners) while a build runs. `snap` captures a
   single frame, so wait for text, not for a spinner glyph.
 - The `.ansi` snap is the only place where status colors and the selection

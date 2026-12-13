@@ -117,10 +117,17 @@ Steps:
   - Run `$J keys RUN z && $J wait RUN 'Build #' && $J wait RUN 'stages'`.
   - Confirms `Job -> L` opens the integrated Build + Log page and preserves the
     inline search/cursor state when switching between zoomed and split views.
+- **Proof (`log-heavy-job`).**
+  - Capture `$J snap RUN log-search-1` after the search and `$J snap RUN log-search-4`
+    after `nnn` while still on `log-heavy-job`.
+  - Before switching to `timestamp-formats-log`, compare the displayed
+    `Loaded: …/N` total against the line count of the same build's console text
+    (`$J jenkins RUN '/job/DevTeam/job/Backend/job/log-heavy-job/<N>/consoleText'`,
+    piped through `wc -l`, allowing ±1 for a trailing newline).
 - **Cycle all three timestamp modes (`compact` → `hide` → `full` → `compact`).**
   - Open `DevTeam/Backend/timestamp-formats-log` via Global Search (`C-p`,
     `C-r`, type `timestamp-formats-log`, `Enter`, `Enter`), wait for
-    `\[1\] builds` and `#[0-9]+`, then open the zoomed log with
+    `│▸ .*#[0-9]+`, then open the zoomed log with
     `$J keys RUN L && $J crumb RUN 'timestamp-formats-log.*console' && $J wait RUN 'Loaded:'`.
   - Confirm default `compact` mode: `$J wait RUN '\[t\] ts:compact'` and
     `$J snap RUN log-ts-compact`. Leading ISO/RFC3339 timestamps render as
@@ -161,12 +168,6 @@ Steps:
     - `$J keys ts-custom T && $J wait ts-custom '\[T\] ts:compact' && $J snap ts-custom log-ts-custom-compact`
   - Run a search after cycling (`/` → `INFO` → `Enter`) and confirm `1/[0-9]+`
     matches appear, then tear down with `$J down ts-custom`.
-- **Proof.**
-  - Run `$J snap RUN log-search-1` after the search.
-  - Run `$J snap RUN log-search-4` after `nnn`.
-  - The `Loaded: …/N` total should match the line count of
-    `$J jenkins RUN '/job/DevTeam/job/Backend/job/log-heavy-job/lastBuild/consoleText'`
-    (pipe it through `wc -l`, allowing ±1 for a trailing newline).
 
 ## Gotchas
 

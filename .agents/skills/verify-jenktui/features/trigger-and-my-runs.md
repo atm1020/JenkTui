@@ -89,7 +89,7 @@ Steps:
   - Run `$J snap RUN myruns-job-before && $J keys RUN C-j`.
   - Run `$J crumb RUN 'Frontend.*mobile-app' && $J wait RUN '│▸ .*#[0-9]+'`
     and `$J snap RUN myruns-job-after`.
-  - The first frame can be `Loading job...`; wait for `\[1\] builds` before
+  - The first frame can be `Loading job...`; wait for `│▸ .*#[0-9]+` before
     sending job actions. Press `m`, wait for the breadcrumb and actual row,
     then continue observing completion.
 - **Completion tracked.**

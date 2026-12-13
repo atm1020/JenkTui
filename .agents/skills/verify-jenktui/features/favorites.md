@@ -10,7 +10,7 @@ Start from a fresh `jt up` and `jt doctor`. Check that `select count(*) from fav
 returns `0` via `jt db`, and capture the initial screen with `jt snap`.
 
 1. Open `mobile-app` via [Jenkins search](./search-and-browse.md) and wait for
-   `\[1\] builds`. Press `F`, wait for `Added to favorites`, then press `f` and
+   `│▸ .*#[0-9]+`. Press `F`, wait for `Added to favorites`, then press `f` and
    wait for `─ Favorites` and `1 item`. Check that the divider spans the
    picker above the results and ends with Favorites at the right edge. The
    command row below the results still shows `S switch scope`. With the input

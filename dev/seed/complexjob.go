@@ -59,13 +59,15 @@ pipeline {
                         currentBuild.displayName = "#${env.BUILD_NUMBER} release/v2.14.0-rc.3-${params.SCENARIO}-${params.SPEED}-eu-us-ap-multi-region-canary-verification-9f3a2c1"
                     }
                 }
-                sh label: 'Clone repository & resolve metadata', script: """
-                    echo "[checkout] build_name=${currentBuild.displayName}"
-                    echo "[checkout] branch=main commit=9f3a2c1 scenario=${params.SCENARIO} speed=${params.SPEED}"
-                    echo "[checkout] require_approval=${params.REQUIRE_APPROVAL} mult=${speedMult()}x"
-                    sleep ${scaled(1)}
-                    echo "[checkout] workspace prepared"
-                """
+                withEnv(["JENKTUI_BUILD_NAME=${currentBuild.displayName}"]) {
+                    sh label: 'Clone repository & resolve metadata', script: """
+                        echo "[checkout] build_name=\$JENKTUI_BUILD_NAME"
+                        echo "[checkout] branch=main commit=9f3a2c1 scenario=${params.SCENARIO} speed=${params.SPEED}"
+                        echo "[checkout] require_approval=${params.REQUIRE_APPROVAL} mult=${speedMult()}x"
+                        sleep ${scaled(1)}
+                        echo "[checkout] workspace prepared"
+                    """
+                }
             }
         }
 

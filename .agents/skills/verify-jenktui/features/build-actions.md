@@ -100,8 +100,10 @@ Steps:
     `Build triggered`.
   - Poll Jenkins until `…/lastBuild/api/json?tree=number,building` shows
     `building: true`.
-  - Wait for `#<new>` to appear at the top of `[1] builds`, then move the
-    selection onto it with `$J keys RUN k` and wait for `▸ .*#<new>`.
+  - Wait for `#<new>` to appear at the top of `[1] builds`. If the selection
+    marker is not already on `#<new>`, move up with `$J keys RUN k` until
+    `▸ .*#<new>` is selected (multiple `k` presses may be needed if another
+    build was created after the previously selected row).
   - Run `$J keys RUN x && $J wait RUN 'Are you sure you want to cancel build #<new>'`.
   - Run `$J keys RUN y && $J crumb RUN 'cancelled successfully' 10`.
   - Proof: Jenkins `…/<new>/api/json?tree=result` returns `ABORTED`, and
@@ -129,9 +131,10 @@ ABORTED.
   before using this fixture; reseed when appropriate rather than assuming
   all current installations reproduce the rejection.
 - After a trigger, `[1] builds` updates live with the new build at the top
-  while deliberately preserving selection on the **previous** build
+  while deliberately preserving selection by build ID on the **previous** build
   (`prevSelectedID`). If you press `x` right away, it targets the old, finished
-  build and warns that the build has already finished. Move up (`k`) first.
+  build and warns that the build has already finished. Move up (`k`) until the
+  selection marker (`▸`) is on the exact target build number first.
 - Every action here runs or aborts real builds on the Docker Jenkins. Use
   short jobs, and do not loop.
 - `jt type` passes `--` to tmux, so text that starts with `-` is sent as

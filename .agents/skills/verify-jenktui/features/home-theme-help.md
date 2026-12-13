@@ -18,10 +18,11 @@ is saved to config. `?` expands any page's footer into its full key list.
   closes; `ctrl+c` cancels the preview and restores the original theme.
 - `theme-persist`: the choice is written to `config.json` `theme`.
 - `help-toggle`: `?` expands the footer to the page's full binding list
-  (on a build page: `< prev stage`, `L toggle full log`, `s log scope`,
-  `z zoom log`, `d choose artifacts`, `x cancel build`, and so on). `?` again
-  collapses it. While expanded, `ctrl+g` toggles between local help (with
-  `ctrl+g more` / `P commands` hints) and full merged local+global help.
+  (on a build page with the default Stages pane focused: `< prev stage`,
+  `L toggle full log`, `s log scope`, `z zoom stages`, `d choose artifacts`,
+  `x cancel build`, and so on; press `3` to focus Log and check `z zoom log`).
+  `?` again collapses it. While expanded, `ctrl+g` toggles between local help
+  (with `ctrl+g more` / `P commands` hints) and full merged local+global help.
 
 ## How to get to it (user POV)
 
