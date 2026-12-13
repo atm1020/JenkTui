@@ -694,3 +694,41 @@ func TestAbortBuildGuardsFinishedRuns(t *testing.T) {
 		})
 	}
 }
+
+func TestWithInitialStageIDFocusesRequestedStage(t *testing.T) {
+	cfg := config.GetDefaultConfig()
+	ctx := &appcontext.ProgramContext{Config: cfg}
+	run := gojenkins.PipelineRun{
+		ID:     "42",
+		Name:   "#42",
+		Status: "SUCCESS",
+		Stages: []gojenkins.PipelineNode{
+			{ID: "1", Name: "Checkout", Status: "SUCCESS"},
+			{ID: "2", Name: "Tests", Status: "SUCCESS"},
+			{ID: "3", Name: "Deploy", Status: "SUCCESS"},
+		},
+	}
+
+	m := NewModel(ctx, run, 120, 30).WithInitialStageID("3")
+	_, _ = m.Update(BuildFetchedMsg{
+		model:       m,
+		Generation:  m.fetchGeneration,
+		PipelineRun: run,
+		Build:       gojenkins.Build{Raw: &gojenkins.BuildResponse{Number: 42}},
+	})
+	if m.focusedStageIdx != 2 {
+		t.Fatalf("focusedStageIdx = %d, want 2 (Deploy stage ID 3)", m.focusedStageIdx)
+	}
+
+	// Missing stage ID falls back to default index 0.
+	m2 := NewModel(ctx, run, 120, 30).WithInitialStageID("missing")
+	_, _ = m2.Update(BuildFetchedMsg{
+		model:       m2,
+		Generation:  m2.fetchGeneration,
+		PipelineRun: run,
+		Build:       gojenkins.Build{Raw: &gojenkins.BuildResponse{Number: 42}},
+	})
+	if m2.focusedStageIdx != 0 {
+		t.Fatalf("focusedStageIdx for missing ID = %d, want 0", m2.focusedStageIdx)
+	}
+}

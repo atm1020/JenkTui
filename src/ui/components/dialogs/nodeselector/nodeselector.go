@@ -128,8 +128,15 @@ func CopyNotification(name string) util.FooterNotiMsg {
 			Type:    util.NotiSuccess,
 		}
 	}
+	safe := util.SanitizeDisplayText(name)
+	if safe == "" {
+		return util.FooterNotiMsg{
+			Message: "Copied node",
+			Type:    util.NotiSuccess,
+		}
+	}
 	return util.FooterNotiMsg{
-		Message: fmt.Sprintf("Copied node: %s", middleTruncateNode(name, maxCopiedNodeNotiWidth)),
+		Message: fmt.Sprintf("Copied node: %s", middleTruncateNode(safe, maxCopiedNodeNotiWidth)),
 		Type:    util.NotiSuccess,
 	}
 }

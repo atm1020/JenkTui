@@ -16,7 +16,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-func TestAnimationFrameAdvancesHeaderStageAndPulseOnce(t *testing.T) {
+func TestAnimationFrameAdvancesHeaderBuildsAndPulseOnce(t *testing.T) {
 	page, start := newAnimationPage()
 	t.Cleanup(func() { _ = page.CleanUp() })
 	if start == nil || !page.clock.Running() {
@@ -27,28 +27,20 @@ func TestAnimationFrameAdvancesHeaderStageAndPulseOnce(t *testing.T) {
 	}
 
 	header := page.spinnerModel.View()
-	stage := page.stageView.spinnerModel.View()
-	pulse := page.stageView.pulseBar.View()
+	pulse := page.stagesPane.pulseBar().View()
 	before := page.View()
-	views := 0
 	_, cmd := page.Update(page.clock.Frame())
-	views++
 	after := page.View()
-	if views != 1 {
-		t.Fatalf("render passes = %d, want 1", views)
-	}
 	if after == before {
 		t.Fatal("animation frame did not change the page")
 	}
-	if page.spinnerModel.View() == header || page.stageView.spinnerModel.View() == stage || page.stageView.pulseBar.View() == pulse {
-		t.Fatal("animation frame did not advance header, stage, and pulse together")
+	if page.spinnerModel.View() == header || page.stagesPane.pulseBar().View() == pulse {
+		t.Fatal("animation frame did not advance spinner and pulse together")
 	}
-	if !strings.Contains(after, page.spinnerModel.View()) ||
-		!strings.Contains(after, page.stageView.spinnerModel.View()) ||
-		!strings.Contains(after, page.stageView.pulseBar.View()) {
-		t.Fatal("animation frame did not render the advanced header, stage, and pulse")
+	if !strings.Contains(after, page.spinnerModel.View()) {
+		t.Fatal("animation frame did not render the advanced spinner")
 	}
-	if page.activeView != StageView || page.loading {
+	if page.activeView != JobListView || page.loading {
 		t.Fatal("animation frame changed focus or loading state")
 	}
 	assertSingleDelayedFrame(t, cmd)
@@ -68,27 +60,26 @@ func TestAnimationFramesDoNotScheduleDuplicateRenders(t *testing.T) {
 	}
 }
 
-func TestAnimationFramePreservesBuildListFocus(t *testing.T) {
+func TestAnimationFramePreservesStagesFocus(t *testing.T) {
 	page, _ := newAnimationPage()
 	t.Cleanup(func() { _ = page.CleanUp() })
-	_, _ = page.Update(tea.KeyPressMsg{Code: 'B', Text: "B"})
-	if page.activeView != JobListView {
-		t.Fatal("build list did not take focus")
+	_, _ = page.Update(tea.KeyPressMsg{Code: 'S', Text: "S"})
+	if page.activeView != StageView {
+		t.Fatal("stages pane did not take focus")
 	}
 
 	header := page.spinnerModel.View()
-	stage := page.stageView.spinnerModel.View()
-	pulse := page.stageView.pulseBar.View()
+	pulse := page.stagesPane.pulseBar().View()
 	_, cmd := page.Update(page.clock.Frame())
-	if page.activeView != JobListView {
+	if page.activeView != StageView {
 		t.Fatal("animation frame changed focus")
 	}
-	if cmd == nil || page.spinnerModel.View() == header || page.stageView.spinnerModel.View() == stage || page.stageView.pulseBar.View() == pulse {
-		t.Fatal("animation frame stopped while the build list was focused")
+	if cmd == nil || page.spinnerModel.View() == header || page.stagesPane.pulseBar().View() == pulse {
+		t.Fatal("animation frame stopped while stages pane was focused")
 	}
-	_, _ = page.Update(tea.KeyPressMsg{Code: 'S', Text: "S"})
-	if page.activeView != StageView {
-		t.Fatal("stages view did not regain focus")
+	_, _ = page.Update(tea.KeyPressMsg{Code: 'B', Text: "B"})
+	if page.activeView != JobListView {
+		t.Fatal("builds pane did not regain focus")
 	}
 }
 
@@ -131,10 +122,10 @@ func TestInactiveJobDoesNotScheduleAnimation(t *testing.T) {
 func TestPausedCompletedAndCleanupStopAnimationScheduling(t *testing.T) {
 	page, _ := newAnimationPage()
 	t.Cleanup(func() { _ = page.CleanUp() })
-	running := clonePipelineRuns(page.stageView.pipelineRuns)
+	running := clonePipelineRuns(page.buildsPane.allRuns)
 	paused := page.clock.Frame()
 
-	if cmd := page.applySnapshotData(withRunStatus(page.stageView.pipelineRuns, "PAUSED_PENDING_INPUT"), true); cmd != nil || page.animating {
+	if cmd := page.applySnapshotData(withRunStatus(page.buildsPane.allRuns, "PAUSED_PENDING_INPUT"), true); cmd != nil || page.animating {
 		t.Fatal("paused job kept the frame scheduler alive")
 	}
 	assertFrameDoesNotAdvance(t, page)
@@ -180,7 +171,7 @@ func TestReentryDoesNotDuplicateAnimationSchedulers(t *testing.T) {
 	page, _ := newAnimationPage()
 	t.Cleanup(func() { _ = page.CleanUp() })
 	stale := page.clock.Frame()
-	running := clonePipelineRuns(page.stageView.pipelineRuns)
+	running := clonePipelineRuns(page.buildsPane.allRuns)
 
 	_ = page.CleanUp()
 	_ = page.Init()
@@ -219,7 +210,7 @@ func TestReentryDoesNotDuplicateAnimationSchedulers(t *testing.T) {
 
 func TestLeftPageIgnoresLateStateChanges(t *testing.T) {
 	page, _ := newAnimationPage()
-	running := clonePipelineRuns(page.stageView.pipelineRuns)
+	running := clonePipelineRuns(page.buildsPane.allRuns)
 	_ = page.CleanUp()
 
 	_, cmd := page.Update(JobLoadedMsg{
@@ -239,14 +230,13 @@ func TestStaleAnimationFrameDoesNotUpdateANewPage(t *testing.T) {
 	})
 	stale := first.clock.Frame()
 	header := second.spinnerModel.View()
-	stage := second.stageView.spinnerModel.View()
-	pulse := second.stageView.pulseBar.View()
+	pulse := second.stagesPane.pulseBar().View()
 
 	_, cmd := second.Update(stale)
 	if cmd != nil {
 		t.Fatal("stale frame from the previous page scheduled work")
 	}
-	if second.spinnerModel.View() != header || second.stageView.spinnerModel.View() != stage || second.stageView.pulseBar.View() != pulse {
+	if second.spinnerModel.View() != header || second.stagesPane.pulseBar().View() != pulse {
 		t.Fatal("stale frame updated the newly entered page")
 	}
 	if _, cmd := second.Update(second.clock.Frame()); cmd == nil {
@@ -257,13 +247,12 @@ func TestStaleAnimationFrameDoesNotUpdateANewPage(t *testing.T) {
 func assertFrameDoesNotAdvance(t *testing.T, page *Model) {
 	t.Helper()
 	header := page.spinnerModel.View()
-	stage := page.stageView.spinnerModel.View()
-	pulse := page.stageView.pulseBar.View()
+	pulse := page.stagesPane.pulseBar().View()
 	_, cmd := page.Update(page.clock.Frame())
 	if cmd != nil {
 		t.Fatal("animation frame scheduled another frame")
 	}
-	if page.spinnerModel.View() != header || page.stageView.spinnerModel.View() != stage || page.stageView.pulseBar.View() != pulse {
+	if page.spinnerModel.View() != header || page.stagesPane.pulseBar().View() != pulse {
 		t.Fatal("animation frame advanced a stopped page")
 	}
 }
@@ -305,4 +294,16 @@ func withRunStatus(runs []*gojenkins.PipelineRun, status string) []gojenkins.Pip
 		}
 	}
 	return cloned
+}
+
+func finishedAnimationRuns(page *Model) []gojenkins.PipelineRun {
+	runs := clonePipelineRuns(page.buildsPane.allRuns)
+	for i := range runs {
+		runs[i].Status = "SUCCESS"
+		runs[i].EndTime = runs[i].StartTime + runs[i].Duration
+		for j := range runs[i].Stages {
+			runs[i].Stages[j].Status = "SUCCESS"
+		}
+	}
+	return runs
 }

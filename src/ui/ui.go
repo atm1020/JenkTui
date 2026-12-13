@@ -560,9 +560,9 @@ func (a *App) replaceDialog(next util.JenkTuiDialogModel) tea.Cmd {
 
 func (a *App) handleOpenBuild(msg build.OpenBuildMsg) tea.Cmd {
 	if msg.JobURL != "" {
-		return a.navigateTo(build.NewModelFromURL(a.ctx, msg.JobURL, msg.BuildID, a.wWidth, a.wHeight))
+		return a.navigateTo(build.NewModelFromURL(a.ctx, msg.JobURL, msg.BuildID, a.wWidth, a.wHeight).WithInitialStageID(msg.InitialStageID))
 	}
-	return a.navigateTo(build.NewModel(a.ctx, msg.PipelineRun, a.wWidth, a.wHeight))
+	return a.navigateTo(build.NewModel(a.ctx, msg.PipelineRun, a.wWidth, a.wHeight).WithInitialStageID(msg.InitialStageID))
 }
 
 func (a *App) handleOpenLog(msg buildaction.OpenLogMsg) tea.Cmd {

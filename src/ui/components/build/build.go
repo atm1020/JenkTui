@@ -69,6 +69,7 @@ type Model struct {
 	buildURL string
 
 	focusedStageIdx   int
+	initialStageID    string
 	pollWatch         *poll.Watch
 	fetchGeneration   int
 	cancelRequest     cc.CancelFunc
@@ -110,6 +111,15 @@ func NewModel(ctx *context.ProgramContext, pipelineRun gojenkins.PipelineRun, wi
 		stageDetails: NewStageDetails(width, height, keyMap),
 		stageView:    &vp,
 	}
+}
+
+// WithInitialStageID selects stageID when the build's stages finish loading,
+// falling back to the default stage focus when empty or not found.
+func (m *Model) WithInitialStageID(stageID string) *Model {
+	if m != nil {
+		m.initialStageID = stageID
+	}
+	return m
 }
 
 // NewModelFromURL opens a stored build reference without contacting Jenkins.
@@ -645,7 +655,7 @@ func (m *Model) handleKeyPressMsgStageView(msg tea.KeyPressMsg) tea.Cmd {
 		case 1:
 			return tea.Batch(
 				tea.SetClipboard(nodes[0].Name),
-				util.CmdHandler(util.FooterNotiMsg{Message: copyNoti(nodes[0]), Type: util.NotiInfo}),
+				util.CmdHandler(nodeselector.CopyNotification(nodes[0].Name)),
 			)
 		default:
 			items := make([]nodeselector.NodeItem, len(nodes))
@@ -868,8 +878,8 @@ func (m *Model) handleBuildFetchMsg(msg BuildFetchedMsg) tea.Cmd {
 	m.build = &msg.Build
 
 	m.loading = false
-	m.focusedStageIdx = 0
-	m.updateFocusedStageIdx()
+	m.focusedStageIdx = initialStageIndex(m.pipelineRun.Stages, m.initialStageID)
+	m.initialStageID = ""
 
 	// Update's ensureAnimation keeps the loading clock running into a live
 	// build, so the page never has two chains.
@@ -1038,6 +1048,17 @@ func newSpinnerModel() spinner.Model {
 
 func (m *Model) updateFocusedStageIdx() {
 	m.focusedStageIdx = focusedStageIndex(m.pipelineRun.Stages, m.focusedStageIdx)
+}
+
+func initialStageIndex(stages []gojenkins.PipelineNode, stageID string) int {
+	if stageID != "" {
+		for i, stage := range stages {
+			if stage.ID == stageID {
+				return i
+			}
+		}
+	}
+	return focusedStageIndex(stages, 0)
 }
 
 func focusedStageIndex(stages []gojenkins.PipelineNode, current int) int {

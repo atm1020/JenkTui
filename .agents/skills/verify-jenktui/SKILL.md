@@ -135,7 +135,7 @@ proof runs hit:
   page chrome. The job page drops every key while it is loading, and its
   `Health Score` header can render before loading finishes. A breadcrumb
   alone identifies the destination, not readiness. The job page is ready only when
-  build boxes are drawn: `$J wait RUN '│ #[0-9]+ │'`. Folder pages are ready
+  the master-detail build list has drawn a selected run row: `$J wait RUN '│▸ .*#[0-9]+'`. Folder pages are ready
   at `N items`. If classification finds an unsupported kind, wait for
   `Navigation to ... is not supported` and the configured `Back returns` hint
   instead of build boxes. Back returns normally; Forward reopens that page.
@@ -148,7 +148,7 @@ The canonical "open a job" sequence:
 ```bash
 $J keys RUN C-p && $J wait RUN 'Global Search' && $J keys RUN C-r && $J wait RUN 'Global Search' \
   && $J type RUN mobile-app && $J keys RUN Enter && $J wait RUN '‣ .*mobile-app' \
-  && $J keys RUN Enter && $J crumb RUN 'Frontend.*mobile-app' && $J wait RUN '│ #[0-9]+ │'
+  && $J keys RUN Enter && $J crumb RUN 'Frontend.*mobile-app' && $J wait RUN '│▸ .*#[0-9]+'
 ```
 
 Stable handles to wait on:

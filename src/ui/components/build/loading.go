@@ -38,11 +38,11 @@ func (m *Model) fetchBuild() tea.Cmd {
 	m.cancelRequest = cancel
 	m.fetchGeneration++
 	generation := m.fetchGeneration
-	run, jobURL, jenkins := m.pipelineRun, m.jobURL, m.ctx.Jenkins
+	run, jobURL, jenkins, initialStageID := m.pipelineRun, m.jobURL, m.ctx.Jenkins, m.initialStageID
 
 	return func() tea.Msg {
 		defer cancel()
-		msg := loadBuild(requestCtx, jenkins, jobURL, run)
+		msg := loadBuild(requestCtx, jenkins, jobURL, run, initialStageID)
 		msg.model = m
 		msg.Generation = generation
 		return msg
@@ -158,7 +158,7 @@ func extractBuildCause(build *gojenkins.Build) (startedBy, startedByDetails stri
 // job details, pipeline run summary, and projected build details in parallel
 // before fetching the initial stage node (2 RTTs). One context cancels the
 // entire initial load, including its final stage-details request.
-func loadBuild(ctx context.Context, jenkins *gojenkins.Jenkins, jobURL string, run gojenkins.PipelineRun) BuildFetchedMsg {
+func loadBuild(ctx context.Context, jenkins *gojenkins.Jenkins, jobURL string, run gojenkins.PipelineRun, initialStageID string) BuildFetchedMsg {
 	id, err := strconv.ParseInt(run.ID, 10, 64)
 	if err != nil || id <= 0 {
 		return BuildFetchedMsg{Error: fmt.Errorf("invalid build ID: %q", run.ID), ErrorTitle: "Could not load build details"}
@@ -193,7 +193,7 @@ func loadBuild(ctx context.Context, jenkins *gojenkins.Jenkins, jobURL string, r
 		stage    gojenkins.PipelineNode
 	)
 	if fetchNodeInPhase1 {
-		stage = run.Stages[focusedStageIndex(run.Stages, 0)]
+		stage = run.Stages[initialStageIndex(run.Stages, initialStageID)]
 	}
 
 	phaseCtx, cancelPhase := context.WithCancel(ctx)
@@ -272,7 +272,7 @@ func loadBuild(ctx context.Context, jenkins *gojenkins.Jenkins, jobURL string, r
 	}
 
 	if needRun && len(run.Stages) > 0 {
-		stage = run.Stages[focusedStageIndex(run.Stages, 0)]
+		stage = run.Stages[initialStageIndex(run.Stages, initialStageID)]
 		node, err = run.GetNode(ctx, stage.ID)
 		if err != nil {
 			return BuildFetchedMsg{Error: err, ErrorTitle: fmt.Sprintf("Could not get '%s' Build stage details", stage.Name)}

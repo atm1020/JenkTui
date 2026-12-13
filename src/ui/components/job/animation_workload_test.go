@@ -10,27 +10,25 @@ import (
 func TestAnimationWorkloadRendersAndAdvances(t *testing.T) {
 	w := newAnimationWorkload(t)
 	before := w.page.View()
-	for _, text := range []string{"animation-profile", "Health Score: 80%", "Builds", "#120", "Stage 1", "█"} {
-		if !strings.Contains(ansi.Strip(before), text) {
-			t.Fatalf("workload is missing visible %q:\n%s", text, before)
+	plain := ansi.Strip(before)
+	for _, text := range []string{"animation-profile", "Health Score: 80%", "[1] builds", "[2] stages", "#120", "Stage 1", "Stage 2"} {
+		if !strings.Contains(plain, text) {
+			t.Fatalf("workload is missing visible %q:\n%s", text, plain)
 		}
 	}
-	// One frame must advance every active animation. A replay that only
-	// changes one of them would measure a different operation than production.
-	header := w.page.spinnerModel.View()
-	stage := w.page.stageView.spinnerModel.View()
-	pulse := w.page.stageView.pulseBar.View()
+	// One frame must advance both the shared spinner (header + running build row)
+	// and the running stage's timeline pulse bar.
+	spinnerBefore := w.page.spinnerModel.View()
+	pulseBefore := w.page.stagesPane.pulseBar().View()
 	w.advance()
 	after := w.page.View()
 	if after == before {
 		t.Fatal("animation frame did not change the page")
 	}
-	if w.page.spinnerModel.View() == header || w.page.stageView.spinnerModel.View() == stage || w.page.stageView.pulseBar.View() == pulse {
-		t.Fatal("animation frame did not advance header, stage, and pulse together")
+	if w.page.spinnerModel.View() == spinnerBefore || w.page.stagesPane.pulseBar().View() == pulseBefore {
+		t.Fatal("animation frame did not advance spinner and pulse together")
 	}
-	if !strings.Contains(after, w.page.spinnerModel.View()) ||
-		!strings.Contains(after, w.page.stageView.spinnerModel.View()) ||
-		!strings.Contains(after, w.page.stageView.pulseBar.View()) {
-		t.Fatal("animation frame did not render the advanced header, stage, and pulse")
+	if !strings.Contains(after, w.page.spinnerModel.View()) {
+		t.Fatal("animation frame did not render the advanced spinner")
 	}
 }

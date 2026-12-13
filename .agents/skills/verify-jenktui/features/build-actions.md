@@ -49,7 +49,7 @@ cancel a running build. Every action has an observable Jenkins side effect.
 Preconditions:
 
 - A fresh RUN. Use the canonical "open a job" sequence from `SKILL.md` for
-  each job below, ending on `$J wait RUN '│ #[0-9]+ │'`.
+  each job below, ending on `$J wait RUN '│▸ .*#[0-9]+'`.
 - Jobs: `Ops/Deployments/deploy-service` (string param `ENVIRONMENT`, about
   11s), `DevTeam/Backend/artifact-generator` (5 artifacts), and
   `Ops/Monitoring/long-running-scan` (runs long enough to cancel).

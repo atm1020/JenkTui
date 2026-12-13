@@ -53,7 +53,7 @@ Steps:
 - **Open the job.**
   - Run `$J keys RUN C-p && $J wait RUN 'Global Search'`.
   - Then run `$J keys RUN C-r && $J wait RUN 'Global Search' && $J type RUN log-heavy-job && $J keys RUN Enter && $J wait RUN '‣ .*log-heavy-job'`.
-  - Then run `$J keys RUN Enter && $J crumb RUN 'Backend.*log-heavy-job' && $J wait RUN '│ #[0-9]+ │'`.
+  - Then run `$J keys RUN Enter && $J crumb RUN 'Backend.*log-heavy-job' && $J wait RUN '│▸ .*#[0-9]+'`.
     If you skip the build-box wait, the job page silently drops `L`.
 - **Open the log.**
   - Run `$J keys RUN L && $J wait RUN 'Loaded:'`.

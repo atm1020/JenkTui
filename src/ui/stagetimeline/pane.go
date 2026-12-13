@@ -110,9 +110,6 @@ func (p *Pane) YOffset() int {
 	if p == nil {
 		return 0
 	}
-	if p.viewport.TotalLineCount() > 0 {
-		return p.viewport.YOffset()
-	}
 	return p.yOffset
 }
 
