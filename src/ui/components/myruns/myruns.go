@@ -2,7 +2,6 @@ package myruns
 
 import (
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 	"time"
@@ -12,20 +11,29 @@ import (
 	"github.com/atm1020/jenktui/src/jobref"
 	"github.com/atm1020/jenktui/src/store"
 	"github.com/atm1020/jenktui/src/ui/animation"
+	"github.com/atm1020/jenktui/src/ui/block"
 	"github.com/atm1020/jenktui/src/ui/buildaction"
 	"github.com/atm1020/jenktui/src/ui/components/build"
 	"github.com/atm1020/jenktui/src/ui/styles"
+	"github.com/atm1020/jenktui/src/ui/table"
 	"github.com/atm1020/jenktui/src/ui/util"
 
 	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
-	"charm.land/bubbles/v2/list"
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"charm.land/log/v2"
 	"github.com/charmbracelet/x/ansi"
+)
+
+// Layout heights for the stacked My Runs frames.
+const (
+	summaryHeight   = 3
+	minFilterHeight = 3
+	minTableHeight  = 4
+	minFrameWidth   = 4
 )
 
 // filterDebounceDelay bounds how often the inline name/build editor re-runs
@@ -46,7 +54,8 @@ type Model struct {
 	wHeight       int
 	keyMap        KeyMap
 	runs          []store.RunRecord
-	list          *list.Model
+	table         *table.Model[store.RunRecord]
+	loaded        bool
 	spinnerModel  spinner.Model
 	hasInProgress bool
 	// triggeringID is the row whose job is being resolved for a trigger. Its
@@ -72,18 +81,15 @@ type Model struct {
 }
 
 func NewModel(ctx *context.ProgramContext, width, height int) *Model {
-	t := styles.GetTheme()
+	keyMap := UserKeyMap(ctx.Config.KeyMapConfig.MyRuns)
 	m := &Model{
-		ctx:     ctx,
-		wWidth:  width,
-		wHeight: height,
-		keyMap:  UserKeyMap(ctx.Config.KeyMapConfig.MyRuns),
-		query:   defaultRunQuery(),
-		spinnerModel: spinner.New(
-			spinner.WithSpinner(spinner.Spinner{Frames: spinner.Dot.Frames, FPS: animation.FrameInterval}),
-			spinner.WithStyle(t.S().Spinner),
-		),
+		ctx:          ctx,
+		keyMap:       keyMap,
+		query:        defaultRunQuery(),
+		spinnerModel: newSpinner(),
 	}
+	m.table = table.New(m.runSpec(), table.KeyMap{Up: keyMap.Up, Down: keyMap.Down})
+	m.setSize(width, height)
 	return m
 }
 
@@ -96,12 +102,47 @@ func NewModelWithQuery(ctx *context.ProgramContext, width, height int, query sto
 	return m
 }
 
+func newSpinner() spinner.Model {
+	t := styles.GetTheme()
+	return spinner.New(
+		spinner.WithSpinner(spinner.Spinner{Frames: spinner.Dot.Frames, FPS: animation.FrameInterval}),
+		spinner.WithStyle(t.S().Spinner),
+	)
+}
+
 // defaultRunQuery is the no-filter, newest-first view My Runs opens with.
 func defaultRunQuery() store.RunQuery {
 	return store.RunQuery{
 		SortBy:    store.RunSortDate,
 		Direction: store.SortDescending,
 	}
+}
+
+func (m *Model) runSpec() table.Spec[store.RunRecord] {
+	return table.Spec[store.RunRecord]{
+		ID: func(r store.RunRecord) string { return r.ID },
+		// Filtering is SQLite-backed through the inline Name/Build/Status
+		// editor, so the table's own in-memory "/" filter stays disabled.
+		Match:  nil,
+		Header: func(innerW int) string { return layoutColumns(innerW).header() },
+		Row: func(rec store.RunRecord, r table.Row) string {
+			frame := ""
+			if m.shouldAnimate() {
+				frame = m.spinnerModel.View()
+			}
+			return renderRunRow(rec, r, layoutColumns(r.Width), frame, m.triggeringID)
+		},
+		RowSeparator: true,
+		EmptyText:    "No runs yet",
+	}
+}
+
+func (m *Model) ensureTable() {
+	if m.table != nil {
+		return
+	}
+	m.table = table.New(m.runSpec(), table.KeyMap{Up: m.keyMap.Up, Down: m.keyMap.Down})
+	m.syncTableSize()
 }
 
 func (m *Model) Init() tea.Cmd {
@@ -125,76 +166,31 @@ func (m *Model) Update(msg tea.Msg) (util.JenkTuiModel, tea.Cmd) {
 		return m, m.loadRuns()
 	case spinner.TickMsg:
 		return m, m.handleSpinnerTick(msg)
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		return m, m.handleKeyPress(msg)
 	default:
 		return m, m.handleNonKeyMsg(msg)
 	}
 }
 
-func (m *Model) handleNonKeyMsg(msg tea.Msg) tea.Cmd {
-	var cmds []tea.Cmd
-	if m.filtering {
-		cmds = append(cmds, m.updateFocusedFilterAnimation(msg))
-	}
-	cmds = append(cmds, m.updateList(msg))
-	return tea.Batch(cmds...)
-}
-
+// View draws the framed My Runs summary above the framed runs table (with the
+// framed inline filter editor between them while filtering). On short panes,
+// secondary frames yield space so the view stays within the pane bounds.
 func (m *Model) View() string {
-	t := styles.GetTheme()
-	contentWidth := m.contentWidth()
-	widths := myRunsColumnWidthsFor(contentWidth)
+	m.ensureTable()
+	summaryH, filterH, tableH := m.paneHeights()
 
-	if m.list == nil {
-		base := t.S().Base
-		content := base.Render("Loading runs...")
-		return lipgloss.Place(m.wWidth, m.wHeight, lipgloss.Center, lipgloss.Center, content, lipgloss.WithWhitespaceStyle(base))
+	parts := make([]string, 0, 3)
+	if summaryH > 0 {
+		parts = append(parts, m.renderSummary())
 	}
-
-	countBadge := lipgloss.NewStyle().
-		Background(t.Primary).
-		Foreground(t.BgBase).
-		Padding(0, 1).
-		Bold(true).
-		Render(fmt.Sprintf("%d runs", len(m.runs)))
-
-	badgeWidth := lipgloss.Width(countBadge)
-	titleIcon := t.S().StyledIcons.Success
-	if m.hasInProgress {
-		titleIcon = m.spinnerModel.View()
+	if filterH > 0 {
+		parts = append(parts, m.renderFilterFrame(filterH))
 	}
-	base := t.S().Base
-	titleText := fmt.Sprintf("%s  %s", titleIcon, t.S().Title.Render("My Runs"))
-	if contentWidth < badgeWidth+lipgloss.Width(titleText)+1 {
-		countBadge = ""
-		badgeWidth = 0
+	if tableH > 0 {
+		parts = append(parts, m.renderListing())
 	}
-	titleLeft := base.
-		Width(max(1, contentWidth-badgeWidth)).
-		Render(titleText)
-	title := titleLeft + countBadge
-
-	sep := base.Foreground(t.Border).Render(strings.Repeat("─", contentWidth))
-
-	rows := []string{title, sep}
-	switch {
-	case m.filtering:
-		rows = append(rows, m.renderFilterEditor(t), sep)
-	default:
-		if summary := m.renderFilterSummary(t, contentWidth); summary != "" {
-			rows = append(rows, summary, sep)
-		}
-	}
-	rows = append(rows, m.renderHeader(widths), sep, m.renderListBody(t))
-
-	body := base.Width(contentWidth).Render(lipgloss.JoinVertical(lipgloss.Left, rows...))
-
-	return lipgloss.Place(
-		m.wWidth, m.wHeight,
-		lipgloss.Left, lipgloss.Top,
-		base.Padding(1, listHPad).Render(body),
-	)
+	return m.clipToViewport(strings.Join(parts, "\n"))
 }
 
 func (m *Model) ID() string {
@@ -209,11 +205,11 @@ func (m *Model) CleanUp() tea.Cmd {
 	m.paramsRequest.Invalidate()
 	m.hasInProgress = false
 	m.triggeringID = ""
-	t := styles.GetTheme()
-	m.spinnerModel = spinner.New(
-		spinner.WithSpinner(spinner.Spinner{Frames: spinner.Dot.Frames, FPS: animation.FrameInterval}),
-		spinner.WithStyle(t.S().Spinner),
-	)
+	m.filtering = false
+	m.nameInput.Blur()
+	m.buildInput.Blur()
+	m.spinnerModel = newSpinner()
+	m.syncTableSize()
 	return nil
 }
 
@@ -227,6 +223,226 @@ func (m *Model) KeyMap() help.KeyMap {
 // the field.
 func (m *Model) IsCapturingInput() bool {
 	return m.filtering
+}
+
+// PollRunsChanged reloads the active query after the poller commits observation changes.
+func (m *Model) PollRunsChanged() tea.Cmd {
+	return m.reloadQueryPreservingSelection()
+}
+
+func (m *Model) renderListing() string {
+	t := styles.GetTheme()
+	opts := block.FrameOpts{
+		Title:  "runs",
+		Right:  m.countText(),
+		Active: !m.filtering,
+	}
+	switch {
+	case !m.loaded:
+		return m.table.Message(opts, t.S().Base.Render("Loading runs..."))
+	case len(m.runs) == 0 && m.hasActiveFilter():
+		return m.table.Message(opts, table.Muted("No runs match the current filter"))
+	default:
+		return m.table.View(opts)
+	}
+}
+
+func (m *Model) renderSummary() string {
+	t := styles.GetTheme()
+	width := max(minFrameWidth, m.wWidth)
+
+	titleIcon := t.S().Base.Foreground(t.Success).Render(strings.TrimSpace(styles.SuccessIcon))
+	if m.hasInProgress {
+		titleIcon = strings.TrimSpace(m.spinnerModel.View())
+	}
+	line := " " + titleIcon + " " + t.S().Title.Render("My Runs")
+
+	note := ""
+	if m.hasActiveFilter() {
+		note = "filtered  (R resets)"
+	}
+
+	if m.loaded {
+		sep := t.S().Base.Foreground(t.SecondaryBorder).Render("  ·  ")
+		if rem := width - 2 - ansi.StringWidth(line) - ansi.StringWidth(sep); rem > 0 {
+			if m.hasActiveFilter() && !m.filtering {
+				if summary := m.renderFilterSummary(t, rem); summary != "" {
+					line += sep + summary
+				}
+			} else if breakdown := m.breakdown(); breakdown != "" {
+				line += sep + t.S().Base.Foreground(t.SubtleText).Render(breakdown)
+			}
+		}
+	}
+
+	return block.RenderFrame(block.FrameOpts{
+		Title:  "my runs",
+		Note:   note,
+		Width:  width,
+		Height: summaryHeight,
+	}, ansi.Truncate(line, width-2, "…"))
+}
+
+// breakdown summarizes the visible runs by status bucket ("1 in progress · 4 passed · 1 failed").
+func (m *Model) breakdown() string {
+	if len(m.runs) == 0 {
+		return ""
+	}
+	var inProgress, passed, failed, aborted, other int
+	for _, r := range m.runs {
+		if !r.IsTerminal() {
+			inProgress++
+			continue
+		}
+		switch r.Status.Outcome() {
+		case buildstatus.OutcomeSuccess:
+			passed++
+		case buildstatus.OutcomeFailure:
+			failed++
+		case buildstatus.OutcomeAborted:
+			aborted++
+		default:
+			other++
+		}
+	}
+	var parts []string
+	if inProgress > 0 {
+		parts = append(parts, fmt.Sprintf("%d in progress", inProgress))
+	}
+	if passed > 0 {
+		parts = append(parts, fmt.Sprintf("%d passed", passed))
+	}
+	if failed > 0 {
+		parts = append(parts, fmt.Sprintf("%d failed", failed))
+	}
+	if aborted > 0 {
+		parts = append(parts, fmt.Sprintf("%d aborted", aborted))
+	}
+	if other > 0 {
+		parts = append(parts, fmt.Sprintf("%d other", other))
+	}
+	return strings.Join(parts, "  ·  ")
+}
+
+func (m *Model) countText() string {
+	if !m.loaded {
+		return ""
+	}
+	if len(m.runs) == 1 {
+		return "1 run"
+	}
+	return fmt.Sprintf("%d runs", len(m.runs))
+}
+
+// paneHeights divides m.wHeight across the summary, optional filter editor,
+// and runs table without overflowing short panes. When the pane is too short
+// to show every frame at its minimum height, the summary drops first, and
+// while filtering the active filter editor takes precedence over the table.
+func (m *Model) paneHeights() (summaryH, filterH, tableH int) {
+	h := m.wHeight
+	if !m.filtering {
+		if h >= summaryHeight+minTableHeight {
+			return summaryHeight, 0, h - summaryHeight
+		}
+		return 0, 0, max(minTableHeight, h)
+	}
+
+	if h >= summaryHeight+minFilterHeight+minTableHeight {
+		maxFilterH := h - summaryHeight - minTableHeight
+		filterH = m.desiredFilterHeight(maxFilterH)
+		return summaryHeight, filterH, h - summaryHeight - filterH
+	}
+	if h >= minFilterHeight+minTableHeight {
+		maxFilterH := h - minTableHeight
+		filterH = m.desiredFilterHeight(maxFilterH)
+		return 0, filterH, h - filterH
+	}
+	return 0, max(minFilterHeight, h), 0
+}
+
+func (m *Model) desiredFilterHeight(maxH int) int {
+	if !m.filtering {
+		return 0
+	}
+	if m.filterFocus != filterFieldStatus {
+		return minFilterHeight
+	}
+	// Top border + fields row + divider + status options + bottom border.
+	// When maxH < 5 (innerH < 3), there is no room for the divider plus even
+	// one status option, so keep the compact bar and give the row to the table.
+	if maxH < minFilterHeight+2 {
+		return minFilterHeight
+	}
+	desired := minFilterHeight + 1 + len(m.statusOptions)
+	return min(desired, maxH)
+}
+
+func (m *Model) renderFilterFrame(height int) string {
+	t := styles.GetTheme()
+	width := max(minFrameWidth, m.wWidth)
+	innerW := max(1, width-2)
+	innerH := max(1, height-2)
+
+	body := m.renderFilterEditor(t, innerW, innerH)
+	return block.RenderFrame(block.FrameOpts{
+		Title:  "filter",
+		Note:   "tab next · enter apply · esc cancel",
+		Width:  width,
+		Height: height,
+		Active: true,
+	}, body)
+}
+
+// clipToViewport enforces m.wWidth × m.wHeight when the pane is smaller than
+// a single frame's minimum dimensions (width < 4, or height < 4 / < 3 while
+// filtering). For all larger panes paneHeights already fits exact bounds.
+func (m *Model) clipToViewport(view string) string {
+	needW := m.wWidth > 0 && m.wWidth < minFrameWidth
+	minH := minTableHeight
+	if m.filtering {
+		minH = minFilterHeight
+	}
+	needH := m.wHeight > 0 && m.wHeight < minH
+	if !needW && !needH {
+		return view
+	}
+	lines := strings.Split(view, "\n")
+	if needH && len(lines) > m.wHeight {
+		lines = lines[:m.wHeight]
+	}
+	if needW {
+		for i, line := range lines {
+			line = ansi.Truncate(line, m.wWidth, "")
+			if pad := m.wWidth - ansi.StringWidth(line); pad > 0 {
+				line += strings.Repeat(" ", pad)
+			}
+			lines[i] = line
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m *Model) setSize(width, height int) {
+	m.wWidth = width
+	m.wHeight = height
+	m.syncTableSize()
+}
+
+func (m *Model) syncTableSize() {
+	if m.table == nil {
+		return
+	}
+	_, _, tableH := m.paneHeights()
+	if tableH > 0 {
+		m.table.SetSize(max(minFrameWidth, m.wWidth), tableH)
+	}
+}
+
+func (m *Model) handleNonKeyMsg(msg tea.Msg) tea.Cmd {
+	if m.filtering {
+		return m.updateFocusedFilterAnimation(msg)
+	}
+	return nil
 }
 
 // loadRuns issues the one-time initial query on Init.
@@ -266,23 +482,13 @@ func (m *Model) reloadQuery(preserveSelection bool) tea.Cmd {
 }
 
 // reloadQueryPreservingSelection reloads and tries to keep the same run
-// selected by chasing its ID to the new result set. Use this when the
-// change narrows/restores rows (name, build, or status filters) or when it
-// reorders the list but not as a simple mirror (cycleSort, resetFilter), so
-// following the run the user cares about is more useful than a fixed
-// cursor position. It's also correct for poll-driven reloads
-// (handleRunsLoaded, handleSnapshotUpdated, handleBuildCompleted), which
-// only update or add individual rows in place without reordering.
+// selected by chasing its ID to the new result set.
 func (m *Model) reloadQueryPreservingSelection() tea.Cmd {
 	return m.reloadQuery(true)
 }
 
-// reloadQueryKeepingCursorPosition reloads and leaves the list's current
-// page/cursor position alone instead of chasing the previous selection.
-// Use this when the change mirrors the whole list around a fixed point
-// (toggleDirection reversing sort direction), where a run near one end can
-// land at the opposite end — chasing its ID to that new position would
-// jerk the cursor/viewport across the entire list.
+// reloadQueryKeepingCursorPosition reloads and leaves the table's current
+// cursor index alone instead of chasing the previous selection.
 func (m *Model) reloadQueryKeepingCursorPosition() tea.Cmd {
 	return m.reloadQuery(false)
 }
@@ -296,41 +502,25 @@ func (m *Model) checkInProgress() bool {
 	return false
 }
 
-// updateSpinnerFrames pushes the current spinner frame into the list delegate.
-// Animation state lives on the delegate, not on the items: touching items
-// (SetItems/SetItem) while a filter is active clears or refilters the filtered
-// view asynchronously, making the list flicker on every tick.
-func (m *Model) updateSpinnerFrames() {
-	if m.list == nil {
-		return
-	}
-	m.list.SetDelegate(m.listDelegate(m.columnWidths()))
-}
-
-func (m *Model) contentWidth() int {
-	return max(1, m.wWidth-(listHPad*2))
-}
-
-func (m *Model) columnWidths() myRunsColumnWidths {
-	return myRunsColumnWidthsFor(m.contentWidth())
-}
-
 // shouldAnimate reports whether anything on screen is moving: a live run, or a
 // row waiting on the parameters its trigger needs.
 func (m *Model) shouldAnimate() bool {
 	return m.hasInProgress || m.triggeringID != ""
 }
 
-func (m *Model) listDelegate(widths myRunsColumnWidths) runItemDelegate {
-	frame := ""
-	if m.shouldAnimate() {
-		frame = m.spinnerModel.View()
+func (m *Model) setRuns(runs []store.RunRecord, preserveSelection bool) {
+	m.ensureTable()
+	prevCursor := m.table.Cursor()
+	m.runs = runs
+	m.loaded = true
+	m.table.SetItems(runs)
+	if !preserveSelection {
+		m.table.SelectIndex(prevCursor)
 	}
-	return runItemDelegate{widths: widths, spinnerFrame: frame, triggeringID: m.triggeringID}
 }
 
-func (m *Model) handleKeyPress(msg tea.KeyMsg) tea.Cmd {
-	if m.list == nil {
+func (m *Model) handleKeyPress(msg tea.KeyPressMsg) tea.Cmd {
+	if !m.loaded {
 		return nil
 	}
 
@@ -338,78 +528,56 @@ func (m *Model) handleKeyPress(msg tea.KeyMsg) tea.Cmd {
 		return m.handleFiltering(msg)
 	}
 
-	if key.Matches(msg, m.keyMap.Filter) {
+	switch {
+	case key.Matches(msg, m.keyMap.Filter):
 		return m.enterFiltering()
-	}
-
-	if key.Matches(msg, m.keyMap.SortCycle) {
+	case key.Matches(msg, m.keyMap.SortCycle):
 		return m.cycleSort()
-	}
-
-	if key.Matches(msg, m.keyMap.Direction) {
+	case key.Matches(msg, m.keyMap.Direction):
 		return m.toggleDirection()
-	}
-
-	if key.Matches(msg, m.keyMap.StatusCycle) {
+	case key.Matches(msg, m.keyMap.StatusCycle):
 		return m.enterStatusFiltering()
-	}
-
-	if key.Matches(msg, m.keyMap.ResetFilter) {
+	case key.Matches(msg, m.keyMap.ResetFilter):
 		return m.resetFilter()
-	}
-
-	if key.Matches(msg, m.keyMap.Enter) {
+	case key.Matches(msg, m.keyMap.Enter):
 		return m.withSelectedRecord(m.openRun)
-	}
-
-	if key.Matches(msg, m.keyMap.OpenJob) {
+	case key.Matches(msg, m.keyMap.OpenJob):
 		return m.withSelectedRecord(m.openJobOfRun)
-	}
-
-	if key.Matches(msg, m.keyMap.Logs) {
+	case key.Matches(msg, m.keyMap.Logs):
 		return m.withSelectedRecord(m.openLog)
-	}
-
-	if key.Matches(msg, m.keyMap.OpenBuildBrowser) {
+	case key.Matches(msg, m.keyMap.OpenBuildBrowser):
 		return m.withSelectedRecord(m.openBuildInBrowser)
-	}
-
-	if key.Matches(msg, m.keyMap.OpenJobBrowser) {
+	case key.Matches(msg, m.keyMap.OpenJobBrowser):
 		return m.withSelectedRecord(m.openJobInBrowser)
-	}
-
-	if key.Matches(msg, m.keyMap.Replay) {
+	case key.Matches(msg, m.keyMap.Replay):
 		return m.withSelectedRecord(m.replayRun)
-	}
-
-	if key.Matches(msg, m.keyMap.TriggerBuild) {
+	case key.Matches(msg, m.keyMap.TriggerBuild):
 		return m.withSelectedRecord(m.triggerBuildForRun)
-	}
-
-	if key.Matches(msg, m.keyMap.CancelBuild) {
+	case key.Matches(msg, m.keyMap.CancelBuild):
 		return m.withSelectedRecord(m.abortRun)
-	}
-
-	if key.Matches(msg, m.keyMap.Delete) {
+	case key.Matches(msg, m.keyMap.Delete):
 		return m.withSelectedRecord(m.deleteRun)
 	}
 
-	ll, cmd := m.list.Update(msg)
-	m.list = &ll
+	m.ensureTable()
+	_, cmd := m.table.HandleKey(msg)
 	return cmd
 }
 
 // withSelectedRecord runs a row action against the highlighted run, and does
-// nothing when the list has no selection.
+// nothing when the table has no selection.
 func (m *Model) withSelectedRecord(action func(store.RunRecord) tea.Cmd) tea.Cmd {
-	item, ok := m.list.SelectedItem().(runItem)
+	if m.table == nil {
+		return nil
+	}
+	rec, ok := m.table.Selected()
 	if !ok {
 		return nil
 	}
-	return action(item.record)
+	return action(rec)
 }
 
-func (m *Model) handleFiltering(msg tea.KeyMsg) tea.Cmd {
+func (m *Model) handleFiltering(msg tea.KeyPressMsg) tea.Cmd {
 	switch {
 	case key.Matches(msg, m.keyMap.Cancel):
 		return m.exitFiltering(false)
@@ -432,14 +600,20 @@ func (m *Model) enterFiltering() tea.Cmd {
 	m.preFilterQuery = m.query
 	m.filterFocus = filterFieldName
 
+	nameW, buildW := 24, 16
+	if m.wWidth > 0 && m.wWidth < 90 {
+		nameW = max(8, min(20, (m.wWidth-36)/2))
+		buildW = max(6, min(12, (m.wWidth-36)/3))
+	}
+
 	m.nameInput = textinput.New()
 	m.nameInput.Placeholder = "partial job name"
-	m.nameInput.SetWidth(24)
+	m.nameInput.SetWidth(nameW)
 	m.nameInput.SetValue(m.query.JobName)
 
 	m.buildInput = textinput.New()
 	m.buildInput.Placeholder = "42 or #42"
-	m.buildInput.SetWidth(16)
+	m.buildInput.SetWidth(buildW)
 	m.buildInput.SetValue(m.query.BuildID)
 
 	m.statusOptions = statusFilterOptions()
@@ -448,6 +622,7 @@ func (m *Model) enterFiltering() tea.Cmd {
 		m.statusCursor = 0
 	}
 
+	m.syncTableSize()
 	return tea.Batch(m.nameInput.Focus(), textinput.Blink)
 }
 
@@ -462,23 +637,26 @@ func (m *Model) exitFiltering(commit bool) tea.Cmd {
 	if !commit {
 		m.query = m.preFilterQuery
 	}
+	m.syncTableSize()
 	return m.reloadQueryPreservingSelection()
 }
 
 func (m *Model) focusNextFilterField() tea.Cmd {
 	m.nameInput.Blur()
 	m.buildInput.Blur()
+	var cmd tea.Cmd
 	switch m.filterFocus {
 	case filterFieldName:
 		m.filterFocus = filterFieldBuild
-		return m.buildInput.Focus()
+		cmd = m.buildInput.Focus()
 	case filterFieldBuild:
 		m.filterFocus = filterFieldStatus
-		return nil
 	default:
 		m.filterFocus = filterFieldName
-		return m.nameInput.Focus()
+		cmd = m.nameInput.Focus()
 	}
+	m.syncTableSize()
+	return cmd
 }
 
 // updateFilterField forwards a keystroke to whichever inline field is
@@ -534,11 +712,8 @@ func (m *Model) cycleSort() tea.Cmd {
 	return m.reloadQueryPreservingSelection()
 }
 
-// toggleDirection flips ascending/descending. This mirrors the whole list
-// around its middle, so a previously-selected run near one end can land at
-// the opposite end — chasing its ID to that new position would jerk the
-// cursor/viewport across the entire list. Leave the current page/cursor
-// position alone instead of preserving selection by ID.
+// toggleDirection flips ascending/descending without chasing the previously
+// selected run's ID across the reversal.
 func (m *Model) toggleDirection() tea.Cmd {
 	if m.query.Direction == store.SortAscending {
 		m.query.Direction = store.SortDescending
@@ -554,13 +729,12 @@ func (m *Model) enterStatusFiltering() tea.Cmd {
 	cmd := m.enterFiltering()
 	m.nameInput.Blur()
 	m.filterFocus = filterFieldStatus
+	m.syncTableSize()
 	return cmd
 }
 
 // statusFilterOptions returns the fixed set of status filter choices: an
-// "All" entry ("") followed by every known Jenkins status. The set of
-// statuses is closed and known ahead of time, so there's no need to query
-// the run store for what's currently present.
+// "All" entry ("") followed by every known Jenkins status.
 func statusFilterOptions() []buildstatus.PipelineStatus {
 	statuses := buildstatus.RunStatuses()
 	options := make([]buildstatus.PipelineStatus, 0, len(statuses)+1)
@@ -568,7 +742,7 @@ func statusFilterOptions() []buildstatus.PipelineStatus {
 	return append(options, statuses...)
 }
 
-func (m *Model) updateStatusField(msg tea.KeyMsg) tea.Cmd {
+func (m *Model) updateStatusField(msg tea.KeyPressMsg) tea.Cmd {
 	if key.Matches(msg, m.keyMap.Up) {
 		m.statusCursor = (m.statusCursor - 1 + len(m.statusOptions)) % len(m.statusOptions)
 	} else if key.Matches(msg, m.keyMap.Down) {
@@ -602,9 +776,7 @@ func (m *Model) openJobInBrowser(record store.RunRecord) tea.Cmd {
 }
 
 // replayRun opens the run's pipeline script in the script view, where it can
-// be edited and re-run. Unlike opening a build, the script view is handed a
-// live job and run rather than fetching them itself, so the row's identifiers
-// have to be resolved before navigating.
+// be edited and re-run.
 func (m *Model) replayRun(record store.RunRecord) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := m.ctx.RequestContext()
@@ -632,17 +804,13 @@ func (m *Model) replayRun(record store.RunRecord) tea.Cmd {
 	}
 }
 
-// openJobOfRun navigates to the job a run belongs to. A run record only ever
-// names a job that was built, so its kind is left unknown and resolved by the
-// router.
+// openJobOfRun navigates to the job a run belongs to.
 func (m *Model) openJobOfRun(record store.RunRecord) tea.Cmd {
 	return buildaction.OpenJobByURL(record.JobURL, record.JobName)
 }
 
-// triggerBuildForRun starts the trigger flow for the run's job, which has to
-// be resolved from its URL before its parameters can be read. The wait shows
-// on the row the user acted on, so nothing covers the list until the trigger
-// dialog can open at its finished size.
+// triggerBuildForRun starts the trigger flow for the run's job, showing the
+// spinner on the row until its parameters arrive.
 func (m *Model) triggerBuildForRun(record store.RunRecord) tea.Cmd {
 	wasAnimating := m.shouldAnimate()
 	m.triggeringID = record.ID
@@ -650,17 +818,12 @@ func (m *Model) triggerBuildForRun(record store.RunRecord) tea.Cmd {
 	if !wasAnimating {
 		cmds = append(cmds, m.spinnerModel.Tick)
 	}
-	m.updateSpinnerFrames()
 	return tea.Batch(cmds...)
 }
 
 // finishTriggerWait clears the row animation once the fetch has answered.
 func (m *Model) finishTriggerWait() {
-	if m.triggeringID == "" {
-		return
-	}
 	m.triggeringID = ""
-	m.updateSpinnerFrames()
 }
 
 // abortRun stops the selected run. My Runs is mostly build history, so a row
@@ -691,13 +854,14 @@ func (m *Model) handleRunsLoaded(msg RunsLoadedMsg) tea.Cmd {
 			Message: fmt.Sprintf("Failed to load runs: %s", msg.Error),
 			Type:    util.NotiError,
 		})
+		m.loaded = true
 	} else {
-		m.runs = msg.Runs
+		m.setRuns(msg.Runs, true)
 	}
 
 	wasAnimating := m.shouldAnimate()
 	m.hasInProgress = m.checkInProgress()
-	cmds := []tea.Cmd{loadNotify, m.buildList()}
+	cmds := []tea.Cmd{loadNotify}
 	// A refresh must not inject an immediate frame into the running tick chain,
 	// including one a pending trigger already started.
 	if m.shouldAnimate() && !wasAnimating {
@@ -721,107 +885,14 @@ func (m *Model) handleRunsQueried(msg RunsQueriedMsg) tea.Cmd {
 		})
 	}
 
-	var selectedID string
-	if msg.PreserveSelection {
-		selectedID = m.selectedRunID()
-	}
-	m.runs = msg.Runs
 	wasAnimating := m.shouldAnimate()
+	m.setRuns(msg.Runs, msg.PreserveSelection)
 	m.hasInProgress = m.checkInProgress()
-	cmd := m.buildList()
-	if msg.PreserveSelection {
-		m.restoreSelection(selectedID)
-	}
 
-	cmds := []tea.Cmd{cmd}
 	if m.shouldAnimate() && !wasAnimating {
-		cmds = append(cmds, m.spinnerModel.Tick)
+		return m.spinnerModel.Tick
 	}
-	return tea.Batch(cmds...)
-}
-
-// selectedRunID returns the currently selected run's ID, or "" if nothing
-// is selected.
-func (m *Model) selectedRunID() string {
-	if m.list == nil {
-		return ""
-	}
-	if item, ok := m.list.SelectedItem().(runItem); ok {
-		return item.record.ID
-	}
-	return ""
-}
-
-// restoreSelection re-selects the run with the given ID after a reload. If
-// it's no longer present, selection falls back to the first row.
-func (m *Model) restoreSelection(id string) {
-	if m.list == nil || id == "" {
-		return
-	}
-	for i, item := range m.list.Items() {
-		if ri, ok := item.(runItem); ok && ri.record.ID == id {
-			m.list.Select(i)
-			return
-		}
-	}
-	m.list.Select(0)
-}
-
-// buildList (re)creates the list rows from m.runs. Filtering is disabled on
-// this list (see SetFilteringEnabled below), so list.SetItems/SetItem always
-// return a nil command in practice; it's still propagated defensively.
-func (m *Model) buildList() tea.Cmd {
-	contentWidth := m.contentWidth()
-	widths := myRunsColumnWidthsFor(contentWidth)
-
-	items := make([]list.Item, len(m.runs))
-	for i, r := range m.runs {
-		items[i] = runItem{record: r}
-	}
-
-	listHeight := len(items)*runItemHeight + 2 + 4
-	listHeight = min(listHeight, max(runItemHeight, m.wHeight-8))
-	if m.list == nil {
-		l := list.New(items, m.listDelegate(widths), contentWidth, listHeight)
-		l.SetShowStatusBar(false)
-		l.SetShowTitle(false)
-		l.SetShowHelp(false)
-		// Filtering goes through the inline filter editor ("/") rather
-		// than the list's own fuzzy filter, so there's only one filtering path.
-		l.SetFilteringEnabled(false)
-		m.list = &l
-		return nil
-	}
-	m.list.SetDelegate(m.listDelegate(widths))
-	if len(items) != len(m.list.Items()) {
-		// The list only takes its height from list.New at creation time;
-		// SetItems alone doesn't resize it. Without this, a filter that
-		// shrinks the row count leaves the viewport "stuck" at that smaller
-		// height even after the row count grows back (e.g. on Reset), so
-		// fewer rows than fit on screen are visible until a window resize
-		// happens to recompute it.
-		m.list.SetSize(contentWidth, listHeight)
-		return m.list.SetItems(items)
-	}
-	// Same rows with updated fields: swap them in place with SetItem rather
-	// than SetItems, so the list's cursor/pagination state isn't recomputed
-	// from scratch on every poll tick.
-	var cmd tea.Cmd
-	for i, item := range items {
-		cmd = m.list.SetItem(i, item)
-	}
-	return cmd
-}
-
-func (m *Model) updateListSize() {
-	if m.list == nil {
-		return
-	}
-	contentWidth := m.contentWidth()
-	m.list.SetDelegate(m.listDelegate(myRunsColumnWidthsFor(contentWidth)))
-	listHeight := len(m.list.Items())*runItemHeight + 2 + 4
-	listHeight = min(listHeight, max(runItemHeight, m.wHeight-8))
-	m.list.SetSize(contentWidth, listHeight)
+	return nil
 }
 
 // hasActiveFilter reports whether the query differs from the no-filter,
@@ -830,9 +901,8 @@ func (m *Model) hasActiveFilter() bool {
 	return m.query != defaultRunQuery()
 }
 
-// renderFilterSummary renders the "Name: x | Status: y | Order: z ↓" line
-// shown above the table when a filter or non-default order is active, and ""
-// otherwise.
+// renderFilterSummary renders the "Name: x | Status: y | Order: z ↓" summary
+// when a filter or non-default order is active, and "" otherwise.
 func (m *Model) renderFilterSummary(t *styles.Theme, contentWidth int) string {
 	if !m.hasActiveFilter() {
 		return ""
@@ -853,13 +923,13 @@ func (m *Model) renderFilterSummary(t *styles.Theme, contentWidth int) string {
 	return t.S().Base.Foreground(t.SubtleText).Render(summary)
 }
 
-// renderFilterEditor renders the inline name/build/status controls shown in
-// place of the summary line while the "/" editor is open.
-func (m *Model) renderFilterEditor(t *styles.Theme) string {
+// renderFilterEditor renders the inline name/build/status controls inside the
+// framed filter panel while the "/" editor is open.
+func (m *Model) renderFilterEditor(t *styles.Theme, innerW, innerH int) string {
 	base := t.S().Base
 	focusMark := func(focused bool) string {
 		if focused {
-			return base.Foreground(t.Primary).Render("▶ ")
+			return base.Foreground(t.StageFocusedBorder).Bold(true).Render("▸ ")
 		}
 		return "  "
 	}
@@ -870,7 +940,7 @@ func (m *Model) renderFilterEditor(t *styles.Theme) string {
 	}
 	statusStyle := base
 	if m.filterFocus == filterFieldStatus {
-		statusStyle = statusStyle.Foreground(t.Primary).Bold(true)
+		statusStyle = statusStyle.Foreground(t.StageFocusedBorder).Bold(true)
 	}
 
 	row := lipgloss.JoinHorizontal(lipgloss.Left,
@@ -878,14 +948,22 @@ func (m *Model) renderFilterEditor(t *styles.Theme) string {
 		"  ", focusMark(m.filterFocus == filterFieldBuild), base.Bold(true).Render("Build: "), m.buildInput.View(),
 		"  ", focusMark(m.filterFocus == filterFieldStatus), base.Bold(true).Render("Status: "), statusStyle.Render(status),
 	)
-	if m.filterFocus != filterFieldStatus {
+	if m.filterFocus != filterFieldStatus || innerH <= 2 {
 		return row
 	}
 
-	// The dropdown belongs to the same editor row and appears directly below
-	// it only while Status has focus.
-	options := make([]string, 0, len(m.statusOptions))
-	for i, option := range m.statusOptions {
+	div := base.Foreground(t.FaintBorder).Render(strings.Repeat("─", innerW))
+	maxOpts := innerH - 2
+	start := 0
+	if len(m.statusOptions) > maxOpts {
+		start = max(0, min(m.statusCursor-maxOpts/2, len(m.statusOptions)-maxOpts))
+	}
+	end := min(len(m.statusOptions), start+maxOpts)
+
+	lines := make([]string, 0, 2+(end-start))
+	lines = append(lines, row, div)
+	for i := start; i < end; i++ {
+		option := m.statusOptions[i]
 		label := "All"
 		if option != "" {
 			label = option.Label()
@@ -893,27 +971,12 @@ func (m *Model) renderFilterEditor(t *styles.Theme) string {
 		marker := "  "
 		style := base
 		if i == m.statusCursor {
-			marker = "▶ "
-			style = style.Foreground(t.Primary).Bold(true)
+			marker = base.Foreground(t.StageFocusedBorder).Bold(true).Render("▸ ")
+			style = style.Foreground(t.FgBase).Bold(true)
 		}
-		options = append(options, marker+style.Render(label))
+		lines = append(lines, marker+style.Render(label))
 	}
-	dropdown := base.Border(lipgloss.RoundedBorder()).BorderForeground(t.Border).
-		Padding(0, 1).Render(lipgloss.JoinVertical(lipgloss.Left, options...))
-	return lipgloss.JoinVertical(lipgloss.Left, row, dropdown)
-}
-
-// renderListBody renders the run list, or a clear empty-state message when
-// the active query returns no rows.
-func (m *Model) renderListBody(t *styles.Theme) string {
-	if len(m.runs) == 0 {
-		msg := "No runs yet"
-		if m.hasActiveFilter() {
-			msg = "No runs match the current filter"
-		}
-		return t.S().Base.Foreground(t.SubtleText).Padding(1, 0).Render(msg)
-	}
-	return m.list.View()
+	return strings.Join(lines, "\n")
 }
 
 func sortFieldLabel(f store.RunSortField) string {
@@ -934,26 +997,8 @@ func directionArrow(d store.SortDirection) string {
 	return "↓"
 }
 
-func (m *Model) renderHeader(widths myRunsColumnWidths) string {
-	t := styles.GetTheme()
-	labelStyle := t.S().Base.
-		Foreground(t.SubtleText).
-		Bold(true)
-
-	cells := widths.renderCells(labelStyle, "JOB", "BUILD", "STATUS", "STARTED", "DURATION")
-	// PaddingLeft(1) matches the 1-char left border that HiddenBorder/RoundedBorder adds to each item row
-	return t.S().Base.PaddingLeft(1).Render(lipgloss.JoinHorizontal(lipgloss.Left, cells...))
-}
-
-// PollRunsChanged reloads the active query after the poller commits observation changes.
-func (m *Model) PollRunsChanged() tea.Cmd {
-	return m.reloadQueryPreservingSelection()
-}
-
 func (m *Model) handleWindowSizeMsg(msg tea.WindowSizeMsg) tea.Cmd {
-	m.wWidth = msg.Width
-	m.wHeight = msg.Height
-	m.updateListSize()
+	m.setSize(msg.Width, msg.Height)
 	return nil
 }
 
@@ -970,209 +1015,5 @@ func (m *Model) handleSpinnerTick(msg spinner.TickMsg) tea.Cmd {
 	}
 	var cmd tea.Cmd
 	m.spinnerModel, cmd = m.spinnerModel.Update(msg)
-	m.updateSpinnerFrames()
 	return cmd
-}
-
-func (m *Model) updateList(msg tea.Msg) tea.Cmd {
-	if m.list == nil {
-		return nil
-	}
-	ll, cmd := m.list.Update(msg)
-	m.list = &ll
-	return cmd
-}
-
-const (
-	runItemHeight      = 3
-	runItemBorderWidth = 2
-	listHPad           = 2
-)
-
-type myRunsColumnWidths struct {
-	job, build, status, started, duration int
-	statusFirst                           bool
-}
-
-func myRunsColumnWidthsFor(contentWidth int) myRunsColumnWidths {
-	available := max(1, contentWidth-runItemBorderWidth)
-	if available < 28 {
-		status := min(2, available)
-		return myRunsColumnWidths{status: status, job: max(0, available-status), statusFirst: true}
-	}
-	if available < 44 {
-		status := 2
-		build := min(6, max(0, available-status-8))
-		return myRunsColumnWidths{status: status, build: build, job: max(0, available-status-build), statusFirst: true}
-	}
-	// Column widths include a 1-cell gutter. Wide layouts reserve enough status
-	// space for the longest friendly label ("Waiting for approval"); narrower
-	// layouts truncate labels before allowing rows to wrap.
-	if available < 60 {
-		build, status, started := 6, 10, 17
-		return myRunsColumnWidths{job: max(1, available-build-status-started), build: build, status: status, started: started}
-	}
-	if available < 80 {
-		build, status, started, duration := 8, 15, 17, 9
-		return myRunsColumnWidths{job: max(1, available-build-status-started-duration), build: build, status: status, started: started, duration: duration}
-	}
-
-	build, status, started, duration := 10, 22, 18, 12
-	return myRunsColumnWidths{job: max(1, available-build-status-started-duration), build: build, status: status, started: started, duration: duration}
-}
-
-func (w myRunsColumnWidths) rowWidth() int {
-	return w.job + w.build + w.status + w.started + w.duration
-}
-
-func (w myRunsColumnWidths) renderCells(style lipgloss.Style, job, build, status, started, duration string) []string {
-	render := func(width int, value string) string {
-		if width <= 0 {
-			return ""
-		}
-		// Clamp every cell to one line with a 1-cell gutter: a value that
-		// filled or exceeded its column would touch the next column or wrap
-		// the row, breaking the fixed item height of the list.
-		value = ansi.Truncate(value, max(0, width-1), "…")
-		return style.Width(width).Render(value)
-	}
-
-	cells := make([]string, 0, 5)
-	if w.statusFirst {
-		cells = append(cells, render(w.status, status), render(w.job, job), render(w.build, build))
-	} else {
-		cells = append(cells, render(w.job, job), render(w.build, build), render(w.status, status))
-	}
-	cells = append(cells, render(w.started, started), render(w.duration, duration))
-	return cells
-}
-
-// runItem implements list.Item and holds only the immutable row data. Layout
-// and animation state live on runItemDelegate, so rows never need to be
-// re-set for a resize or a spinner frame.
-type runItem struct {
-	record store.RunRecord
-}
-
-// FilterValue satisfies list.Item. It's vestigial: the list's own fuzzy
-// filter is disabled (filtering goes through the inline "/" editor instead),
-// so this value is never read by anything.
-func (i runItem) FilterValue() string {
-	return i.record.JobName
-}
-
-// runItemDelegate implements list.ItemDelegate and carries the render state
-// shared by every row: column widths and the current spinner frame.
-type runItemDelegate struct {
-	widths       myRunsColumnWidths
-	spinnerFrame string
-	// triggeringID is the row resolving a job for a trigger, which animates
-	// regardless of the status its own run finished in.
-	triggeringID string
-}
-
-func (d runItemDelegate) Height() int  { return runItemHeight }
-func (d runItemDelegate) Spacing() int { return 0 }
-
-func (d runItemDelegate) Update(msg tea.Msg, m *list.Model) tea.Cmd {
-	return nil
-}
-
-func (d runItemDelegate) Render(w io.Writer, m list.Model, index int, item list.Item) {
-	ri, ok := item.(runItem)
-	if !ok {
-		return
-	}
-
-	t := styles.GetTheme()
-	isSelected := m.Index() == index
-
-	widths := d.widths
-
-	jobName := truncateRunCell(ri.record.JobName, widths.job)
-	statusIcon := renderStatusIcon(ri.record.Status)
-	startTime := ""
-	if ri.record.StartTime > 0 {
-		startTime = util.FormatStartTime(ri.record.StartTime)
-	}
-	duration := ""
-	if ri.record.Duration > 0 {
-		duration = util.FormatDuration(ri.record.Duration)
-	}
-
-	// Show spinner animation for statuses that represent live progress, and for
-	// a row whose trigger is still waiting on the job's parameters.
-	triggering := d.spinnerFrame != "" && d.triggeringID != "" && ri.record.ID == d.triggeringID
-	spinning := triggering || (d.spinnerFrame != "" && ri.record.Status.ShouldAnimate(ri.record.EndTime))
-	label := ri.record.Status.Label()
-	if triggering {
-		label = "Triggering"
-	}
-	statusText := statusIcon + " " + label
-	if spinning {
-		statusText = d.spinnerFrame + " " + label
-	}
-	if widths.status <= 2 {
-		statusText = statusIcon
-		if spinning {
-			// Spinner frames carry a trailing space ("⣾ "); drop it so the
-			// glyph survives the 1-cell truncation of the icon-only column.
-			statusText = strings.TrimRight(d.spinnerFrame, " ")
-		}
-	}
-
-	base := t.S().Base
-	lineContent := lipgloss.JoinHorizontal(lipgloss.Left,
-		widths.renderCells(base, jobName, "#"+ri.record.BuildID, statusText, startTime, duration)...,
-	)
-
-	rowStyle := base
-	rowWidth := widths.rowWidth()
-
-	var content string
-	if isSelected {
-		content = rowStyle.
-			Width(rowWidth).
-			BorderForeground(t.Primary).
-			Border(lipgloss.RoundedBorder()).
-			Foreground(t.Primary).
-			Render(lineContent)
-	} else {
-		content = rowStyle.
-			Width(rowWidth).
-			Border(lipgloss.HiddenBorder()).
-			Render(lineContent)
-	}
-
-	fmt.Fprint(w, content)
-}
-
-func truncateRunCell(value string, width int) string {
-	if width <= 0 {
-		return ""
-	}
-	if lipgloss.Width(value) <= width {
-		return value
-	}
-	if width <= 3 {
-		return string([]rune(value)[:min(width, len([]rune(value)))])
-	}
-	return util.TurncateString(value, width-1)
-}
-
-func renderStatusIcon(status buildstatus.PipelineStatus) string {
-	t := styles.GetTheme()
-	switch status.Outcome() {
-	case buildstatus.OutcomeSuccess:
-		return t.S().StyledIcons.Success
-	case buildstatus.OutcomeFailure:
-		return t.S().StyledIcons.Failure
-	case buildstatus.OutcomeAborted, buildstatus.OutcomeNotBuilt:
-		return t.S().StyledIcons.NotBuilt
-	default:
-		if status.IsActive(0) {
-			return t.S().StyledIcons.Pending
-		}
-		return t.S().StyledIcons.NotBuilt
-	}
 }

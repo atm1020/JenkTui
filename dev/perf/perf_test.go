@@ -181,6 +181,7 @@ func TestFocusModelViewMatchesFolderView(t *testing.T) {
 	for _, fn := range []string{
 		"github.com/atm1020/jenktui/src/ui/components/folder.Model.View",
 		"github.com/atm1020/jenktui/src/ui/components/folder.(*Model).View",
+		"github.com/atm1020/jenktui/src/ui/components/myruns.(*Model).View",
 		"github.com/atm1020/jenktui/src/ui/components/job.(*Model).View",
 		"github.com/atm1020/jenktui/src/ui/components/build.(*Model).View",
 		"github.com/atm1020/jenktui/src/ui/components/dialogs/serversetup.(*Dialog).View",
@@ -325,6 +326,16 @@ func TestFolderWorkloadRegistration(t *testing.T) {
 	}
 	if o.page.pkg != "./src/ui/components/folder" || o.page.benchmark != "BenchmarkFolderScrollFrame" || o.page.profileTest != "TestFolderScrollProfile" {
 		t.Fatalf("wrong folder workload: %+v", o.page)
+	}
+}
+
+func TestMyRunsWorkloadRegistration(t *testing.T) {
+	o := measureOpts{pageName: "myruns", rounds: 1, benchCount: 1, duration: 1e9}
+	if err := o.validate(); err != nil {
+		t.Fatal(err)
+	}
+	if o.page.pkg != "./src/ui/components/myruns" || o.page.benchmark != "BenchmarkMyRunsScrollFrame" || o.page.profileTest != "TestMyRunsScrollProfile" {
+		t.Fatalf("wrong myruns workload: %+v", o.page)
 	}
 }
 

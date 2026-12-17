@@ -26,6 +26,7 @@ go run ./dev/perf compare job-113 my-change --json         # any two captures
 go run ./dev/perf ab my-change --base HEAD --page build    # build-page workload instead of the job page
 go run ./dev/perf capture error-dialog --page error        # HTML error dialog resize workload
 go run ./dev/perf ab my-change --base HEAD --page folder   # folder listing scroll workload
+go run ./dev/perf ab my-change --base HEAD --page myruns   # My Runs listing scroll workload
 go run ./dev/perf list
 ```
 
@@ -67,6 +68,22 @@ Reference (2026-12-13, table redesign vs `16a1744` + workload, 5 rounds):
 `bench_ns_per_op` 7.46 ms → 4.74 ms (−36.4%, ranges-separate),
 `bench_allocs_per_op` 27551 → 7587, `terminal_bytes_per_second`
 33.5 KB → 17.9 KB.
+
+`--page myruns` measures `myruns-scroll-v1`: a 160×50 My Runs page listing
+200 runs (including live in-progress runs), the cursor stepping down one row
+every 50 ms and jumping back to the top after the last row.
+`BenchmarkMyRunsScrollFrame` measures one step's Update/View pair;
+`TestMyRunsScrollProfile` uses the shared harness, and
+`TestMyRunsScrollProfileChangesVisibleFrame` guards that each step changes the
+screen. The workload only drives the page's message API, so the same
+`src/ui/components/myruns/profile_test.go` also runs against My Runs pages
+that predate it via `git commit-tree` on top of the base ref.
+
+Reference (2026-12-20, framed summary + table redesign vs `55527be` + workload,
+5 rounds, `myruns-redesign`): `bench_ns_per_op` 6.37 ms → 2.40 ms (−62.4%,
+ranges-separate), `bench_allocs_per_op` 23409 → 3083 (−86.8%, ranges-separate),
+`cpu_model_view_ms` 1620 → 690 ms (−57.4%, ranges-separate),
+`terminal_bytes_per_second` 31.0 KB → 24.7 KB (−20.3%, ranges-separate).
 
 Each round runs:
 

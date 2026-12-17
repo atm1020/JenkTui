@@ -194,6 +194,12 @@ active dialogs and text-input modes can intercept global keys):
 - **Folder:** `j`/`k` move, `g`/`G` top/bottom, `pgup`/`pgdown` (or `h`/`l`)
   page, `enter` open child, `F` favorite the folder itself, `/` filter by name
   (`key_map.folder.search`; `esc` clears)
+- **My Runs:** `j`/`k` move, `g`/`G` top/bottom, `pgup`/`pgdown` (or `h`/`l`)
+  page, `enter` open build, `ctrl+j` open job, `L` log, `r` replay, `ctrl+b`
+  trigger, `x` cancel, `d` delete, `o`/`O` open build/job in browser, `/` open
+  inline Name/Build/Status filter editor (`tab` next field, `enter` apply, `esc`
+  cancel), `t` focus Status filter, `s`/`S` cycle sort field/direction, `R`
+  reset filter
 
 The home view has **no job list**. The way into jobs and folders is global
 search (`C-p`) or Favorites/My Runs.

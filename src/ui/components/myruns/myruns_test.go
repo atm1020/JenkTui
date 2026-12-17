@@ -21,7 +21,6 @@ import (
 	"charm.land/bubbles/v2/cursor"
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/atm1020/gojenkins"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -35,171 +34,220 @@ func (t *requestRecordingTransport) RoundTrip(*http.Request) (*http.Response, er
 	return nil, fmt.Errorf("unexpected Jenkins request before navigation")
 }
 
-// Worst-case cell contents seen in real runs: a spinner frame is 2 cells wide,
-// "Waiting for approval" is the longest label, and a >999min build produces an
-// 11-cell duration, and the start time is always 16 cells.
-var rowLayoutContents = []struct {
-	name     string
-	job      string
-	build    string
-	status   string
-	started  string
-	duration string
-}{
-	{
-		name:     "in-progress run with spinner frame",
-		job:      "Ops > Monitoring > long-running-scan",
-		build:    "#25",
-		status:   "⣾  In progress",
-		started:  "2026-07-05 10:51",
-		duration: "3min 52s",
-	},
-	{
-		name:     "failed run with long duration",
-		job:      "Ops > Monitoring > long-running-scan",
-		build:    "#24",
-		status:   renderStatusIcon("FAILED") + " Failed",
-		started:  "2026-07-05 00:17",
-		duration: "1473min 43s",
-	},
-	{
-		name:     "longest status",
-		job:      "a-very-long-folder-name > and-a-very-long-job-name-that-truncates",
-		build:    "#123456",
-		status:   renderStatusIcon("PAUSED_PENDING_INPUT") + " Waiting for approval",
-		started:  "2026-07-05 00:17",
-		duration: "12s",
-	},
+// Spinner ticks and poll-driven reloads must not corrupt the table's item
+// count or lose the current selection.
+func TestSpinnerTickAndPollRebuildPreserveItemsAndSelection(t *testing.T) {
+	m := newTestModel(t, store.New(t.TempDir()))
+	m.setRuns([]store.RunRecord{
+		{ID: "a#1", JobName: "alpha-job", BuildID: "1", Status: "IN_PROGRESS"},
+		{ID: "b#2", JobName: "beta-job", BuildID: "2", Status: "SUCCESS"},
+	}, true)
+	m.hasInProgress = true
+	m.table.SelectIndex(1)
+
+	_, cmd := m.Update(spinner.TickMsg{})
+	drainCmds(t, m, cmd)
+	if got := len(m.table.Items()); got != 2 {
+		t.Errorf("after spinner tick: len(items) = %d, want 2", got)
+	}
+	if rec, ok := m.table.Selected(); !ok || rec.ID != "b#2" {
+		t.Errorf("spinner tick moved selection: got %+v, want b#2 still selected", rec)
+	}
+
+	// Poll snapshots refresh rows in place; selection must follow the same ID.
+	m.setRuns([]store.RunRecord{
+		{ID: "a#1", JobName: "alpha-job", BuildID: "1", Status: "SUCCESS"},
+		{ID: "b#2", JobName: "beta-job", BuildID: "2", Status: "SUCCESS"},
+	}, true)
+	if rec, ok := m.table.Selected(); !ok || rec.ID != "b#2" {
+		t.Errorf("poll rebuild moved selection: got %+v, want b#2 still selected", rec)
+	}
+	if got := m.table.Items()[0].Status; got != "SUCCESS" {
+		t.Errorf("row not refreshed after poll rebuild: got %q", got)
+	}
 }
 
-// Rows must never wrap or let adjacent columns touch, no matter how wide the
-// content is: a wrapped cell breaks the fixed item height of the list and
-// bleeds into the next row, and a full cell joins status and date text.
-func TestMyRunsRowLayout(t *testing.T) {
-	base := styles.GetTheme().S().Base
+// TestView_FillsTheWindowExactly checks that the framed summary, optional
+// filter panel, and framed runs table always add up to exact window dimensions.
+func TestView_FillsTheWindowExactly(t *testing.T) {
+	runs := make([]store.RunRecord, 30)
+	for i := range runs {
+		runs[i] = store.RunRecord{
+			ID:        fmt.Sprintf("job#%d", i),
+			JobName:   fmt.Sprintf("Ops > Monitoring > a-very-long-pipeline-name-%d", i),
+			BuildID:   fmt.Sprintf("%d", i+100),
+			Status:    "SUCCESS",
+			StartTime: 1_750_000_000_000,
+			Duration:  (12*60 + 34) * 1000,
+		}
+	}
+	runs[0].Status = "IN_PROGRESS"
 
-	// Cover every breakpoint of myRunsColumnWidthsFor, including its edges.
-	contentWidths := []int{20, 29, 40, 46, 55, 62, 76, 82, 120, 200}
+	sizes := [][2]int{
+		{200, 40},
+		{120, 30},
+		{80, 24},
+		{40, 12},
+		{10, 12},
+		{6, 12},
+		{4, 12},
+		{40, 10},
+		{40, 9},
+		{40, 8},
+		{40, 7},
+		{40, 6},
+		{40, 4},
+		{40, 3},
+		{10, 6},
+		{4, 4},
+		{3, 2},
+	}
+	for _, size := range sizes {
+		t.Run(fmt.Sprintf("%dx%d", size[0], size[1]), func(t *testing.T) {
+			m := modelForFiltering(t, store.New(t.TempDir()))
+			m.setSize(size[0], size[1])
 
-	for _, tt := range rowLayoutContents {
-		t.Run(tt.name, func(t *testing.T) {
-			for _, contentWidth := range contentWidths {
-				widths := myRunsColumnWidthsFor(contentWidth)
-				cells := widths.renderCells(base, tt.job, tt.build, tt.status, tt.started, tt.duration)
+			// Loading state before runs arrive.
+			m.loaded = false
+			assertExactDimensions(t, m.View(), size[0], size[1], "loading")
 
-				line := lipgloss.JoinHorizontal(lipgloss.Left, cells...)
-				if got := lipgloss.Height(line); got != 1 {
-					t.Errorf("contentWidth=%d: row wrapped to %d lines:\n%s", contentWidth, got, line)
-				}
-				if got, want := lipgloss.Width(line), widths.rowWidth(); got != want {
-					t.Errorf("contentWidth=%d: row width = %d, want %d", contentWidth, got, want)
-				}
+			m.setRuns(runs, true)
+			m.hasInProgress = true
+			m.table.SelectIndex(2)
+			assertExactDimensions(t, m.View(), size[0], size[1], "default")
 
-				// Every column except the last must keep at least one blank
-				// cell as a gutter so neighbouring columns never touch.
-				for i, cell := range cells[:len(cells)-1] {
-					if lipgloss.Width(cell) < 2 {
-						continue
-					}
-					visible := strings.TrimRight(ansi.Strip(cell), " ")
-					if lipgloss.Width(visible) >= lipgloss.Width(cell) {
-						t.Errorf("contentWidth=%d cell[%d]: content %q fills the column, no gutter before next column",
-							contentWidth, i, visible)
-					}
-				}
-			}
+			// With inline filter open on Name, Build, and Status dropdown.
+			_, _ = m.Update(tea.KeyPressMsg{Code: '/', Text: "/"})
+			assertExactDimensions(t, m.View(), size[0], size[1], "filtering-name")
+
+			_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+			assertExactDimensions(t, m.View(), size[0], size[1], "filtering-build")
+
+			_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+			assertExactDimensions(t, m.View(), size[0], size[1], "filtering-status")
+
+			// Exit filtering with an active filter applied (non-empty and empty).
+			m.query.JobName = "ops"
+			_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+			assertExactDimensions(t, m.View(), size[0], size[1], "filtered-active")
+
+			m.setRuns(nil, true)
+			assertExactDimensions(t, m.View(), size[0], size[1], "filtered-empty")
 		})
 	}
 }
 
-// The common wide-terminal contents must fit their columns untruncated.
-func TestMyRunsWideColumnsFitCommonContent(t *testing.T) {
-	widths := myRunsColumnWidthsFor(120)
-
-	for name, tc := range map[string]struct {
-		value string
-		width int
-	}{
-		"spinner in-progress status": {"⣾  In progress", widths.status},
-		"longest status":             {renderStatusIcon("PAUSED_PENDING_INPUT") + " Waiting for approval", widths.status},
-		"start time":                 {"2026-07-05 10:51", widths.started},
-		"long duration":              {"1473min 43s", widths.duration},
-	} {
-		if lipgloss.Width(tc.value) > tc.width-1 {
-			t.Errorf("%s: content width %d does not fit column width %d with a 1-cell gutter",
-				name, lipgloss.Width(tc.value), tc.width)
+func assertExactDimensions(t *testing.T, view string, wantW, wantH int, label string) {
+	t.Helper()
+	lines := strings.Split(view, "\n")
+	if len(lines) != wantH {
+		t.Errorf("%s: view has %d lines, want %d:\n%s", label, len(lines), wantH, ansi.Strip(view))
+	}
+	for i, line := range lines {
+		if w := ansi.StringWidth(line); w != wantW {
+			t.Errorf("%s: line %d is %d cells wide, want %d: %q", label, i, w, wantW, ansi.Strip(line))
 		}
 	}
 }
 
-// Filtering is now dialog-driven (SetFilteringEnabled(false)), so the list's
-// own fuzzy filter can no longer be entered via user interaction. What still
-// matters is that spinner ticks and poll-driven rebuilds don't corrupt the
-// list's item count or lose the current selection.
-func TestSpinnerTickAndPollRebuildPreserveItemsAndSelection(t *testing.T) {
-	m := &Model{
-		wWidth:       120,
-		wHeight:      40,
-		spinnerModel: spinner.New(),
-		runs: []store.RunRecord{
-			{ID: "a#1", JobName: "alpha-job", BuildID: "1", Status: "IN_PROGRESS"},
-			{ID: "b#2", JobName: "beta-job", BuildID: "2", Status: "SUCCESS"},
-		},
-		hasInProgress: true,
-	}
-	m.buildList()
-	m.list.Select(1)
-
-	_, cmd := m.Update(spinner.TickMsg{})
-	drainCmds(t, m, cmd)
-	if got := len(m.list.Items()); got != 2 {
-		t.Errorf("after spinner tick: len(items) = %d, want 2", got)
-	}
-	if ri, ok := m.list.SelectedItem().(runItem); !ok || ri.record.ID != "b#2" {
-		t.Errorf("spinner tick moved selection: got %+v, want b#2 still selected", m.list.SelectedItem())
+func TestView_SmallPanePrioritizesActiveContent(t *testing.T) {
+	runs := []store.RunRecord{
+		{ID: "a#1", JobName: "alpha", BuildID: "1", Status: "SUCCESS"},
+		{ID: "b#2", JobName: "beta", BuildID: "2", Status: "FAILED"},
 	}
 
-	// Poll snapshots rebuild the same rows with fresh status/timing via
-	// SetItem; that must not disturb selection either.
-	m.runs[0].Status = "SUCCESS"
-	cmd = m.buildList()
-	drainCmds(t, m, cmd)
-	if ri, ok := m.list.SelectedItem().(runItem); !ok || ri.record.ID != "b#2" {
-		t.Errorf("poll rebuild moved selection: got %+v, want b#2 still selected", m.list.SelectedItem())
+	m := modelForFiltering(t, store.New(t.TempDir()))
+	m.setSize(40, 6)
+	m.setRuns(runs, true)
+
+	// At 40x6 without filtering, summary drops so the runs table fits cleanly.
+	normal := ansi.Strip(m.View())
+	if !strings.Contains(normal, "runs") || !strings.Contains(normal, "alpha") {
+		t.Errorf("40x6 normal view missing runs table:\n%s", normal)
 	}
-	if ri, ok := m.list.Items()[0].(runItem); !ok || ri.record.Status != "SUCCESS" {
-		t.Errorf("row not refreshed after poll rebuild: got %+v", m.list.Items()[0])
+
+	// At 40x6 while filtering, the filter editor takes the pane (and shows
+	// status options when Status is focused).
+	_, _ = m.Update(tea.KeyPressMsg{Code: '/', Text: "/"})
+	filteringName := ansi.Strip(m.View())
+	if !strings.Contains(filteringName, "filter") || !strings.Contains(filteringName, "Name:") {
+		t.Errorf("40x6 filter view missing editor controls:\n%s", filteringName)
+	}
+	_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	filteringStatus := ansi.Strip(m.View())
+	if !strings.Contains(filteringStatus, "All") {
+		t.Errorf("40x6 status filter view missing status dropdown options:\n%s", filteringStatus)
+	}
+
+	// At 40x7 while filtering, summary drops so both filter and table stay visible.
+	m.setSize(40, 7)
+	_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab}) // back to Name
+	both := ansi.Strip(m.View())
+	if !strings.Contains(both, "filter") || !strings.Contains(both, "runs") {
+		t.Errorf("40x7 filter view should show both filter and runs:\n%s", both)
 	}
 }
 
-// A filter that shrinks the row count must not leave the list "stuck" at
-// that smaller viewport height once the row count grows back (e.g. Reset
-// restoring the full, unfiltered list).
-func TestBuildList_ResizesWhenItemCountGrowsBackAfterShrinking(t *testing.T) {
-	m := &Model{
-		wWidth:       120,
-		wHeight:      100,
-		spinnerModel: spinner.New(),
-	}
-	full := make([]store.RunRecord, 10)
-	for i := range full {
-		full[i] = store.RunRecord{ID: fmt.Sprintf("a#%d", i), JobName: "job", BuildID: fmt.Sprintf("%d", i), Status: "SUCCESS"}
-	}
+func TestView_SeparatesRunRowsWithHorizontalRules(t *testing.T) {
+	m := newTestModel(t, store.New(t.TempDir()))
+	m.setSize(80, 20)
+	m.setRuns([]store.RunRecord{
+		{ID: "a#1", JobName: "alpha", BuildID: "1", Status: "SUCCESS"},
+		{ID: "b#2", JobName: "beta", BuildID: "2", Status: "FAILED"},
+		{ID: "c#3", JobName: "gamma", BuildID: "3", Status: "IN_PROGRESS"},
+	}, true)
 
-	m.runs = full
-	m.buildList()
-	fullHeight := m.list.Height()
-
-	m.runs = full[:2]
-	m.buildList()
-	if shrunk := m.list.Height(); shrunk >= fullHeight {
-		t.Fatalf("precondition: shrunk height (%d) should be less than full height (%d)", shrunk, fullHeight)
+	lines := strings.Split(ansi.Strip(m.View()), "\n")
+	rule := "│" + strings.Repeat("─", 78) + "│"
+	divCount := 0
+	for _, l := range lines {
+		if l == rule {
+			divCount++
+		}
 	}
+	// 1 header divider + 2 row separators between 3 runs.
+	if divCount != 3 {
+		t.Fatalf("myruns view has %d horizontal dividers, want 3 (1 header + 2 between rows):\n%s",
+			divCount, strings.Join(lines, "\n"))
+	}
+}
 
-	m.runs = full
-	m.buildList()
-	if got := m.list.Height(); got != fullHeight {
-		t.Errorf("after growing back to the original row count: list height = %d, want %d restored", got, fullHeight)
+func TestView_SummaryShowsBreakdownAndCount(t *testing.T) {
+	m := newTestModel(t, store.New(t.TempDir()))
+	m.setRuns([]store.RunRecord{
+		{ID: "a#1", JobName: "alpha", BuildID: "1", Status: "IN_PROGRESS"},
+		{ID: "b#2", JobName: "beta", BuildID: "2", Status: "SUCCESS"},
+		{ID: "c#3", JobName: "gamma", BuildID: "3", Status: "FAILED"},
+	}, true)
+
+	view := ansi.Strip(m.View())
+	for _, want := range []string{"My Runs", "3 runs", "1 in progress", "1 passed", "1 failed", "1/3"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("view missing %q:\n%s", want, view)
+		}
+	}
+}
+
+func TestTableNavigation_JumpAndMoveKeys(t *testing.T) {
+	m := modelForFiltering(t, store.New(t.TempDir()))
+	runs := make([]store.RunRecord, 10)
+	for i := range runs {
+		runs[i] = store.RunRecord{ID: fmt.Sprintf("a#%d", i), JobName: "job", BuildID: fmt.Sprintf("%d", i), Status: "SUCCESS"}
+	}
+	m.setRuns(runs, true)
+
+	_, _ = m.Update(tea.KeyPressMsg{Code: 'G', Text: "G"})
+	if rec, ok := m.table.Selected(); !ok || rec.ID != "a#9" {
+		t.Fatalf("G selected %+v, want a#9", rec)
+	}
+	_, _ = m.Update(tea.KeyPressMsg{Code: 'g', Text: "g"})
+	if rec, ok := m.table.Selected(); !ok || rec.ID != "a#0" {
+		t.Fatalf("g selected %+v, want a#0", rec)
+	}
+	_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	if rec, ok := m.table.Selected(); !ok || rec.ID != "a#1" {
+		t.Fatalf("down selected %+v, want a#1", rec)
 	}
 }
 
@@ -225,12 +273,8 @@ func TestLogsKeyNavigatesWithoutJenkinsRequests(t *testing.T) {
 	record := store.RunRecord{
 		ID: "http://jenkins/job/demo/#42", JobURL: "http://jenkins/job/demo/", BuildID: "42",
 	}
-	model := &Model{
-		ctx:    &context.ProgramContext{Config: cfg, Jenkins: jenkins},
-		wWidth: 120, wHeight: 40, keyMap: UserKeyMap(cfg.KeyMapConfig.MyRuns),
-		runs: []store.RunRecord{record}, spinnerModel: spinner.New(),
-	}
-	_ = model.buildList()
+	model := NewModel(&context.ProgramContext{Config: cfg, Jenkins: jenkins}, 120, 40)
+	model.setRuns([]store.RunRecord{record}, true)
 
 	_, cmd := model.Update(tea.KeyPressMsg{Code: 'L', Text: "L"})
 	if cmd == nil {
@@ -251,11 +295,8 @@ func TestMyRunsOpenActionsUseSharedDefaultKeys(t *testing.T) {
 		ID: "http://jenkins/job/demo/#42", JobName: "demo",
 		JobURL: "http://jenkins/job/demo/", BuildID: "42",
 	}
-	model := &Model{
-		ctx: &context.ProgramContext{Config: cfg}, wWidth: 120, wHeight: 40,
-		keyMap: UserKeyMap(cfg.KeyMapConfig.MyRuns), runs: []store.RunRecord{record}, spinnerModel: spinner.New(),
-	}
-	_ = model.buildList()
+	model := NewModel(&context.ProgramContext{Config: cfg}, 120, 40)
+	model.setRuns([]store.RunRecord{record}, true)
 
 	tests := []struct {
 		name string
@@ -297,19 +338,13 @@ func TestMyRunsOpenActionsUseSharedDefaultKeys(t *testing.T) {
 
 func newTestModel(t *testing.T, runStore *store.Store) *Model {
 	t.Helper()
-	return &Model{
-		ctx:          &context.ProgramContext{RunStore: runStore, Config: &context.Config{}},
-		wWidth:       120,
-		wHeight:      40,
-		spinnerModel: spinner.New(),
-		query:        defaultRunQuery(),
-	}
+	cfg := config.GetDefaultConfig()
+	return NewModel(&context.ProgramContext{RunStore: runStore, Config: cfg}, 120, 40)
 }
 
 func TestMyRunsViewUsesFriendlyStatusLabels(t *testing.T) {
 	m := newTestModel(t, store.New(t.TempDir()))
-	m.runs = []store.RunRecord{{ID: "a#1", JobName: "job", BuildID: "1", Status: "IN_PROGRESS"}}
-	m.buildList()
+	m.setRuns([]store.RunRecord{{ID: "a#1", JobName: "job", BuildID: "1", Status: "IN_PROGRESS"}}, true)
 
 	view := ansi.Strip(m.View())
 	if !strings.Contains(view, "In progress") {
@@ -335,7 +370,9 @@ func modelForFiltering(t *testing.T, runStore *store.Store) *Model {
 		StatusCycle: context.KeyBinding{"t"},
 		ResetFilter: context.KeyBinding{"R"},
 	})
-	m.buildList()
+	m.table = nil
+	m.ensureTable()
+	m.setRuns(nil, true)
 	return m
 }
 
@@ -379,8 +416,7 @@ func TestTypingName_DebouncedGenAppliesFilteredRows(t *testing.T) {
 
 func TestFilterDebounce_StaleGenIsIgnored(t *testing.T) {
 	m := modelForFiltering(t, store.New(t.TempDir()))
-	m.runs = []store.RunRecord{{ID: "a#1", JobName: "job", Status: "SUCCESS"}}
-	m.buildList()
+	m.setRuns([]store.RunRecord{{ID: "a#1", JobName: "job", Status: "SUCCESS"}}, true)
 	m.filterGen = 5
 
 	_, cmd := m.Update(FilterDebounceMsg{Gen: 3})
@@ -419,7 +455,6 @@ func TestEsc_CancelRevertsToPreEditQuery(t *testing.T) {
 
 	m := modelForFiltering(t, runStore)
 	m.query.JobName = "deploy"
-	m.buildList()
 
 	m.Update(tea.KeyPressMsg{Code: '/', Text: "/"})
 	for _, r := range "xyz" {
@@ -511,9 +546,8 @@ func TestDirection_TogglesAscDesc(t *testing.T) {
 
 // Reversing direction mirrors the whole list: the run selected before the
 // toggle can land at the opposite end after it. Direction must not chase
-// that run's ID to its new position (which would jerk the cursor from one
-// end of the list to the other) — the cursor's numeric position should stay
-// put instead.
+// that run's ID to its new position — the cursor's numeric position should
+// stay put instead.
 func TestDirection_DoesNotChaseSelectionAcrossReversal(t *testing.T) {
 	runStore := store.New(t.TempDir())
 	for i := range 5 {
@@ -532,25 +566,21 @@ func TestDirection_DoesNotChaseSelectionAcrossReversal(t *testing.T) {
 	m := modelForFiltering(t, runStore)
 	runs, err := runStore.QueryRuns(m.query)
 	must(t, err)
-	m.runs = runs
-	m.buildList()
+	m.setRuns(runs, true)
 
 	// Default order is date-descending, so index 0 is "a#4" (latest start time).
-	if got := m.list.SelectedItem().(runItem).record.ID; got != "a#4" {
-		t.Fatalf("precondition: selected = %q, want a#4 (newest first)", got)
+	if rec, ok := m.table.Selected(); !ok || rec.ID != "a#4" {
+		t.Fatalf("precondition: selected = %+v, want a#4 (newest first)", rec)
 	}
 
 	_, cmd := m.Update(tea.KeyPressMsg{Code: 'S', Text: "S"})
 	drainCmds(t, m, cmd)
 
-	// Reversed to ascending: "a#4" is now last, not first. If direction had
-	// chased the old selection by ID, index 0 would show something other
-	// than "a#0" (the run that belongs at the top of the reversed order).
-	if got := m.list.Index(); got != 0 {
+	if got := m.table.Cursor(); got != 0 {
 		t.Errorf("cursor index after direction toggle = %d, want 0 (unchanged, not chased to a#4's new position)", got)
 	}
-	if got := m.list.SelectedItem().(runItem).record.ID; got != "a#0" {
-		t.Errorf("selected run after direction toggle = %q, want a#0 (oldest, now first under ascending order)", got)
+	if rec, ok := m.table.Selected(); !ok || rec.ID != "a#0" {
+		t.Errorf("selected run after direction toggle = %+v, want a#0 (oldest, now first under ascending order)", rec)
 	}
 }
 
@@ -617,8 +647,7 @@ func TestResetFilter_RestoresDefaults(t *testing.T) {
 
 func TestRunsQueried_ErrorPreservesExistingRows(t *testing.T) {
 	m := newTestModel(t, store.New(t.TempDir()))
-	m.runs = []store.RunRecord{{ID: "a#1", JobName: "job", Status: "SUCCESS"}}
-	m.buildList()
+	m.setRuns([]store.RunRecord{{ID: "a#1", JobName: "job", Status: "SUCCESS"}}, true)
 	m.loadReqID = 1
 
 	cmd := m.handleRunsQueried(RunsQueriedMsg{Error: errQueryFailed, ReqID: 1})
@@ -632,8 +661,7 @@ func TestRunsQueried_ErrorPreservesExistingRows(t *testing.T) {
 
 func TestRunsQueried_StaleResultIsDropped(t *testing.T) {
 	m := newTestModel(t, store.New(t.TempDir()))
-	m.runs = []store.RunRecord{{ID: "a#1", JobName: "job", Status: "SUCCESS"}}
-	m.buildList()
+	m.setRuns([]store.RunRecord{{ID: "a#1", JobName: "job", Status: "SUCCESS"}}, true)
 	m.loadReqID = 2 // a newer reload has already been issued
 
 	cmd := m.handleRunsQueried(RunsQueriedMsg{
@@ -670,8 +698,7 @@ func TestFilterSummary_ShowsActiveFilterAndOrder(t *testing.T) {
 func TestEmptyFilteredResult_ShowsClearMessage(t *testing.T) {
 	m := newTestModel(t, store.New(t.TempDir()))
 	m.query = store.RunQuery{JobName: "no-such-job", SortBy: store.RunSortDate, Direction: store.SortDescending}
-	m.runs = nil
-	m.buildList()
+	m.setRuns(nil, true)
 
 	view := m.View()
 	if !strings.Contains(view, "No runs match the current filter") {
@@ -688,8 +715,7 @@ func TestPollRunsChangedReloadsActiveFilter(t *testing.T) {
 
 	m := newTestModel(t, runStore)
 	m.query = store.RunQuery{Status: "IN_PROGRESS", SortBy: store.RunSortDate, Direction: store.SortDescending}
-	m.runs = []store.RunRecord{{ID: jobURL + "#1", JobName: "a", JobURL: jobURL, BuildID: "1", Status: "IN_PROGRESS"}}
-	m.buildList()
+	m.setRuns([]store.RunRecord{{ID: jobURL + "#1", JobName: "a", JobURL: jobURL, BuildID: "1", Status: "IN_PROGRESS"}}, true)
 	must(t, runStore.UpdateRun(jobURL+"#1", "SUCCESS", 1000, 500, 500))
 
 	drainCmds(t, m, m.PollRunsChanged())
@@ -728,7 +754,7 @@ func drainCmds(t *testing.T, m *Model, cmd tea.Cmd) {
 }
 
 func TestNewModelWithQuery_StartsWithGivenQuery(t *testing.T) {
-	ctx := &context.ProgramContext{RunStore: store.New(t.TempDir()), Config: &context.Config{}}
+	ctx := &context.ProgramContext{RunStore: store.New(t.TempDir()), Config: config.GetDefaultConfig()}
 	query := store.RunQuery{JobName: "my-job", SortBy: store.RunSortDate, Direction: store.SortDescending}
 
 	m := NewModelWithQuery(ctx, 120, 40, query)
@@ -841,7 +867,7 @@ func TestTriggerBuildForRunFetchesParamsByURL(t *testing.T) {
 // missing selection.
 func TestRowActionsIgnoreEmptyList(t *testing.T) {
 	m := newTestModel(t, store.New(t.TempDir()))
-	m.buildList()
+	m.setRuns(nil, true)
 
 	if cmd := m.withSelectedRecord(func(store.RunRecord) tea.Cmd {
 		t.Fatal("row action ran without a selected run")

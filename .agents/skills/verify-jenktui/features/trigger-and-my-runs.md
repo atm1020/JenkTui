@@ -33,16 +33,20 @@ replay, or delete them.
 - `trigger-live`: the new build appears live in the job page's `[1] builds`
   pane with an animated spinner (preserving the previous selection until you
   move onto it).
-- `myruns-row`: `m` opens `My Runs`. The triggered run shows `In progress`,
-  then its final status (`Success` for mobile-app) without a manual refresh.
+- `myruns-row`: `m` opens `My Runs` (framed `my runs` summary strip with live
+  status breakdown or active filter summary above the framed `runs` table with
+  faint horizontal row separators and `N runs` / `pos/total` readouts). The
+  triggered run shows `In progress`, then its final status (`Success` for
+  mobile-app) without a manual refresh.
 - `myruns-persist`: the run is a row in `runs.db` table `runs`
   (`server_id='local'`), and its trigger intent is resolved in
   `trigger_intents`.
-- `myruns-actions`: Enter opens the build, `ctrl+j` opens the job immediately
-  in its loading state, `L` the log, `r` replay, `ctrl+b` re-trigger,
-  `x` cancel/abort, `o`/`O` open build/job in browser, `d` delete the row,
-  `/` filter, `s`/`S` sort, `t` open the filter editor focused on Status
-  (Up/Down selects), and `R` reset.
+- `myruns-actions`: `j`/`k`/`g`/`G`/`pgup`/`pgdown`/`h`/`l` navigate, Enter
+  opens the build, `ctrl+j` opens the job immediately in its loading state,
+  `L` the log, `r` replay, `ctrl+b` re-trigger, `x` cancel/abort, `o`/`O` open
+  build/job in browser, `d` delete the row, `/` opens the framed inline
+  Name/Build/Status filter editor, `s`/`S` sort, `t` open the filter editor
+  focused on Status (Up/Down selects), and `R` reset.
 
 ## How to get to it (user POV)
 
