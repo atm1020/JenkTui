@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/atm1020/jenktui/src/ui/styles"
+
 	"charm.land/lipgloss/v2"
 )
 
@@ -166,5 +168,25 @@ func TestMemoKeepsOneEntryPerAnimationFrame(t *testing.T) {
 	_ = m.Get(99, render)
 	if len(m.entries) != 1 {
 		t.Fatalf("a key past Keep left %d entries, want only the new one", len(m.entries))
+	}
+}
+
+func TestRenderFrameAndChromeKeepReadableTitleWhenFocusDimmed(t *testing.T) {
+	styles.SetFocusDimmed(false)
+	t.Cleanup(func() { styles.SetFocusDimmed(false) })
+
+	opts := FrameOpts{Title: "items", Width: 24, Height: 4, Active: true}
+	inactive := opts
+	inactive.Active = false
+
+	wantFrame := RenderFrame(inactive, "row")
+	wantChrome := BuildFrameChrome(inactive)
+
+	styles.SetFocusDimmed(true)
+	if got := RenderFrame(opts, "row"); got != wantFrame {
+		t.Fatalf("dimmed active RenderFrame differs from inactive frame:\ngot:\n%q\nwant:\n%q", got, wantFrame)
+	}
+	if got := BuildFrameChrome(opts); got != wantChrome {
+		t.Fatalf("dimmed active BuildFrameChrome differs from inactive chrome:\ngot:  %+v\nwant: %+v", got, wantChrome)
 	}
 }

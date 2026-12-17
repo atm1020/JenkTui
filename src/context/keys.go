@@ -227,6 +227,7 @@ type FolderKeyMapConfig struct {
 	Up       KeyBinding `json:"up"`
 	Enter    KeyBinding `json:"enter"`
 	Favorite KeyBinding `json:"favorite"`
+	Search   KeyBinding `json:"search"`
 }
 
 // Log viewer keymaps shared by log viewing components.

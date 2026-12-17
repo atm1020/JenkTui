@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 
 	"github.com/atm1020/jenktui/src/ui/styles"
+
+	"charm.land/lipgloss/v2"
 )
 
 // StyleFunc is a function that applies styling to a line
@@ -158,14 +160,31 @@ const pipelinePrefix = "[Pipeline]"
 // Only the outer foreground is set, so any ANSI the build emitted still shows
 // through; blank lines are left alone rather than carrying a pointless escape
 // sequence.
+type logLineStyles struct {
+	logDefault  lipgloss.Style
+	logPipeline lipgloss.Style
+	textMatch   lipgloss.Style
+}
+
+func captureLogLineStyles() logLineStyles {
+	s := styles.GetTheme().S()
+	return logLineStyles{
+		logDefault:  s.LogDefault,
+		logPipeline: s.LogPipeline,
+		textMatch:   s.TextMatchStyle,
+	}
+}
+
 func DefaultLogStyle(line string) string {
+	return defaultLogStyleWith(line, captureLogLineStyles())
+}
+
+func defaultLogStyleWith(line string, s logLineStyles) string {
 	if line == "" {
 		return line
 	}
-
-	s := styles.GetTheme().S()
 	if strings.HasPrefix(strings.TrimLeft(line, " \t"), pipelinePrefix) {
-		return s.LogPipeline.Render(line)
+		return s.logPipeline.Render(line)
 	}
-	return s.LogDefault.Render(line)
+	return s.logDefault.Render(line)
 }

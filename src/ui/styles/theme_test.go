@@ -45,3 +45,37 @@ func TestSurfaceStylesDoNotPaintThemeBackground(t *testing.T) {
 		})
 	}
 }
+
+func TestSetFocusDimmedSwapsOnlyTheFocusAccent(t *testing.T) {
+	t.Cleanup(func() { SetFocusDimmed(false) })
+	base := GetTheme()
+
+	SetFocusDimmed(true)
+	dim := GetTheme()
+	if dim == base {
+		t.Fatal("dimmed theme must be a distinct pointer so section caches re-render")
+	}
+	if dim.StageFocusedBorder != base.Border {
+		t.Errorf("dimmed StageFocusedBorder = %v, want the plain border %v", dim.StageFocusedBorder, base.Border)
+	}
+	if !dim.FocusDimmed {
+		t.Error("dimmed theme should mark FocusDimmed = true")
+	}
+	if dim.Highlight != base.Highlight {
+		t.Error("dimming should not mutate general-purpose Highlight color")
+	}
+	if got := dim.S().SelectedBorder.Render("x"); got != dim.S().DefaultBorder.Render("x") {
+		t.Errorf("dimmed SelectedBorder should match DefaultBorder; got %q, want %q", got, dim.S().DefaultBorder.Render("x"))
+	}
+	if dim.Primary != base.Primary || dim.Running != base.Running || dim.Warning != base.Warning {
+		t.Error("dimming changed colors other than the focus accent")
+	}
+	if GetTheme() != dim {
+		t.Error("dimmed theme should be reused while the theme is unchanged")
+	}
+
+	SetFocusDimmed(false)
+	if GetTheme() != base {
+		t.Error("undimming must restore the original theme")
+	}
+}

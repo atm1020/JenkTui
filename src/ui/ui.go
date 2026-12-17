@@ -443,7 +443,18 @@ func (a *App) View() tea.View {
 
 	var body string
 	if current := a.router.CurrentView(); current != nil {
-		body = current.View()
+		// Dim the covered page's focus accents only during page rendering so
+		// the modal stays accented and background commands never observe
+		// mutable modal focus state.
+		if a.dialog != nil {
+			func() {
+				styles.SetFocusDimmed(true)
+				defer styles.SetFocusDimmed(false)
+				body = current.View()
+			}()
+		} else {
+			body = current.View()
+		}
 	}
 	elements := []string{
 		a.header.View(),

@@ -10,18 +10,22 @@ import (
 	"github.com/atm1020/jenktui/src/context"
 	"github.com/atm1020/jenktui/src/jobref"
 	"github.com/atm1020/jenktui/src/store"
+	"github.com/atm1020/jenktui/src/ui/block"
 	"github.com/atm1020/jenktui/src/ui/styles"
+	"github.com/atm1020/jenktui/src/ui/table"
 	"github.com/atm1020/jenktui/src/ui/util"
 
 	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
-	"charm.land/bubbles/v2/list"
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"charm.land/log/v2"
 	"github.com/atm1020/gojenkins"
+	"github.com/charmbracelet/x/ansi"
 )
+
+// summaryHeight is the framed container summary above the listing.
+const summaryHeight = 3
 
 // Model is a container page: a Folder, an Organization Folder, or a
 // MultiBranch Pipeline, rendered as a listing of its children.
@@ -37,7 +41,7 @@ type Model struct {
 
 	keyMap *KeyMap
 
-	list      *list.Model
+	table     *table.Model[child]
 	ctx       *context.ProgramContext
 	favorites map[string]bool
 
@@ -62,25 +66,32 @@ type Model struct {
 }
 
 func NewModel(ctx *context.ProgramContext, wWidth, wHeight int, target jobref.Target, job *gojenkins.Job) *Model {
-	const hPad = 2
-	contentWidth := wWidth - (hPad * 2)
-	widths := computeColumnWidths(contentWidth)
-
-	l := list.New(nil, InnerJobsDelegate{Widths: widths}, contentWidth, folderListHeight(0, wHeight))
-	l.SetShowStatusBar(false)
-	l.SetShowTitle(false)
-	l.SetShowHelp(false)
-	l.SetFilteringEnabled(true)
-
-	return &Model{
+	keyMap := UserKeyMap(ctx.Config.KeyMapConfig.Folder)
+	m := &Model{
 		target:  target,
 		job:     job,
-		wWidth:  wWidth,
-		wHeight: wHeight,
-		keyMap:  UserKeyMap(ctx.Config.KeyMapConfig.Folder),
-		list:    &l,
+		keyMap:  keyMap,
+		table:   table.New(childSpec(), table.KeyMap{Up: keyMap.Up, Down: keyMap.Down, Search: keyMap.Search}),
 		ctx:     ctx,
 		spinner: util.NewSpinner("Loading children..."),
+	}
+	m.setSize(wWidth, wHeight)
+	return m
+}
+
+// childSpec tells the table how to identify, filter, and draw a child row.
+func childSpec() table.Spec[child] {
+	return table.Spec[child]{
+		ID: func(c child) string { return c.URL },
+		Match: func(c child, query string) bool {
+			return table.FuzzyMatch(c.Name, query)
+		},
+		Header:       func(innerW int) string { return layoutColumns(innerW).header() },
+		Row:          func(c child, r table.Row) string { return c.render(r, layoutColumns(r.Width)) },
+		RowSeparator: true,
+		EmptyText:    "No items",
+		NoMatchText:  "No matching items",
+		Placeholder:  "name…",
 	}
 }
 
@@ -91,8 +102,9 @@ func (m *Model) Init() tea.Cmd {
 func (m *Model) Update(msg tea.Msg) (util.JenkTuiModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		return m, m.handleWindowSizeMsg(msg)
-	case tea.KeyMsg:
+		m.setSize(msg.Width, msg.Height)
+		return m, nil
+	case tea.KeyPressMsg:
 		return m, m.handleKeyMsg(msg)
 	case FavoritesLoadedMsg:
 		return m, m.handleFavoritesLoaded(msg)
@@ -103,47 +115,26 @@ func (m *Model) Update(msg tea.Msg) (util.JenkTuiModel, tea.Cmd) {
 	case spinner.TickMsg:
 		return m, m.spinner.Update(msg)
 	}
-
-	return m, m.upldateList(msg)
+	return m, m.table.Update(msg)
 }
 
+// View draws the framed container summary above the framed listing. While
+// children load, or after they failed to, the listing frame keeps its place
+// and shows the state centered inside it, so the page doesn't jump around
+// once children arrive.
 func (m Model) View() string {
 	t := styles.GetTheme()
-	const hPad = 2
-	contentWidth := m.wWidth - (hPad * 2)
-	widths := computeColumnWidths(contentWidth)
-
-	base := t.S().Base
-	title := m.renderTitle(t, base, contentWidth)
-
-	sep := base.Foreground(t.Border).Render(strings.Repeat("─", contentWidth))
-
-	// While the child list is loading the page still shows its known title
-	// and columns; only the list area is replaced by the loader, so the page
-	// doesn't jump around once children arrive.
-	listBody := m.list.View()
+	opts := block.FrameOpts{Title: m.listTitle(), Right: m.countText(), Active: true}
+	var listing string
 	switch {
 	case m.loading:
-		listBody = base.PaddingLeft(1).Render(m.spinner.View())
+		listing = m.table.Message(opts, t.S().Base.Render(m.spinner.View()))
 	case m.loadFailed:
-		listBody = base.PaddingLeft(1).Foreground(t.Error).Render("Could not load children.")
+		listing = m.table.Message(opts, t.S().Base.Foreground(t.Error).Render("Could not load children."))
+	default:
+		listing = m.table.View(opts)
 	}
-
-	body := base.Width(contentWidth).Render(
-		lipgloss.JoinVertical(lipgloss.Left,
-			title,
-			sep,
-			m.renderHeader(widths),
-			sep,
-			listBody,
-		),
-	)
-
-	return lipgloss.Place(
-		m.wWidth, m.wHeight,
-		lipgloss.Left, lipgloss.Top,
-		base.Padding(1, hPad).Render(body),
-	)
+	return m.renderSummary() + "\n" + listing
 }
 
 func (m Model) ID() string {
@@ -169,34 +160,102 @@ func (m Model) KeyMap() help.KeyMap {
 	return m.keyMap
 }
 
-// IsCapturingInput reports whether the list's filter is capturing a query, so the
-// app shell withholds its global letter shortcuts (Back "b", Forward "f", MyRuns
-// "m", Help "?") rather than firing them into the filter.
+// IsCapturingInput reports whether the filter input has focus, so the app
+// shell withholds its global letter shortcuts (Back "b", MyRuns "m", Help
+// "?") rather than firing them into the filter.
 func (m *Model) IsCapturingInput() bool {
-	return m.list != nil && (*m.list).FilterState() == list.Filtering
+	return m.table.IsFiltering()
 }
 
-// renderTitle draws the container's name with an item-count badge. The badge
-// is withheld unless the list is genuinely known — "0 items" would read as an
-// empty container rather than an unanswered or failed request.
-func (m Model) renderTitle(t *styles.Theme, base lipgloss.Style, contentWidth int) string {
-	title := t.S().Title.Render(m.target.Name)
+// renderSummary draws the framed container header: what the container is,
+// its name, and what it holds. The breakdown is withheld until the list is
+// genuinely known — "0 pipelines" would read as an empty container rather
+// than an unanswered or failed request.
+func (m Model) renderSummary() string {
+	t := styles.GetTheme()
+	width := max(4, m.wWidth)
+
+	name := t.S().Title.Render(m.target.Name)
 	if m.favorites[m.target.URL] {
-		title = t.S().StyledIcons.BookMark + title
+		name = t.S().StyledIcons.BookMark + name
 	}
-	titleText := fmt.Sprintf("%s  %s", containerIcon(t, m.target.Kind), title)
+	line := containerIcon(t, m.target.Kind) + name
+	if breakdown := m.breakdown(); breakdown != "" && !m.loading && !m.loadFailed {
+		sep := t.S().Base.Foreground(t.SecondaryBorder).Render("  ·  ")
+		line += sep + t.S().Base.Foreground(t.SubtleText).Render(breakdown)
+	}
+
+	title := "folder"
+	if m.target.Kind == jobref.KindMultiBranch {
+		title = "multibranch"
+	}
+	note := ""
+	if display := jobref.ToDisplayName(m.target.URL); display != m.target.Name {
+		note = display
+	}
+	return block.RenderFrame(block.FrameOpts{
+		Title:  title,
+		Note:   note,
+		Width:  width,
+		Height: summaryHeight,
+	}, ansi.Truncate(line, width-2, "…"))
+}
+
+// breakdown counts the children by what they are ("8 pipelines · 4
+// folders"), with orphaned branches counted separately from live ones.
+func (m Model) breakdown() string {
+	counts := map[string]int{}
+	var order []string
+	add := func(label string) {
+		if counts[label] == 0 {
+			order = append(order, label)
+		}
+		counts[label]++
+	}
+	for _, c := range m.table.Items() {
+		if c.isBranch() && c.isOrphaned() {
+			add("orphaned")
+			continue
+		}
+		add(c.classLabel())
+	}
+	parts := make([]string, 0, len(order))
+	for _, label := range order {
+		parts = append(parts, pluralize(counts[label], strings.ToLower(label)))
+	}
+	return strings.Join(parts, "  ·  ")
+}
+
+func pluralize(n int, noun string) string {
+	if n == 1 || noun == "orphaned" {
+		return fmt.Sprintf("%d %s", n, noun)
+	}
+	if strings.HasSuffix(noun, "ch") {
+		return fmt.Sprintf("%d %ses", n, noun)
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
+}
+
+// listTitle names the listing by what a container of this kind holds.
+func (m Model) listTitle() string {
+	if m.target.Kind == jobref.KindMultiBranch {
+		return "branches"
+	}
+	return "items"
+}
+
+// countText is the listing's "N items" readout ("3/12 items" while a filter
+// hides some). It is withheld until the list is known; live verification
+// waits on it as the page's readiness signal.
+func (m Model) countText() string {
 	if m.loading || m.loadFailed {
-		return base.Width(contentWidth).Render(titleText)
+		return ""
 	}
-
-	countBadge := lipgloss.NewStyle().
-		Background(t.Primary).
-		Foreground(t.BgBase).
-		Padding(0, 1).
-		Bold(true).
-		Render(fmt.Sprintf("%d items", len(m.list.Items())))
-
-	return base.Width(contentWidth-lipgloss.Width(countBadge)).Render(titleText) + countBadge
+	shown, total := m.table.Counts()
+	if m.table.HasActiveFilter() || m.table.IsFiltering() {
+		return fmt.Sprintf("%d/%d items", shown, total)
+	}
+	return fmt.Sprintf("%d items", total)
 }
 
 // containerIcon picks the page's own icon from what the container actually
@@ -210,94 +269,52 @@ func containerIcon(t *styles.Theme, kind jobref.Kind) string {
 	return t.S().StyledIcons.Folder
 }
 
-func (m Model) renderHeader(widths ColumnWidths) string {
-	t := styles.GetTheme()
-	labelStyle := t.S().Base.
-		Foreground(t.SubtleText).
-		Bold(true)
-
-	// PaddingLeft(1) matches the 1-char left border that HiddenBorder/RoundedBorder adds to each item row
-	return t.S().Base.PaddingLeft(1).Render(
-		lipgloss.JoinHorizontal(lipgloss.Left,
-			labelStyle.Width(widths.Type).Render("TYPE"),
-			labelStyle.Width(widths.Name).Render("NAME"),
-			labelStyle.Width(widths.Status).Render("STATUS"),
-			labelStyle.Width(widths.Weather).Render("W"),
-			labelStyle.Width(widths.LastSuccess).Render("LAST SUCCESS"),
-			labelStyle.Width(widths.LastFailure).Render("LAST FAILURE"),
-			labelStyle.Width(widths.LastDuration).Render("LAST DURATION"),
-		),
-	)
-}
-
-func (m *Model) handleKeyMsg(msg tea.KeyMsg) tea.Cmd {
+func (m *Model) handleKeyMsg(msg tea.KeyPressMsg) tea.Cmd {
 	// Row actions need a row. Until children arrive there isn't one, so the
 	// page ignores its own keys — the app shell's global bindings (Back,
 	// Forward, My Runs, …) are handled before this and stay available.
 	if m.loading {
 		return nil
 	}
-	// While the list is filtering, let it own every key (typing the query, enter to
-	// apply, esc to cancel) instead of intercepting Enter to open a job.
-	if m.list != nil && (*m.list).FilterState() == list.Filtering {
-		return m.upldateList(msg)
+	// While the filter is open, the table owns every key. Outside filter
+	// editing, explicit Folder actions take priority over hardcoded table
+	// navigation keys so custom bindings (e.g. folder.enter = "right") still
+	// work.
+	if m.table.IsFiltering() {
+		_, cmd := m.table.HandleKey(msg)
+		return cmd
 	}
-	if key.Matches(msg, m.keyMap.Enter) {
-		i, ok := (*m.list).SelectedItem().(InnerJobsDelegate)
-		if !ok {
-			log.Error("Could not cast selected item to InnerJobsDelegate")
-			return nil
-		}
-		log.Debug("folder: enter pressed on item", "name", i.Name, "url", i.Url, "currentFolderID", m.ID())
-		// The row already knows what it is, so a child container opens
-		// without being re-classified.
-		return util.CmdHandler(util.OpenJobTargetMsg{Target: jobref.Target{
-			URL:  i.Url,
-			Name: i.Name,
-			Kind: jobref.KindFromClass(i.Class),
-		}})
-	}
-	if key.Matches(msg, m.keyMap.Favorite) {
+	switch {
+	case key.Matches(msg, m.keyMap.Enter):
+		return m.openSelected()
+	case key.Matches(msg, m.keyMap.Favorite):
 		return m.toggleFavorite()
 	}
-	return m.upldateList(msg)
-}
-
-func (m *Model) handleWindowSizeMsg(msg tea.WindowSizeMsg) tea.Cmd {
-	m.wWidth = msg.Width
-	m.wHeight = msg.Height
-	if m.list != nil {
-		const hPad = 2
-		contentWidth := msg.Width - (hPad * 2)
-		widths := computeColumnWidths(contentWidth)
-		items := m.list.Items()
-		for i, item := range items {
-			if d, ok := item.(InnerJobsDelegate); ok {
-				d.Widths = widths
-				items[i] = d
-			}
-		}
-		m.list.SetItems(items)
-		m.list.SetSize(contentWidth, folderListHeight(len(items), m.wHeight))
+	if handled, cmd := m.table.HandleKey(msg); handled {
+		return cmd
 	}
 	return nil
 }
 
-// folderListHeight sizes the list to fit every row (each rowHeight lines
-// tall — see InnerJobsDelegate.Height) plus the surrounding chrome (title,
-// badge, two separators, column header — see View), capped to what actually
-// fits in the window so it doesn't overflow the pane. Mirrors the pattern in
-// myruns.Model.buildList.
-func folderListHeight(itemCount, windowHeight int) int {
-	const chromeLines = 8 // title + sep + header + sep + outer padding, with a small margin
-	wanted := itemCount*rowHeight + chromeLines
-	return min(wanted, max(rowHeight, windowHeight-chromeLines))
+func (m *Model) openSelected() tea.Cmd {
+	c, ok := m.table.Selected()
+	if !ok {
+		return nil
+	}
+	log.Debug("folder: enter pressed on item", "name", c.Name, "url", c.URL, "currentFolderID", m.ID())
+	// The row already knows what it is, so a child container opens without
+	// being re-classified.
+	return util.CmdHandler(util.OpenJobTargetMsg{Target: jobref.Target{
+		URL:  c.URL,
+		Name: c.Name,
+		Kind: jobref.KindFromClass(c.Class),
+	}})
 }
 
-func (m *Model) upldateList(msg tea.Msg) tea.Cmd {
-	list, cmd := m.list.Update(msg)
-	m.list = &list
-	return cmd
+func (m *Model) setSize(width, height int) {
+	m.wWidth = width
+	m.wHeight = height
+	m.table.SetSize(width, height-summaryHeight)
 }
 
 func (m *Model) loadFavorites() tea.Cmd {
@@ -439,23 +456,19 @@ func (m *Model) stopLoading() {
 // setChildren replaces the list with Jenkins' authoritative child list, in
 // the order it was returned. An empty response is a real answer — the list
 // becomes empty rather than staying on the loader forever.
+//
+// The cursor stays on the row the user had highlighted (reloading a
+// container on Back should not silently jump them to the top); when that row
+// is gone it goes to the top.
 func (m *Model) setChildren(children []gojenkins.DetailedInnerJob) {
-	if m.list == nil {
-		return
-	}
-	const hPad = 2
-	contentWidth := m.wWidth - (hPad * 2)
-	widths := computeColumnWidths(contentWidth)
-
-	selectedURL := m.selectedURL()
-
-	items := make([]list.Item, 0, len(children))
+	selected := m.selectedURL()
+	rows := make([]child, 0, len(children))
 	for _, c := range children {
-		items = append(items, InnerJobsDelegate{
+		rows = append(rows, child{
 			Class:               c.Class,
 			ParentKind:          m.target.Kind,
 			Name:                jobref.DecodeName(c.Name),
-			Url:                 c.Url,
+			URL:                 c.Url,
 			Color:               c.Color,
 			IsFavorite:          m.favorites[c.Url],
 			Buildable:           c.Buildable,
@@ -463,62 +476,33 @@ func (m *Model) setChildren(children []gojenkins.DetailedInnerJob) {
 			LastSuccessfulBuild: c.LastSuccessfulBuild,
 			LastFailedBuild:     c.LastFailedBuild,
 			LastBuild:           c.LastBuild,
-			Widths:              widths,
 		})
 	}
-	m.list.SetItems(items)
-	m.list.SetSize(contentWidth, folderListHeight(len(items), m.wHeight))
-	m.restoreSelection(selectedURL)
+	m.table.SetItems(rows)
+	if selected == "" || !m.table.Select(selected) {
+		m.table.SelectIndex(0)
+	}
 }
 
 // selectedURL returns the URL of the currently highlighted row, or "" when
 // there is none.
 func (m *Model) selectedURL() string {
-	if m.list == nil {
-		return ""
-	}
-	if d, ok := m.list.SelectedItem().(InnerJobsDelegate); ok {
-		return d.Url
+	if c, ok := m.table.Selected(); ok {
+		return c.URL
 	}
 	return ""
 }
 
-// restoreSelection puts the cursor back on the row the user had highlighted
-// before the list was replaced — reloading a container on Back should not
-// silently jump them to the top.
-//
-// When that row is gone (or there was none) the cursor goes to the top:
-// SetItems leaves the old index in place, which on a shorter list points
-// past the end and leaves nothing selected at all.
-func (m *Model) restoreSelection(url string) {
-	if m.list == nil {
-		return
-	}
-	if url != "" {
-		for i, item := range m.list.Items() {
-			if d, ok := item.(InnerJobsDelegate); ok && d.Url == url {
-				m.list.Select(i)
-				return
-			}
-		}
-	}
-	m.list.Select(0)
-}
-
 // applyFavoritesToItems refreshes each row's IsFavorite flag from
-// m.favorites without disturbing the list's selection or scroll position.
+// m.favorites without disturbing the selection or scroll position.
 func (m *Model) applyFavoritesToItems() {
-	if m.list == nil {
-		return
+	items := m.table.Items()
+	rows := make([]child, len(items))
+	for i, c := range items {
+		c.IsFavorite = m.favorites[c.URL]
+		rows[i] = c
 	}
-	items := m.list.Items()
-	for i, item := range items {
-		if d, ok := item.(InnerJobsDelegate); ok {
-			d.IsFavorite = m.favorites[d.Url]
-			items[i] = d
-		}
-	}
-	m.list.SetItems(items)
+	m.table.SetItems(rows)
 }
 
 func (m *Model) toggleFavorite() tea.Cmd {

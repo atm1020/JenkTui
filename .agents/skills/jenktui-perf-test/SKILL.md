@@ -25,6 +25,7 @@ go run ./dev/perf summary my-change                        # re-read a capture
 go run ./dev/perf compare job-113 my-change --json         # any two captures
 go run ./dev/perf ab my-change --base HEAD --page build    # build-page workload instead of the job page
 go run ./dev/perf capture error-dialog --page error        # HTML error dialog resize workload
+go run ./dev/perf ab my-change --base HEAD --page folder   # folder listing scroll workload
 go run ./dev/perf list
 ```
 
@@ -50,6 +51,22 @@ alternating a fuzzy alias query and an empty query every 100 ms.
 `BenchmarkPaletteFrame` measures one filter Update/View pair; `TestPaletteProfile`
 uses the shared harness. Capture this standalone when the baseline predates
 it, and use the job workload for A/B.
+
+`--page folder` measures `folder-scroll-v1`: a 160×50 folder page listing
+200 pipeline children, the cursor stepping down one row every 50 ms and
+jumping back to the top after the last row. `BenchmarkFolderScrollFrame`
+measures one step's Update/View pair; `TestFolderScrollProfile` uses the
+shared harness, and `TestFolderScrollProfileChangesVisibleFrame` guards that
+each step changes the screen. The workload only drives the page's message
+API, so the same `src/ui/components/folder/profile_test.go` also runs
+against folder pages that predate it: for an A/B against such a base, commit
+that one file on top of the base (`git commit-tree`, no branch needed) and
+pass the resulting SHA as `--base`.
+
+Reference (2026-12-13, table redesign vs `16a1744` + workload, 5 rounds):
+`bench_ns_per_op` 7.46 ms → 4.74 ms (−36.4%, ranges-separate),
+`bench_allocs_per_op` 27551 → 7587, `terminal_bytes_per_second`
+33.5 KB → 17.9 KB.
 
 Each round runs:
 

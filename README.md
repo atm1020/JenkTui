@@ -341,7 +341,9 @@ The filename without `.json` is the theme name. A file whose name matches a buil
     "folder": {
       "down": ["down", "j"],
       "up": ["up", "k"],
-      "enter": ["enter"]
+      "enter": ["enter"],
+      "favorite": ["F"],
+      "search": ["/"]
     },
     "log_viewer": {
       "up": ["k", "up"],

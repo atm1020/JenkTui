@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"github.com/atm1020/jenktui/src/context"
-	"github.com/atm1020/jenktui/src/ui/styles"
 )
 
 // TimestampMode controls how leading log timestamps are displayed in the viewer.
@@ -60,30 +59,33 @@ func (m TimestampMode) Next() TimestampMode {
 // StyleLogLine applies timestamp display formatting and DefaultLogStyle to a
 // single raw log line.
 func StyleLogLine(line string, mode TimestampMode) string {
+	return styleLogLineWith(line, mode, captureLogLineStyles())
+}
+
+func styleLogLineWith(line string, mode TimestampMode, s logLineStyles) string {
 	if line == "" {
 		return ""
 	}
 	if mode == TimestampFull {
-		return DefaultLogStyle(line)
+		return defaultLogStyleWith(line, s)
 	}
 
 	compactTS, body, ok := SplitLeadingTimestamps(line)
 	if !ok {
-		return DefaultLogStyle(line)
+		return defaultLogStyleWith(line, s)
 	}
 	if mode == TimestampHide {
 		if body == "" {
 			return ""
 		}
-		return DefaultLogStyle(body)
+		return defaultLogStyleWith(body, s)
 	}
 
-	s := styles.GetTheme().S()
-	renderedTS := s.LogPipeline.Render(compactTS)
+	renderedTS := s.logPipeline.Render(compactTS)
 	if body == "" {
 		return renderedTS
 	}
-	return renderedTS + " " + DefaultLogStyle(body)
+	return renderedTS + " " + defaultLogStyleWith(body, s)
 }
 
 // StripLeadingTimestamps removes up to two leading timestamps (and separating

@@ -31,8 +31,9 @@ func RenderFrame(opts FrameOpts, body string) string {
 	width := max(4, opts.Width)
 	innerW := width - 2
 
+	active := opts.Active && !t.FocusDimmed
 	borderColor := t.Border
-	if opts.Active {
+	if active {
 		borderColor = t.StageFocusedBorder
 	}
 	if opts.BorderColor != nil {
@@ -41,7 +42,7 @@ func RenderFrame(opts FrameOpts, body string) string {
 
 	borderStyle := t.S().Base.Foreground(borderColor)
 	titleStyle := t.S().Base.Bold(true).Foreground(t.FgBase)
-	if opts.Active {
+	if active {
 		titleStyle = titleStyle.Foreground(borderColor)
 	}
 	noteStyle := t.S().Base.Foreground(t.SubtleText)
@@ -197,8 +198,9 @@ type FrameChrome struct {
 func BuildFrameChrome(opts FrameOpts) FrameChrome {
 	t := styles.GetTheme()
 	iw := max(2, opts.Width-2)
+	active := opts.Active && !t.FocusDimmed
 	borderColor := t.Border
-	if opts.Active {
+	if active {
 		borderColor = t.StageFocusedBorder
 	}
 	if opts.BorderColor != nil {
@@ -206,7 +208,7 @@ func BuildFrameChrome(opts FrameOpts) FrameChrome {
 	}
 	borderStyle := t.S().Base.Foreground(borderColor)
 	titleStyle := t.S().Base.Bold(true).Foreground(t.FgBase)
-	if opts.Active {
+	if active {
 		titleStyle = titleStyle.Foreground(borderColor)
 	}
 	noteStyle := t.S().Base.Foreground(t.SubtleText)

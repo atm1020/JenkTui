@@ -1,0 +1,421 @@
+{
+  "status": "complete",
+  "llm": {
+    "provider": "chatgpt",
+    "model": "gpt-6.2-sol"
+  },
+  "message": "Review complete: 10 finding(s) across 13 selected item(s).",
+  "summary": {
+    "files_reviewed": 13,
+    "comments": 10,
+    "total_tokens": 1840029,
+    "input_tokens": 1826641,
+    "output_tokens": 13388,
+    "cache_read_tokens": 1493748,
+    "elapsed": "2m56s"
+  },
+  "tool_calls": {
+    "total": 197,
+    "by_tool": {
+      "code_comment": 6,
+      "code_search": 62,
+      "file_find": 6,
+      "file_read": 120,
+      "file_read_diff": 3
+    },
+    "failure": 1,
+    "failure_by_tool": {
+      "file_read": 1
+    },
+    "failure_details": [
+      {
+        "tool_call_number": 13,
+        "tool_name": "file_read",
+        "file_path": "dev/perf/capture.go,dev/perf/help.go",
+        "arguments": "{\"file_path\": \"src/ui/components/folder/profile_test.go\", \"side\": \"old\"}",
+        "error": "SIDE: old\nREVISION: 16a17445c2f4d4114344cbaa7b16552008868118\nfile \"src/ui/components/folder/profile_test.go\" does not exist in revision 16a17445c2f4d4114344cbaa7b16552008868118."
+      }
+    ]
+  },
+  "comments": [
+    {
+      "path": "src/ui/styles/theme.go",
+      "content": "This dims pane titles as well as borders. `block.RenderFrame` and `BuildFrameChrome` use the active border color as the title foreground, so opening Global Search over a folder or build page turns any still-visible active pane title into low-contrast border text (about 1.7:1 on GitHub Dark). An inactive pane normally keeps its readable `FgBase` title. Render the covered pane with inactive frame styling, or separate its title foreground from the dimmed border color.",
+      "existing_code": "\t\tcopied.StageFocusedBorder = copied.Border",
+      "start_line": 470,
+      "end_line": 470,
+      "category": "bug",
+      "severity": "low"
+    },
+    {
+      "path": "src/ui/components/folder/folder.go",
+      "content": "On a terminal narrower than 20 columns, the summary is wider than both the terminal and the listing. The app clips to window height only, so the summary can wrap or lose its right border. Use the same width floor as the table and let the frame truncate the summary content.",
+      "suggestion_code": "\twidth := max(4, m.wWidth)",
+      "existing_code": "\twidth := max(20, m.wWidth)",
+      "start_line": 176,
+      "end_line": 176,
+      "category": "bug",
+      "severity": "low"
+    },
+    {
+      "path": "src/ui/components/folder/folder.go",
+      "content": "`isOrphaned()` also matches manually disabled standalone pipelines. A regular folder with one disabled pipeline therefore says `1 orphaned` and omits the pipeline from its type count. Only use the orphaned bucket for multibranch children; keep standalone disabled jobs in the pipeline count or label them separately.",
+      "suggestion_code": "\t\tif c.isBranch() \u0026\u0026 c.isOrphaned() {\n\t\t\tadd(\"orphaned\")\n\t\t\tcontinue\n\t\t}",
+      "existing_code": "\t\tif c.isOrphaned() {\n\t\t\tadd(\"orphaned\")\n\t\t\tcontinue\n\t\t}",
+      "start_line": 216,
+      "end_line": 219,
+      "category": "bug",
+      "severity": "low"
+    },
+    {
+      "path": "dev/perf/capture.go",
+      "content": "Folder captures can report `cpu_model_view_ms: 0` even when the profile contains samples from `folder.Model.View`. The summary’s `focusModelView` regex only matches job, build, and server setup, so those folder samples are discarded. Add `folder.Model.View` (a value-receiver method, unlike job/build) to the filter so folder captures and A/B comparisons report the rendering cost.",
+      "existing_code": "\t\"folder\":  {name: \"folder\", pkg: \"./src/ui/components/folder\", benchmark: \"BenchmarkFolderScrollFrame\", profileTest: \"TestFolderScrollProfile\"},",
+      "start_line": 36,
+      "end_line": 36,
+      "category": "bug",
+      "severity": "medium"
+    },
+    {
+      "path": "src/ui/styles/theme.go",
+      "content": "The replay-script page keeps its focus border when a dialog opens. `scriptview.Model.View` uses `t.S().SelectedBorder`, which is built from `t.Highlight`, so opening Global Search over a loaded replay script leaves the underlying viewport accented. Make the focused `SelectedBorder` style honor the dimmed border too (or have the replay viewport use the dimmable focus role) without changing general-purpose highlights.",
+      "existing_code": "\t\tcopied.StageFocusedBorder = copied.Border",
+      "start_line": 470,
+      "end_line": 470,
+      "category": "bug",
+      "severity": "medium"
+    },
+    {
+      "path": "src/ui/table/table.go",
+      "content": "Bracketed paste reaches this non-key path and changes the text input without updating `filterQuery` or recomputing the rows. The editor can show the pasted query while the listing and count still reflect the previous query, until another edit or Enter. Share the value-change handling with the key path so both update the results immediately.",
+      "existing_code": "\tvar cmd tea.Cmd\n\tm.filterInput, cmd = m.filterInput.Update(msg)\n\treturn cmd\n}",
+      "start_line": 249,
+      "end_line": 252,
+      "category": "bug",
+      "severity": "medium"
+    },
+    {
+      "path": "src/ui/table/table.go",
+      "content": "When the Folder page has 7–8 lines of body space, its summary leaves a 4–5-line table frame. The header and divider consume the entire interior, so `RenderFrame` clips the selected row even though this method reports one visible row and Enter can still open it. Omit the divider or use a compact header at these heights so the actionable row stays visible.",
+      "existing_code": "func (m *Model[T]) bodyHeight() int {\n\t_, ih := m.innerSize()\n\treturn max(1, ih-headerLines)\n}",
+      "start_line": 356,
+      "end_line": 359,
+      "category": "bug",
+      "severity": "medium"
+    },
+    {
+      "path": "src/ui/components/folder/folder.go",
+      "content": "Outside filter editing, sending keys to the table first breaks existing Folder action bindings that overlap navigation. For example, a configured `folder.enter` of `right` used to open the selected child; now it pages down and never reaches `openSelected`. Let the table consume keys first only while editing, then give explicit Folder actions priority over table navigation.",
+      "existing_code": "\tif handled, cmd := m.table.HandleKey(msg); handled {\n\t\treturn cmd\n\t}\n\tswitch {",
+      "start_line": 280,
+      "end_line": 283,
+      "category": "bug",
+      "severity": "medium"
+    },
+    {
+      "path": "src/ui/styles/theme.go",
+      "content": "Opening or closing a dialog now races with in-flight build-log chunk loads, even when the user never switches themes. `App.replaceDialog` writes `focusDimmed` on the update loop, while `logviewer.loadChunkRequest` runs in a Bubble Tea command and calls `GetTheme().S()` through `StyleLogLine` for each line. If a load overlaps the first modal frame, the worker and renderer can also both initialize the dimmed theme or its lazy style cache. Keep modal focus state in the page-rendering path, and pass a resolved style snapshot to the log worker rather than having it consult mutable UI state.",
+      "existing_code": "\tif focusDimmed {\n\t\treturn dimmedTheme()\n\t}",
+      "start_line": 446,
+      "end_line": 448,
+      "category": "bug",
+      "severity": "medium"
+    },
+    {
+      "path": "src/ui/components/folder/folder.go",
+      "content": "The old Folder list used Bubbles' default fuzzy filter. With substring matching, a query like `mpr` no longer finds `merge-queue/PR-48`, even though that query matched before. Preserve fuzzy matching for folder names so replacing the list renderer doesn't break existing search queries.",
+      "existing_code": "\t\tMatch: func(c child, query string) bool {\n\t\t\treturn strings.Contains(strings.ToLower(c.Name), query)\n\t\t},",
+      "start_line": 86,
+      "end_line": 88,
+      "category": "bug",
+      "severity": "medium"
+    }
+  ],
+  "groups": [
+    {
+      "label": "Performance capture tooling and help",
+      "files": [
+        "dev/perf/capture.go",
+        "dev/perf/help.go"
+      ]
+    },
+    {
+      "label": "Folder table, row rendering, and configuration wiring",
+      "files": [
+        "src/config/loader.go",
+        "src/context/keys.go",
+        "src/ui/components/folder/folder.go",
+        "src/ui/components/folder/keys.go",
+        "src/ui/components/folder/row.go",
+        "src/ui/table/table.go",
+        "src/ui/ui.go"
+      ]
+    },
+    {
+      "label": "Theme and palette updates for search and runs views",
+      "files": [
+        "src/ui/components/dialogs/globalsearch/globalsearch.go",
+        "src/ui/components/myruns/myruns.go",
+        "src/ui/styles/theme.go",
+        "src/ui/styles/theme_palettes.go"
+      ]
+    }
+  ],
+  "session_id": "caa8776c-ddb5-4f86-9b85-fce8530b6ec5",
+  "manifest": {
+    "schema_version": "ocr.run-manifest/v1",
+    "run_id": "caa8776c-ddb5-4f86-9b85-fce8530b6ec5",
+    "operation": "review",
+    "terminal_state": "complete",
+    "repository": {
+      "identity_sha256": "cf6b0a61dedff59460e3df785901f08329339a221aff5a05c63df7feb6501e9d"
+    },
+    "input": {
+      "mode": "range",
+      "requested_from": "e2a6b11582cc2e99c2514254eadc6c3e93a24bb6",
+      "requested_head": "4867c05687b56371ed398379da62566967a53f8c",
+      "resolved_base": "16a17445c2f4d4114344cbaa7b16552008868118",
+      "resolved_head": "4867c05687b56371ed398379da62566967a53f8c",
+      "exact_range": "16a17445c2f4d4114344cbaa7b16552008868118..4867c05687b56371ed398379da62566967a53f8c",
+      "source_artifact_sha256": "ad5b3da620ca1a339739ab031d1ac3bb75ca3878369724ee0118ae2891a815a7"
+    },
+    "execution": {
+      "ocr_version": "v1.14.12",
+      "provider": "chatgpt",
+      "model": "gpt-6.2-sol",
+      "configured_concurrency": 8,
+      "max_tool_request_times": 100,
+      "rule_config_sha256": "77361ee3e7a3ab0b4ab3b6fbe56c09c7c02e83722fcce12db220c2af88cd9d4e",
+      "runtime_config_sha256": "0441a9ee41868a1e2fdc2a8934e15dfd6fcc8ac42cfe55dac46a9b9d18bd4d32"
+    },
+    "coverage": {
+      "selected": [
+        {
+          "item_id": "21f9ce893f0ed1d11f69d56a342533f2ec40c59667e0da91f665f0bab993a049",
+          "path": "src/ui/table/table.go",
+          "fingerprint": "c242da7aa35232c6b8a43bafb04d44ddb4e7188daedbe31ace5caf8cc6a4fd10"
+        },
+        {
+          "item_id": "36010f15775c6c18a9cbf82b98c7afc801a1f3d56e980464be3227ef397511e2",
+          "path": "src/ui/components/myruns/myruns.go",
+          "fingerprint": "2807e5262d05b6f434bc594090e41fe9c046c88685090db44071d30509d16518"
+        },
+        {
+          "item_id": "4df6f8e43211c3f5cdb8627e770c07a9066a185a441b37bb19fb2cb126863dae",
+          "path": "src/ui/ui.go",
+          "fingerprint": "165e0f1e50a8cc93af81bb47bb0510c4e5f74655438c31fd280ec18488ecb144"
+        },
+        {
+          "item_id": "4f2c2d3fd953bf6adf01332549ea59f3d6edbcc9a253b433f021be2452d65fae",
+          "path": "src/ui/components/folder/row.go",
+          "fingerprint": "8de01cf2376a86d6605f830618ee73842e6dbe43ddb04e008eae9084fc1b2416"
+        },
+        {
+          "item_id": "537c82cc39509524a58ca0065c3c065bf4e39f63c82297b79509e85ef0db5769",
+          "path": "src/context/keys.go",
+          "fingerprint": "2f679cc50177a00f5ffe95d29fc2698da555fc5c19ddd0eea4e8d2d379354e3d"
+        },
+        {
+          "item_id": "5d142459f4a83c49757c61d80e94c0c38a1da8e31e36bcb1dae5c62255b7f9ed",
+          "path": "src/config/loader.go",
+          "fingerprint": "83cb9a254d7eb59551a45597da64c0bee821290a6bf40e4f0fb966b3f472ae44"
+        },
+        {
+          "item_id": "99a41e54ac37c67b432d66a355024dad243f66adecf5db92a5513d6854fae562",
+          "path": "src/ui/components/dialogs/globalsearch/globalsearch.go",
+          "fingerprint": "6c8199b8a33062482d53bdedd0c8f90d9d176023706a91492ea05a9b54102e43"
+        },
+        {
+          "item_id": "a066663d453a8115b30f26fd842aa2de823c23341e605c1c83dffef0fe31f5c0",
+          "path": "dev/perf/help.go",
+          "fingerprint": "81c479769992b6f5d5dc044b8ba0d1aeb72925d01f509d4f7c0d669eb7774aec"
+        },
+        {
+          "item_id": "a3b6198b9075e80a0279f064a9742a1deb1a98b63e5b3b15414df317d60bd773",
+          "path": "src/ui/styles/theme.go",
+          "fingerprint": "a4b7899d524ac581dd666ec782b8cfe30a8704e905ebdfd963543c448c089552"
+        },
+        {
+          "item_id": "b0a4c1dd3a66da27f9e1346ccf4e8ce2513a18617dc2a6f4822000dcac63f32c",
+          "path": "src/ui/components/folder/folder.go",
+          "fingerprint": "f7fabbcc3ced23a495e8ded302f306508407550bdda0ef04ca5a479539317880"
+        },
+        {
+          "item_id": "cd52175d28692f9d60983ade2a9fdfd554bccb69fd563b897414b9e5adcea65c",
+          "path": "dev/perf/capture.go",
+          "fingerprint": "5a7f0213e9662d336484225e257678e60f3b136ea6dbd113f7a1d876e1e1a7d6"
+        },
+        {
+          "item_id": "cfb177e9f435f7de74038952a7bd3ab10d46cdbc825de8b77c42d0cdeb9f368b",
+          "path": "src/ui/components/folder/keys.go",
+          "fingerprint": "ec5d9c5bad8181d3a11c31f87d3a10acaf7602c2df0a288d77195fe72aafaa25"
+        },
+        {
+          "item_id": "fba5e2c73a741ea2d91461d65166136d2b1dda6a2159739c5a02d01f553d3944",
+          "path": "src/ui/styles/theme_palettes.go",
+          "fingerprint": "1529aca4876faa5a217005e02a1eb7a4fe425c73cfc9ca2ffddaf5cedeedd360"
+        }
+      ],
+      "completed": [
+        {
+          "item_id": "21f9ce893f0ed1d11f69d56a342533f2ec40c59667e0da91f665f0bab993a049",
+          "path": "src/ui/table/table.go",
+          "fingerprint": "c242da7aa35232c6b8a43bafb04d44ddb4e7188daedbe31ace5caf8cc6a4fd10"
+        },
+        {
+          "item_id": "36010f15775c6c18a9cbf82b98c7afc801a1f3d56e980464be3227ef397511e2",
+          "path": "src/ui/components/myruns/myruns.go",
+          "fingerprint": "2807e5262d05b6f434bc594090e41fe9c046c88685090db44071d30509d16518"
+        },
+        {
+          "item_id": "4df6f8e43211c3f5cdb8627e770c07a9066a185a441b37bb19fb2cb126863dae",
+          "path": "src/ui/ui.go",
+          "fingerprint": "165e0f1e50a8cc93af81bb47bb0510c4e5f74655438c31fd280ec18488ecb144"
+        },
+        {
+          "item_id": "4f2c2d3fd953bf6adf01332549ea59f3d6edbcc9a253b433f021be2452d65fae",
+          "path": "src/ui/components/folder/row.go",
+          "fingerprint": "8de01cf2376a86d6605f830618ee73842e6dbe43ddb04e008eae9084fc1b2416"
+        },
+        {
+          "item_id": "537c82cc39509524a58ca0065c3c065bf4e39f63c82297b79509e85ef0db5769",
+          "path": "src/context/keys.go",
+          "fingerprint": "2f679cc50177a00f5ffe95d29fc2698da555fc5c19ddd0eea4e8d2d379354e3d"
+        },
+        {
+          "item_id": "5d142459f4a83c49757c61d80e94c0c38a1da8e31e36bcb1dae5c62255b7f9ed",
+          "path": "src/config/loader.go",
+          "fingerprint": "83cb9a254d7eb59551a45597da64c0bee821290a6bf40e4f0fb966b3f472ae44"
+        },
+        {
+          "item_id": "99a41e54ac37c67b432d66a355024dad243f66adecf5db92a5513d6854fae562",
+          "path": "src/ui/components/dialogs/globalsearch/globalsearch.go",
+          "fingerprint": "6c8199b8a33062482d53bdedd0c8f90d9d176023706a91492ea05a9b54102e43"
+        },
+        {
+          "item_id": "a066663d453a8115b30f26fd842aa2de823c23341e605c1c83dffef0fe31f5c0",
+          "path": "dev/perf/help.go",
+          "fingerprint": "81c479769992b6f5d5dc044b8ba0d1aeb72925d01f509d4f7c0d669eb7774aec"
+        },
+        {
+          "item_id": "a3b6198b9075e80a0279f064a9742a1deb1a98b63e5b3b15414df317d60bd773",
+          "path": "src/ui/styles/theme.go",
+          "fingerprint": "a4b7899d524ac581dd666ec782b8cfe30a8704e905ebdfd963543c448c089552"
+        },
+        {
+          "item_id": "b0a4c1dd3a66da27f9e1346ccf4e8ce2513a18617dc2a6f4822000dcac63f32c",
+          "path": "src/ui/components/folder/folder.go",
+          "fingerprint": "f7fabbcc3ced23a495e8ded302f306508407550bdda0ef04ca5a479539317880"
+        },
+        {
+          "item_id": "cd52175d28692f9d60983ade2a9fdfd554bccb69fd563b897414b9e5adcea65c",
+          "path": "dev/perf/capture.go",
+          "fingerprint": "5a7f0213e9662d336484225e257678e60f3b136ea6dbd113f7a1d876e1e1a7d6"
+        },
+        {
+          "item_id": "cfb177e9f435f7de74038952a7bd3ab10d46cdbc825de8b77c42d0cdeb9f368b",
+          "path": "src/ui/components/folder/keys.go",
+          "fingerprint": "ec5d9c5bad8181d3a11c31f87d3a10acaf7602c2df0a288d77195fe72aafaa25"
+        },
+        {
+          "item_id": "fba5e2c73a741ea2d91461d65166136d2b1dda6a2159739c5a02d01f553d3944",
+          "path": "src/ui/styles/theme_palettes.go",
+          "fingerprint": "1529aca4876faa5a217005e02a1eb7a4fe425c73cfc9ca2ffddaf5cedeedd360"
+        }
+      ],
+      "reused": [],
+      "failed": [],
+      "waived": [],
+      "excluded": [
+        {
+          "item_id": "1367df2b4fc1bf330e0517ad419b0b39ac43917ff4a16d8f3f5ec92d2e3f4b10",
+          "path": "src/ui/dialog_lifecycle_test.go",
+          "exclude_reason": "default_path"
+        },
+        {
+          "item_id": "164b059a0ed17181b3bb980429c7a4f90e2b4d51a47b10eb7b72193991661393",
+          "path": ".agents/skills/verify-jenktui/features/search-and-browse.md",
+          "exclude_reason": "unsupported_ext"
+        },
+        {
+          "item_id": "19ecd433bce384d3a26847a45a687ac9cf1c94161fa013807a21be224d5893a4",
+          "path": "src/ui/components/favorites/keys.go",
+          "exclude_reason": "deleted"
+        },
+        {
+          "item_id": "1d36f594b0f0bbbc258c109536576bc78ae198a888a0b018351192b956d9cc96",
+          "path": "src/ui/components/folder/folder_test.go",
+          "exclude_reason": "default_path"
+        },
+        {
+          "item_id": "2035d21441c8302ee0fb1219f746e4d49819b2e5da0859344affe68658e79a7a",
+          "path": "src/ui/components/favorites/favorites_test.go",
+          "exclude_reason": "default_path"
+        },
+        {
+          "item_id": "4021c76212432e89367958b3a27a0201a794759295e5cfb6348f99d656047ba3",
+          "path": "dev/perf/perf_test.go",
+          "exclude_reason": "default_path"
+        },
+        {
+          "item_id": "5513e08b2a7a2bd1474a6452d9bc1b53c9b16406f75a10e4eaf4d17e219a038c",
+          "path": "README.md",
+          "exclude_reason": "unsupported_ext"
+        },
+        {
+          "item_id": "5f3ed714cf68a936940771dac66ee7892bad1e6a04aa6ecf7618b89f9fa35cf9",
+          "path": ".agents/skills/verify-jenktui/SKILL.md",
+          "exclude_reason": "unsupported_ext"
+        },
+        {
+          "item_id": "64c448c757006e999aeb15222dcadc93b7fcd14f57ead46791007b78bdc924c9",
+          "path": ".agents/skills/jenktui-perf-test/SKILL.md",
+          "exclude_reason": "unsupported_ext"
+        },
+        {
+          "item_id": "c185ab0c8ba2775f2824e476bfa6b4b29591ef92623dce80f227000cde266874",
+          "path": "src/ui/components/favorites/favorites.go",
+          "exclude_reason": "deleted"
+        },
+        {
+          "item_id": "c8126e0a690f76c9c382d6383ec21a090258272a1353ca718350f6c47ea596c6",
+          "path": "src/ui/components/folder/profile_test.go",
+          "exclude_reason": "default_path"
+        },
+        {
+          "item_id": "ce933dd539e7954f4321462556b37e11ab1b4a8661bcfac624ec3da74b2f9867",
+          "path": "src/ui/table/table_test.go",
+          "exclude_reason": "default_path"
+        },
+        {
+          "item_id": "e1ca3bd5cf7c39687932d7c35813665cc46b60dd2daa62bbeb75ce2c75fce588",
+          "path": "src/ui/styles/theme_test.go",
+          "exclude_reason": "default_path"
+        },
+        {
+          "item_id": "e3b2f79dff1c6f0798a6a3036163abe21f7aff25a8838982ad0ac0f21a1744b6",
+          "path": "src/ui/components/favorites/msg.go",
+          "exclude_reason": "deleted"
+        },
+        {
+          "item_id": "fc60c244395286405fc0f58cb2a481a98f2572c23fd6f595645f0060cf763f1f",
+          "path": "src/ui/components/folder/delegate.go",
+          "exclude_reason": "deleted"
+        },
+        {
+          "item_id": "ff2add31693d7db75f458a82518c151af223f8eb5b717e3fc63255491e37cd79",
+          "path": "src/ui/components/folder/row_test.go",
+          "old_path": "src/ui/components/folder/delegate_test.go",
+          "exclude_reason": "default_path"
+        },
+        {
+          "item_id": "ffff1d66965494814f4d90ea95448d6f037840690e99a22660475f5dad37889f",
+          "path": "src/config/loader_test.go",
+          "exclude_reason": "default_path"
+        }
+      ]
+    },
+    "elapsed_ms": 176217
+  }
+}
+

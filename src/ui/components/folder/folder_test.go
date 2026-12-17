@@ -1,9 +1,9 @@
 package folder
 
 import (
-	"bytes"
 	cc "context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,29 +16,35 @@ import (
 	"github.com/atm1020/jenktui/src/jobref"
 	"github.com/atm1020/jenktui/src/store"
 	"github.com/atm1020/jenktui/src/ui/styles"
+	"github.com/atm1020/jenktui/src/ui/table"
 	"github.com/atm1020/jenktui/src/ui/util"
 
-	"charm.land/bubbles/v2/list"
+	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"github.com/atm1020/gojenkins"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestApplyFavoritesToItems_MarksMatchingRows(t *testing.T) {
-	items := []list.Item{
-		InnerJobsDelegate{Url: "http://a/job/x/", Name: "x"},
-		InnerJobsDelegate{Url: "http://a/job/y/", Name: "y"},
-	}
-	l := list.New(items, InnerJobsDelegate{}, 80, 10)
-	m := &Model{list: &l, favorites: map[string]bool{"http://a/job/x/": true}}
+	m := newTestModel(t, "http://a", 15)
+	m.setChildren([]gojenkins.DetailedInnerJob{
+		{Url: "http://a/job/x/", Name: "x"},
+		{Url: "http://a/job/y/", Name: "y"},
+	})
+	m.table.SelectIndex(1)
+	m.favorites = map[string]bool{"http://a/job/x/": true}
 
 	m.applyFavoritesToItems()
 
-	got := m.list.Items()
-	if !got[0].(InnerJobsDelegate).IsFavorite {
+	got := m.table.Items()
+	if !got[0].IsFavorite {
 		t.Error("item x should be marked favorite")
 	}
-	if got[1].(InnerJobsDelegate).IsFavorite {
+	if got[1].IsFavorite {
 		t.Error("item y should not be marked favorite")
+	}
+	if m.selectedURL() != "http://a/job/y/" {
+		t.Errorf("refreshing favorites moved the cursor to %q", m.selectedURL())
 	}
 }
 
@@ -52,8 +58,7 @@ func TestRenderTitle_ShowsBookmarkForFavoriteCurrentContainer(t *testing.T) {
 			m.handleFavoritesLoaded(FavoritesLoadedMsg{Favorites: []store.FavoriteRecord{{URL: m.target.URL}}})
 
 			hasBookmark := func() bool {
-				title := m.renderTitle(theme, theme.S().Base, 100)
-				return strings.Contains(title, theme.S().StyledIcons.BookMark)
+				return strings.Contains(m.renderSummary(), theme.S().StyledIcons.BookMark)
 			}
 			if !hasBookmark() {
 				t.Error("favorite container title does not contain bookmark icon after favorites load")
@@ -88,17 +93,16 @@ func TestToggleFavorite_TogglesCurrentContainerNotSelectedChild(t *testing.T) {
 				containerURL = "http://a/job/current/"
 				childURL     = "http://a/job/current/job/selected/"
 			)
-			items := []list.Item{InnerJobsDelegate{
-				Url: childURL, Name: "selected", Class: "hudson.model.FreeStyleProject",
-			}}
-			l := list.New(items, InnerJobsDelegate{}, 80, 10)
 			m := &Model{
 				target: jobref.Target{
 					URL: containerURL, Name: "current", Kind: tt.kind,
 				},
-				list: &l,
-				ctx:  &context.ProgramContext{RunStore: runStore},
+				table: table.New(childSpec(), table.KeyMap{}),
+				ctx:   &context.ProgramContext{RunStore: runStore},
 			}
+			m.setChildren([]gojenkins.DetailedInnerJob{{
+				Url: childURL, Name: "selected", Class: "hudson.model.FreeStyleProject",
+			}})
 
 			cmd := m.toggleFavorite()
 			if cmd == nil {
@@ -150,49 +154,69 @@ func TestToggleFavorite_TogglesCurrentContainerNotSelectedChild(t *testing.T) {
 	}
 }
 
-// TestInnerJobsDelegate_HeightMatchesRenderedLineCount guards the list's
-// pagination math against silently drifting out of sync with Render again:
-// bubbles/list packs exactly as many rows into its configured height as
-// Height() claims each one costs, so Height() must equal what Render()
-// actually produces (3 physical lines per row: top border, content, bottom
-// border — see Render's full Border() wrap), not the number of logical
-// fields on the row.
-func TestInnerJobsDelegate_HeightMatchesRenderedLineCount(t *testing.T) {
-	d := InnerJobsDelegate{Name: "branch", Class: "org.jenkinsci.plugins.workflow.job.WorkflowJob", Widths: computeColumnWidths(80)}
-	items := []list.Item{d}
-	l := list.New(items, d, 80, 10)
+// TestView_FillsTheWindowExactly: the page is two frames stacked to the
+// window's size. A row that wraps, or a listing taller than its frame,
+// would push the footer off screen.
+func TestView_FillsTheWindowExactly(t *testing.T) {
+	children := make([]gojenkins.DetailedInnerJob, 40)
+	for i := range children {
+		children[i] = gojenkins.DetailedInnerJob{
+			Class:               "org.jenkinsci.plugins.workflow.job.WorkflowJob",
+			Name:                fmt.Sprintf("merge-queue%%2Fa-very-long-branch-name-%d", i),
+			Url:                 fmt.Sprintf("http://jenkins/job/mb/job/b%d/", i),
+			Color:               "blue_anime",
+			LastSuccessfulBuild: &gojenkins.BuildRef{Number: 1234, Timestamp: 1},
+			LastFailedBuild:     &gojenkins.BuildRef{Number: 1233, Timestamp: 1},
+			LastBuild:           &gojenkins.BuildRef{Duration: 7_259_000},
+		}
+	}
+	for _, size := range [][2]int{{200, 40}, {120, 30}, {80, 24}, {40, 12}} {
+		m := newTestModel(t, "http://jenkins", 15)
+		m.handleFavoritesLoaded(FavoritesLoadedMsg{Favorites: []store.FavoriteRecord{{URL: "http://jenkins/job/mb/job/b3/"}}})
+		m.setChildren(children)
+		m.setSize(size[0], size[1])
+		m.table.SelectIndex(3)
 
-	var buf bytes.Buffer
-	d.Render(&buf, l, 0, d)
-
-	gotLines := strings.Count(buf.String(), "\n") + 1
-	if gotLines != d.Height() {
-		t.Errorf("Render() produced %d lines, but Height() = %d — list pagination will overflow its allotted space", gotLines, d.Height())
+		lines := strings.Split(m.View(), "\n")
+		if len(lines) != size[1] {
+			t.Errorf("%dx%d: view has %d lines, want %d", size[0], size[1], len(lines), size[1])
+		}
+		for i, line := range lines {
+			if w := ansi.StringWidth(line); w != size[0] {
+				t.Errorf("%dx%d: line %d is %d cells wide, want %d: %q", size[0], size[1], i, w, size[0], ansi.Strip(line))
+			}
+		}
 	}
 }
 
-// TestHandleWindowSizeMsg_ListHeightAccountsForBorderedRows reproduces the
-// reported overflow: the list's height budget was computed as
-// len(items) + 2 + 4 capped at wHeight/4, as if every row were 1 line, but
-// each row actually renders 3 physical lines (see the Height test above).
-// list.Model packs exactly as many items as its configured height claims it
-// can hold, so an under-counted height doesn't just look wrong — the block
-// list.View() returns is taller than the pane, and the trailing rows spill
-// past the visible viewport with no way to scroll to them.
-func TestHandleWindowSizeMsg_ListHeightAccountsForBorderedRows(t *testing.T) {
-	items := make([]list.Item, 22)
-	for i := range items {
-		items[i] = InnerJobsDelegate{Name: "branch"}
+// TestLayoutColumns_DropsLeastUsefulFirst: narrowing the window hides
+// metadata in a fixed order and never squeezes NAME below its minimum
+// while there is anything left to drop.
+func TestLayoutColumns_DropsLeastUsefulFirst(t *testing.T) {
+	t.Parallel()
+	wide := layoutColumns(200)
+	if wide.duration == 0 || wide.failure == 0 || wide.success == 0 || !wide.typeLabel || !wide.statusLabel {
+		t.Fatalf("a wide window should show every column: %+v", wide)
 	}
-	l := list.New(items, InnerJobsDelegate{}, 80, 10)
-	m := &Model{list: &l, wWidth: 120, wHeight: 60}
-
-	m.handleWindowSizeMsg(tea.WindowSizeMsg{Width: 120, Height: 60})
-
-	rowHeight := InnerJobsDelegate{}.Height()
-	minWanted := min(len(items)*rowHeight+6, 60-8)
-	if got := m.list.Height(); got < minWanted {
-		t.Errorf("list.Height() = %d, want at least %d (22 bordered rows at %d lines each need more than 1/4 of a 60-line window)", got, minWanted, rowHeight)
+	prev := wide
+	for w := 199; w >= 20; w-- {
+		c := layoutColumns(w)
+		dropped := func(was, now bool) bool { return was && !now }
+		switch {
+		case dropped(prev.failure > 0, c.failure > 0) && c.duration > 0,
+			dropped(prev.typeLabel, c.typeLabel) && c.failure > 0,
+			dropped(prev.success > 0, c.success > 0) && c.typeLabel,
+			dropped(prev.weather > 0, c.weather > 0) && c.success > 0,
+			dropped(prev.statusLabel, c.statusLabel) && c.weather > 0:
+			t.Fatalf("width %d dropped a column out of order: %+v -> %+v", w, prev, c)
+		}
+		if c.statusLabel && c.name < minNameWidth {
+			t.Fatalf("width %d: NAME squeezed to %d while the status label remains", w, c.name)
+		}
+		if got := table.PointerWidth + c.fixed() + c.name + 1; got > w && c.name > 1 {
+			t.Fatalf("width %d: columns need %d cells", w, got)
+		}
+		prev = c
 	}
 }
 
@@ -273,29 +297,32 @@ func TestModel_LoadsChildrenWithOneRequest(t *testing.T) {
 		t.Error("page should be loaded once children arrive")
 	}
 
-	items := m.list.Items()
+	items := m.table.Items()
 	if len(items) != 3 {
 		t.Fatalf("got %d rows, want 3", len(items))
 	}
 	wantNames := []string{"main", "merge-queue/PR-48", "nested"}
 	for i, want := range wantNames {
-		got := items[i].(InnerJobsDelegate).Name
+		got := items[i].Name
 		if got != want {
 			t.Errorf("row %d = %q, want %q (Jenkins response order, names decoded)", i, got, want)
 		}
 	}
-	if !strings.Contains(m.View(), "3 items") {
-		t.Error("loaded view should show the item count badge")
+	view := m.View()
+	if !strings.Contains(view, "3 items") {
+		t.Error("loaded view should show the item count")
+	}
+	if !strings.Contains(view, "1 branch") || !strings.Contains(view, "1 orphaned") || !strings.Contains(view, "1 folder") {
+		t.Errorf("summary should break the children down by kind:\n%s", ansi.Strip(view))
 	}
 
 	// Rows carry the container they came from, so a WorkflowJob listed by a
 	// MultiBranch Pipeline reads as the branch it actually is — while a
 	// nested folder is unaffected.
-	d := InnerJobsDelegate{}
-	if got := d.getClassLabel(items[0].(InnerJobsDelegate)); got != "Branch" {
+	if got := items[0].classLabel(); got != "Branch" {
 		t.Errorf("row 0 type = %q, want Branch (child of a MultiBranch page)", got)
 	}
-	if got := d.getClassLabel(items[2].(InnerJobsDelegate)); got != "Folder" {
+	if got := items[2].classLabel(); got != "Folder" {
 		t.Errorf("row 2 type = %q, want Folder", got)
 	}
 }
@@ -316,7 +343,7 @@ func TestModel_EmptyContainerBecomesEmptyList(t *testing.T) {
 	if m.loading {
 		t.Error("an empty container must leave the loading state")
 	}
-	if got := len(m.list.Items()); got != 0 {
+	if got := len(m.table.Items()); got != 0 {
 		t.Errorf("got %d rows, want 0", got)
 	}
 	if !strings.Contains(m.View(), "0 items") {
@@ -334,7 +361,7 @@ func TestSetChildren_RestoresSelectionByURL(t *testing.T) {
 		{Name: "b", Url: "http://jenkins/job/mb/job/b/"},
 		{Name: "c", Url: "http://jenkins/job/mb/job/c/"},
 	})
-	m.list.Select(2)
+	m.table.SelectIndex(2)
 
 	// Reload with "c" now in a different position.
 	m.setChildren([]gojenkins.DetailedInnerJob{
@@ -347,7 +374,7 @@ func TestSetChildren_RestoresSelectionByURL(t *testing.T) {
 	}
 
 	// A selection that no longer exists simply doesn't survive.
-	m.list.Select(1)
+	m.table.SelectIndex(1)
 	m.setChildren([]gojenkins.DetailedInnerJob{{Name: "z", Url: "http://jenkins/job/mb/job/z/"}})
 	if got := m.selectedURL(); got != "http://jenkins/job/mb/job/z/" {
 		t.Errorf("selected URL = %q, want the only remaining row", got)
@@ -463,7 +490,7 @@ func TestHandleChildrenLoaded_IgnoresStaleResults(t *testing.T) {
 			if cmd := m.handleChildrenLoaded(tt.msg); cmd != nil {
 				t.Errorf("stale result emitted %v, want it dropped", cmd())
 			}
-			if len(m.list.Items()) != 0 {
+			if len(m.table.Items()) != 0 {
 				t.Error("stale result wrote rows into the page")
 			}
 			if !m.loading {
@@ -553,5 +580,112 @@ func TestContainerIcon_MatchesWhatThePageActuallyIs(t *testing.T) {
 		if got := containerIcon(theme, tt.kind); got != tt.want {
 			t.Errorf("containerIcon(%v) = %q, want %q", tt.kind, got, tt.want)
 		}
+	}
+}
+
+func TestView_SeparatesChildRowsWithHorizontalRules(t *testing.T) {
+	m := newTestModel(t, "http://jenkins", 15)
+	m.setChildren([]gojenkins.DetailedInnerJob{
+		{Name: "alpha", Url: "http://jenkins/job/mb/job/alpha/", Class: "org.jenkinsci.plugins.workflow.job.WorkflowJob"},
+		{Name: "beta", Url: "http://jenkins/job/mb/job/beta/", Class: "org.jenkinsci.plugins.workflow.job.WorkflowJob"},
+		{Name: "gamma", Url: "http://jenkins/job/mb/job/gamma/", Class: "org.jenkinsci.plugins.workflow.job.WorkflowJob"},
+	})
+	m.setSize(80, 20)
+
+	lines := strings.Split(ansi.Strip(m.View()), "\n")
+	rule := "│" + strings.Repeat("─", 78) + "│"
+	divCount := 0
+	for _, l := range lines {
+		if l == rule {
+			divCount++
+		}
+	}
+	// 1 header divider + 2 row separators between 3 children.
+	if divCount != 3 {
+		t.Fatalf("folder view has %d horizontal dividers, want 3 (1 header + 2 between rows):\n%s",
+			divCount, strings.Join(lines, "\n"))
+	}
+}
+
+func TestRenderSummaryRespectsNarrowTerminalWidth(t *testing.T) {
+	m := newTestModel(t, "http://jenkins", 15)
+	m.setSize(12, 10)
+	for i, line := range strings.Split(m.renderSummary(), "\n") {
+		if w := ansi.StringWidth(line); w != 12 {
+			t.Fatalf("summary line %d width = %d, want 12: %q", i, w, ansi.Strip(line))
+		}
+	}
+}
+
+func TestBreakdown_DisabledStandalonePipelineIsNotOrphaned(t *testing.T) {
+	notBuildable := false
+
+	folderModel := newTestModel(t, "http://jenkins", 15)
+	folderModel.target.Kind = jobref.KindFolder
+	folderModel.setChildren([]gojenkins.DetailedInnerJob{
+		{
+			Name:      "disabled-job",
+			Url:       "http://jenkins/job/team/job/disabled-job/",
+			Class:     "org.jenkinsci.plugins.workflow.job.WorkflowJob",
+			Buildable: &notBuildable,
+		},
+	})
+	if got := folderModel.breakdown(); got != "1 pipeline" {
+		t.Fatalf("folder breakdown = %q, want %q", got, "1 pipeline")
+	}
+
+	mbModel := newTestModel(t, "http://jenkins", 15)
+	mbModel.target.Kind = jobref.KindMultiBranch
+	mbModel.setChildren([]gojenkins.DetailedInnerJob{
+		{
+			Name:      "old-branch",
+			Url:       "http://jenkins/job/mb/job/old-branch/",
+			Class:     "org.jenkinsci.plugins.workflow.job.WorkflowJob",
+			Buildable: &notBuildable,
+		},
+	})
+	if got := mbModel.breakdown(); got != "1 orphaned" {
+		t.Fatalf("multibranch breakdown = %q, want %q", got, "1 orphaned")
+	}
+}
+
+func TestCustomEnterBindingTakesPriorityOverTableNavigation(t *testing.T) {
+	m := newTestModel(t, "http://jenkins", 15)
+	m.keyMap.Enter = key.NewBinding(key.WithKeys("right"))
+	m.setChildren([]gojenkins.DetailedInnerJob{
+		{Name: "alpha", Url: "http://jenkins/job/mb/job/alpha/", Class: "org.jenkinsci.plugins.workflow.job.WorkflowJob"},
+		{Name: "beta", Url: "http://jenkins/job/mb/job/beta/", Class: "org.jenkinsci.plugins.workflow.job.WorkflowJob"},
+	})
+
+	cmd := m.handleKeyMsg(tea.KeyPressMsg{Code: tea.KeyRight})
+	if cmd == nil {
+		t.Fatal("right key bound to folder.enter produced nil command")
+	}
+	open, ok := cmd().(util.OpenJobTargetMsg)
+	if !ok {
+		t.Fatalf("right key emitted %T, want util.OpenJobTargetMsg", cmd())
+	}
+	if open.Target.Name != "alpha" {
+		t.Fatalf("opened target = %q, want alpha", open.Target.Name)
+	}
+}
+
+func TestFilterSupportsFuzzyMatching(t *testing.T) {
+	m := newTestModel(t, "http://jenkins", 15)
+	m.setChildren([]gojenkins.DetailedInnerJob{
+		{Name: "merge-queue/PR-48", Url: "http://jenkins/job/mb/job/pr-48/"},
+		{Name: "nightly-release", Url: "http://jenkins/job/mb/job/nightly/"},
+	})
+
+	_ = m.handleKeyMsg(tea.KeyPressMsg{Code: '/', Text: "/"})
+	for _, r := range "mpr" {
+		_ = m.handleKeyMsg(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	shown, total := m.table.Counts()
+	if shown != 1 || total != 2 {
+		t.Fatalf("fuzzy filter 'mpr' counts = %d/%d, want 1/2", shown, total)
+	}
+	if got := m.selectedURL(); got != "http://jenkins/job/mb/job/pr-48/" {
+		t.Fatalf("fuzzy filter selected = %q, want merge-queue/PR-48", got)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/atm1020/jenktui/src/ui/components/footer"
 	"github.com/atm1020/jenktui/src/ui/components/header"
 	"github.com/atm1020/jenktui/src/ui/router"
+	"github.com/atm1020/jenktui/src/ui/styles"
 	"github.com/atm1020/jenktui/src/ui/util"
 
 	"charm.land/bubbles/v2/help"
@@ -89,5 +90,63 @@ func TestStaleCloseDoesNotDismissReplacementDialog(t *testing.T) {
 	}
 	if next.cleanups != 0 {
 		t.Fatalf("replacement CleanUp calls = %d, want 0", next.cleanups)
+	}
+}
+
+type themeObservingPage struct {
+	testViewModel
+	seen *styles.Theme
+}
+
+func (p *themeObservingPage) View() string {
+	p.seen = styles.GetTheme()
+	return "page"
+}
+
+type themeObservingDialog struct {
+	countingDialog
+	seen *styles.Theme
+}
+
+func (d *themeObservingDialog) View() string {
+	d.seen = styles.GetTheme()
+	return "dialog"
+}
+
+// TestShellDimsPageFocusWhileDialogIsOpen: only the dialog should look
+// focused, so the page behind it loses its accent border during View until the
+// dialog closes, while background code outside View still sees the normal theme.
+func TestShellDimsPageFocusWhileDialogIsOpen(t *testing.T) {
+	app := buildNavigationApp(t)
+	app.header = header.NewModel()
+	app.footer = footer.NewModel(app.ctx, "ada")
+	styles.SetFocusDimmed(false)
+	t.Cleanup(func() { styles.SetFocusDimmed(false) })
+	plain := styles.GetTheme()
+
+	page := &themeObservingPage{}
+	app.router.Update(router.NavigateMsg{Model: page})
+
+	dlg := &themeObservingDialog{}
+	app.handleOpenDialog(util.OpenDialogMsg{Dialog: dlg})
+	if styles.GetTheme() != plain {
+		t.Fatal("opening a dialog must not leave global theme dimmed outside View")
+	}
+
+	_ = app.View()
+	if page.seen == nil || page.seen == plain || !page.seen.FocusDimmed || page.seen.StageFocusedBorder != page.seen.Border {
+		t.Fatal("rendering a covered page should dim its focus accent")
+	}
+	if dlg.seen != plain {
+		t.Fatal("rendering the open dialog should keep the un-dimmed theme")
+	}
+	if styles.GetTheme() != plain {
+		t.Fatal("View must restore the un-dimmed theme before returning")
+	}
+
+	app.handleCloseDialog(util.CloseDialogMsg{})
+	_ = app.View()
+	if page.seen != plain {
+		t.Fatal("closing the dialog should restore the page's focus accent")
 	}
 }
