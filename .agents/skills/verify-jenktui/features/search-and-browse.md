@@ -15,10 +15,20 @@ listing, and `b` walks back through navigation history.
 - `search-open-job`: Enter on a job result opens its loading page immediately,
   even when the result's class is unresolved. Unsupported kinds show the
   existing navigation notice in-page with a Back-key hint.
-- `search-open-folder`: Enter on a folder result opens the folder listing,
-  with columns `TYPE NAME STATUS W LAST SUCCESS LAST FAILURE LAST DURATION`.
-- `browse-folder`: in a folder, `j`/`k` move the selection, and Enter opens
-  the selected child, including a loading state for known pipelines.
+- `search-open-folder`: Enter on a folder result opens the folder listing:
+  a `╭─ folder` (or `╭─ multibranch`) summary frame with the container's
+  name and a breakdown such as `8 pipelines  ·  1 freestyle`, above an
+  `╭─ items` (or `╭─ branches`) frame whose top border ends in `N items` and
+  whose bottom border shows `pos/total`. Columns are
+  `TYPE NAME STATUS W LAST SUCCESS LAST FAILURE LAST DURATION` on a wide
+  terminal; narrower terminals drop last duration, then last failure, then
+  the type label, last success, and weather.
+- `browse-folder`: in a folder, `j`/`k` move the selected `▸` row, and Enter
+  opens the selected child, including a loading state for known pipelines.
+  Back restores the selection on the child you left.
+- `filter-folder`: `/` (`key_map.folder.search`) opens ` / ` in the listing
+  header; typing narrows the rows and the readout becomes `shown/total items`.
+  Enter keeps the filter (`Filter: "…"  (Esc clears)`), Esc clears it.
 - `nav-back`: `b` returns to the previous view. `]` goes forward again.
 
 ## How to get to it (user POV)
@@ -59,11 +69,16 @@ Steps:
     Otherwise use `j`/`k` to select the named child before Enter.
   - The footer matches `DevTeam.*Backend.*api-service`.
 - **Back.**
-  - Run `$J keys RUN b && $J wait RUN '[0-9]+ items'`.
-  - The folder listing is back.
+  - Run `$J keys RUN b && $J wait RUN '[0-9]+ items' && $J wait RUN '▸ .*api-service'`.
+  - The folder listing is back with `api-service` still selected.
 - **Forward.**
   - Run `$J keys RUN ']' && $J crumb RUN 'Backend.*api-service'`.
   - Verified 2026-10-03 (`dist/verify/proof-search/`).
+- **Filter the folder** (after Back, on the listing).
+  - Run `$J keys RUN / && $J wait RUN ' / ' && $J type RUN api && $J wait RUN '[0-9]+/[0-9]+ items'`.
+  - Then `$J keys RUN Enter && $J wait RUN 'Filter: "api"'`, and
+    `$J keys RUN Escape && $J wait RUN 'LAST SUCCESS'` to clear it.
+  - Verified 2026-12-13 (`dist/verify/phase1-folder/`).
 - **Proof.**
   - Run `$J snap RUN search-folder` after the folder opens.
   - Run `$J snap RUN search-back` after pressing `b`.

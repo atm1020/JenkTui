@@ -594,3 +594,17 @@ func TestLoadConfigLogTimestampModeAndKey(t *testing.T) {
 		})
 	}
 }
+
+func TestMergeKeyMapConfigFillsFolderSearch(t *testing.T) {
+	cfg := context.KeyMapConfig{
+		Folder: context.FolderKeyMapConfig{Favorite: kb("B")},
+	}
+	mergeKeyMapConfig(&cfg, getDefaultKeyMapConfig())
+
+	if !reflect.DeepEqual(cfg.Folder.Favorite, kb("B")) {
+		t.Errorf("Favorite = %v, want the user's B", cfg.Folder.Favorite)
+	}
+	if !reflect.DeepEqual(cfg.Folder.Search, kb("/")) {
+		t.Errorf("Search = %v, want default /", cfg.Folder.Search)
+	}
+}

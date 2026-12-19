@@ -191,6 +191,9 @@ active dialogs and text-input modes can intercept global keys):
   `w` wrap, `t` cycle timestamps (`compact`/`hide`/`full`; config:
   `log_timestamp_mode`, `key_map.log_viewer.cycle_timestamps`), `p` params, `n`
   copy node, `d`/`D` artifacts, `ctrl+j` job
+- **Folder:** `j`/`k` move, `g`/`G` top/bottom, `pgup`/`pgdown` (or `h`/`l`)
+  page, `enter` open child, `F` favorite the folder itself, `/` filter by name
+  (`key_map.folder.search`; `esc` clears)
 
 The home view has **no job list**. The way into jobs and folders is global
 search (`C-p`) or Favorites/My Runs.

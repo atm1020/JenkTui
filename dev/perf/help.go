@@ -9,7 +9,7 @@ Examples:
   go run ./dev/perf doctor
 `
 
-const measureFlags = `  --page P           workload: job (default), build, setup, or error
+const measureFlags = `  --page P           workload: job (default), build, folder, setup, error, or palette
   --rounds N         rounds; each = 1 benchmark batch + 1 live profile (default 5)
   --bench-count N    benchmark samples per round (default 2 -> 10 samples)
   --benchtime T      go -benchtime (default 1s)

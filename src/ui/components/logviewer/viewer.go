@@ -384,12 +384,15 @@ func (m *Model) loadChunkRequest(request chunkLoadRequest) tea.Cmd {
 	pattern := m.searchInput.Value()
 	tsMode := m.timestampMode
 	loader := m.loader
+	// Capture resolved styles on the update loop so the background chunk worker
+	// never reads mutable global theme state concurrently with rendering.
+	lineStyles := captureLogLineStyles()
 
 	load := func() tea.Msg {
 		styleFn := func(line string) string {
-			line = StyleLogLine(line, tsMode)
+			line = styleLogLineWith(line, tsMode, lineStyles)
 			if pattern != "" {
-				line = HighlightMatches(line, pattern, styles.GetTheme().S().TextMatchStyle)
+				line = HighlightMatches(line, pattern, lineStyles.textMatch)
 			}
 			return line
 		}

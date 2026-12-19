@@ -33,6 +33,7 @@ var pages = map[string]page{
 	"palette": {name: "palette", pkg: "./src/ui/components/dialogs/commandpalette", benchmark: "BenchmarkPaletteFrame", profileTest: "TestPaletteProfile"},
 	"error":   {name: "error", pkg: "./src/ui/components/dialogs/errorpage", benchmark: "BenchmarkErrorDialogResizeFrame", profileTest: "TestErrorDialogProfile"},
 	"setup":   {name: "setup", pkg: "./src/ui/components/dialogs/serversetup", benchmark: "BenchmarkServerSetupFrame", profileTest: "TestServerSetupProfile"},
+	"folder":  {name: "folder", pkg: "./src/ui/components/folder", benchmark: "BenchmarkFolderScrollFrame", profileTest: "TestFolderScrollProfile"},
 	"job": {
 		name: "job", pkg: "./src/ui/components/job",
 		benchmark: "BenchmarkJobPageAnimationFrame", profileTest: "TestJobAnimationProfile",
@@ -79,7 +80,7 @@ func addMeasureFlags(fs *flag.FlagSet, o *measureOpts) {
 func (o *measureOpts) validate() error {
 	p, ok := pages[o.pageName]
 	if !ok {
-		return usageErr(fmt.Sprintf("unknown --page %q (job, build, setup, error, palette)", o.pageName), "go run ./dev/perf capture my-change --page build")
+		return usageErr(fmt.Sprintf("unknown --page %q (job, build, folder, setup, error, palette)", o.pageName), "go run ./dev/perf capture my-change --page build")
 	}
 	o.page = p
 	if o.quick {

@@ -177,6 +177,20 @@ func TestProfileFocusAndFlat(t *testing.T) {
 	}
 }
 
+func TestFocusModelViewMatchesFolderView(t *testing.T) {
+	for _, fn := range []string{
+		"github.com/atm1020/jenktui/src/ui/components/folder.Model.View",
+		"github.com/atm1020/jenktui/src/ui/components/folder.(*Model).View",
+		"github.com/atm1020/jenktui/src/ui/components/job.(*Model).View",
+		"github.com/atm1020/jenktui/src/ui/components/build.(*Model).View",
+		"github.com/atm1020/jenktui/src/ui/components/dialogs/serversetup.(*Dialog).View",
+	} {
+		if !focusModelView.MatchString(fn) {
+			t.Errorf("focusModelView did not match %q", fn)
+		}
+	}
+}
+
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -301,6 +315,47 @@ func TestErrorDialogWorkloadRegistration(t *testing.T) {
 	}
 	if o.page.pkg != "./src/ui/components/dialogs/errorpage" || o.page.benchmark != "BenchmarkErrorDialogResizeFrame" || o.page.profileTest != "TestErrorDialogProfile" {
 		t.Fatalf("wrong error workload: %+v", o.page)
+	}
+}
+
+func TestFolderWorkloadRegistration(t *testing.T) {
+	o := measureOpts{pageName: "folder", rounds: 1, benchCount: 1, duration: 1e9}
+	if err := o.validate(); err != nil {
+		t.Fatal(err)
+	}
+	if o.page.pkg != "./src/ui/components/folder" || o.page.benchmark != "BenchmarkFolderScrollFrame" || o.page.profileTest != "TestFolderScrollProfile" {
+		t.Fatalf("wrong folder workload: %+v", o.page)
+	}
+}
+
+// TestRegisteredWorkloadsExist checks every --page entry against its
+// package's test sources. capture/ab refuse a package that lacks the replay
+// benchmark and silently skip a missing live profile, so a registration whose
+// workload file is absent (for example, left untracked) must fail here
+// rather than in the CLI.
+func TestRegisteredWorkloadsExist(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, p := range pages {
+		files, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(p.pkg), "*_test.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var src strings.Builder
+		for _, f := range files {
+			data, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			src.Write(data)
+		}
+		for _, fn := range []string{p.benchmark + "(b *testing.B)", p.profileTest + "(t *testing.T)"} {
+			if !strings.Contains(src.String(), "func "+fn) {
+				t.Errorf("--page %s: %s has no func %s", name, p.pkg, fn)
+			}
+		}
 	}
 }
 

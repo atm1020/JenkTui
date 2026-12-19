@@ -88,8 +88,8 @@ func NewModel(ctx *context.ProgramContext, width, height int) *Model {
 }
 
 // NewModelWithQuery starts My Runs pre-filtered to query instead of the
-// default unfiltered, date-descending view. Used by the Favorites page's
-// "jump to run history" action.
+// default unfiltered, date-descending view. Used by the job page's run
+// history action and the favorites dialog's "open runs" action.
 func NewModelWithQuery(ctx *context.ProgramContext, width, height int, query store.RunQuery) *Model {
 	m := NewModel(ctx, width, height)
 	m.query = query

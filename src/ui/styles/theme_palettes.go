@@ -126,7 +126,7 @@ func buildTheme(p palette) *Theme {
 		StageFailedBorder:      p.error,
 		StageAbortedBorder:     p.grey,
 		StageNotExecutedBorder: p.stageNotExecBorder,
-		StageFocusedBorder:     p.warning,
+		StageFocusedBorder:     p.accent,
 
 		// Gutter.
 		GutterLineNumber:  p.grey,

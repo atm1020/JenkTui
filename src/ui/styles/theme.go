@@ -108,6 +108,11 @@ type Theme struct {
 	Border     color.Color
 	SubtleText color.Color
 
+	// FocusDimmed is true on the dimmed copy returned while a modal covers the
+	// underlying page, so frames can drop their focus accent without losing
+	// title contrast and focused viewport borders can dim alongside them.
+	FocusDimmed bool
+
 	styles *Styles
 }
 
@@ -266,12 +271,17 @@ func (t *Theme) buildStyles() *Styles {
 		AlignVertical(lipgloss.Center).
 		Border(lipgloss.RoundedBorder())
 
+	selectedBorderColor := t.Highlight
+	if t.FocusDimmed {
+		selectedBorderColor = t.Border
+	}
+
 	return &Styles{
 		Base: base,
 
 		SelectedBase: base.Background(t.Primary).Foreground(t.HighlightForeground),
 
-		SelectedBorder: baseBorder.BorderForeground(t.Highlight),
+		SelectedBorder: baseBorder.BorderForeground(selectedBorderColor),
 		DefaultBorder:  baseBorder.BorderForeground(t.Border),
 		DialogBorder: base.Border(lipgloss.RoundedBorder()).
 			BorderForeground(t.Primary).
@@ -443,7 +453,36 @@ func GetTheme() *Theme {
 	if currentTheme == nil {
 		SwitchTheme(currentThemeType)
 	}
+	if focusDimmed {
+		return dimmedTheme()
+	}
 	return currentTheme
+}
+
+var (
+	focusDimmed  bool
+	dimmed       *Theme
+	dimmedSource *Theme
+)
+
+// SetFocusDimmed turns the focus accent off app-wide while a dialog covers
+// the page: only the dialog should look focused. GetTheme then returns a
+// copy of the current theme whose StageFocusedBorder is the plain border.
+// It is a distinct *Theme, so section caches keyed on the theme pointer
+// re-render once when a dialog opens and once when it closes.
+func SetFocusDimmed(on bool) {
+	focusDimmed = on
+}
+
+func dimmedTheme() *Theme {
+	if dimmed == nil || dimmedSource != currentTheme {
+		copied := *currentTheme
+		copied.StageFocusedBorder = copied.Border
+		copied.FocusDimmed = true
+		copied.styles = nil
+		dimmed, dimmedSource = &copied, currentTheme
+	}
+	return dimmed
 }
 
 // paletteFor maps a ThemeType to its palette, falling back to GitHub Dark so

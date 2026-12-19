@@ -132,7 +132,7 @@ func (m *GlobalSearchDialogCmp) View() string {
 
 	var keyMap help.KeyMap
 	if m.focusedView == SearchInput {
-		searchLineColor = t.StageFocusedBorder // Orange for focused
+		searchLineColor = t.Warning // the dialog's own orange focus line
 		resultLineColor = t.Border
 		inputKeys := m.searchInputModel.keyMap
 		if m.favoritesScope {
@@ -141,7 +141,7 @@ func (m *GlobalSearchDialogCmp) View() string {
 		keyMap = inputKeys
 	} else {
 		searchLineColor = t.Border
-		resultLineColor = t.StageFocusedBorder // Orange for focused
+		resultLineColor = t.Warning // the dialog's own orange focus line
 		keyMap = m.searchResultModel.keyMap
 	}
 

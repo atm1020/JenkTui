@@ -182,6 +182,7 @@ func getDefaultKeyMapConfig() context.KeyMapConfig {
 			Up:       context.KeyBinding{"up", "k"},
 			Enter:    context.KeyBinding{"enter"},
 			Favorite: context.KeyBinding{"F"},
+			Search:   context.KeyBinding{"/"},
 		},
 		Logviewer: context.LogviewerKeyMapConfig{
 			Up:              context.KeyBinding{"k", "up"},
