@@ -2,7 +2,9 @@ version: "2"
 linters:
   enable:
     - bodyclose
+    - depguard
     # - exhaustive
+    - forbidigo
     # - goconst
     # - godot
     # - godox
@@ -29,6 +31,137 @@ linters:
     - errcheck
     - ineffassign
     - unused
+  settings:
+    depguard:
+      rules:
+        leaf-packages:
+          list-mode: strict
+          files:
+            - "**/src/buildstatus/**"
+            - "**/src/constants/**"
+            - "**/src/jenkinshttp/**"
+            - "**/src/jobref/**"
+            - "**/src/theme/**"
+            - "**/src/version/**"
+            - "!$test"
+          allow:
+            - $gostd
+        no-dev-in-src:
+          files:
+            - "**/src/**"
+            - "**/main.go"
+            - "!**/dev/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/atm1020/jenktui/dev
+              desc: production code must not import dev/ harnesses or fixtures
+        core-no-ui:
+          files:
+            - "**/src/**"
+            - "!**/src/ui/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/atm1020/jenktui/src/ui
+              desc: core/backend packages must not depend on src/ui
+            - pkg: charm.land/bubbletea/v2
+              desc: core/backend packages must not depend on Bubble Tea
+            - pkg: charm.land/bubbles/v2
+              desc: core/backend packages must not depend on Bubbles UI components
+            - pkg: charm.land/lipgloss/v2
+              desc: core/backend packages must not depend on Lip Gloss styling
+        store-boundaries:
+          list-mode: strict
+          files:
+            - "**/src/store/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - modernc.org/sqlite
+            - github.com/atm1020/jenktui/src/buildstatus
+            - github.com/atm1020/jenktui/src/jobref
+        sqlite-only-in-store:
+          files:
+            - "**/src/**"
+            - "!**/src/store/**"
+            - "!$test"
+          deny:
+            - pkg: modernc.org/sqlite
+              desc: SQLite access belongs in src/store
+            - pkg: database/sql
+              desc: SQL access belongs in src/store
+        notifications-only-in-app-shell:
+          files:
+            - "**/src/**"
+            - "!**/src/ui/*.go"
+            - "!**/src/notification/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/atm1020/jenktui/src/notification
+              desc: notifications are dispatched centrally by the app shell (src/ui)
+            - pkg: github.com/gen2brain/beeep
+              desc: desktop notifications must go through src/notification
+        ui-primitives-boundaries:
+          files:
+            - "**/src/ui/animation/**"
+            - "**/src/ui/block/**"
+            - "**/src/ui/highlight/**"
+            - "**/src/ui/router/**"
+            - "**/src/ui/stagetimeline/**"
+            - "**/src/ui/styles/**"
+            - "**/src/ui/table/**"
+            - "**/src/ui/util/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/atm1020/jenktui/src/ui/components
+              desc: UI primitives must not depend on UI components or dialogs
+            - pkg: github.com/atm1020/jenktui/src/ui/buildaction
+              desc: UI primitives must not depend on buildaction workflows
+            - pkg: github.com/atm1020/jenktui/src/store
+              desc: UI primitives must not depend on persistence (src/store)
+            - pkg: github.com/atm1020/jenktui/src/poll
+              desc: UI primitives must not depend on polling (src/poll)
+            - pkg: github.com/atm1020/jenktui/src/config
+              desc: UI primitives must not load src/config directly
+        ui-components-boundaries:
+          files:
+            - "**/src/ui/components/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/atm1020/jenktui/src/config
+              desc: UI components must read config from context.ProgramContext, not src/config
+            - pkg: github.com/atm1020/jenktui/src/theme
+              desc: UI components must use src/ui/styles instead of src/theme directly
+            - pkg: github.com/atm1020/jenktui/src/jenkinshttp
+              desc: HTTP/TLS setup belongs in src/ui or src/serversetup, not UI components
+            - pkg: github.com/atm1020/jenktui/src/ui/perfprofile
+              desc: perfprofile is test/benchmark-only and must not be imported by production UI components
+            - pkg: github.com/atm1020/jenktui/src/log
+              desc: logger setup belongs in main/src/ui; use charm.land/log/v2 in components
+        dialogs-boundaries:
+          files:
+            - "**/src/ui/components/dialogs/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/atm1020/jenktui/src/poll
+              desc: dialogs must not manage poll watches directly
+            - pkg: github.com/atm1020/jenktui/src/stagegraph
+              desc: dialogs must not fetch stage graphs directly
+            - pkg: github.com/atm1020/jenktui/src/ui/buildaction
+              desc: dialogs must not invoke buildaction workflows directly
+            - pkg: github.com/atm1020/jenktui/src/ui/components/dialogs
+              desc: dialogs must not depend on other dialogs
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: '^poll\.Manager\.Results$'
+          pkg: '^github\.com/atm1020/jenktui/src/poll$'
+          msg: "poll.Manager.Results() has one intended consumer: the app shell (src/ui)"
+        - pattern: '^store\.Store\.(ApplyRunObservation|AckCompletions)$'
+          pkg: '^github\.com/atm1020/jenktui/src/store$'
+          msg: "Jenkins observations and completion acks must be persisted centrally by src/poll"
+        - pattern: '^lipgloss\.Color$'
+          pkg: '^charm\.land/lipgloss/v2$'
+          msg: "use styles.GetTheme() and shared styles instead of literal lipgloss.Color"
   exclusions:
     generated: lax
     presets:
@@ -37,6 +170,21 @@ linters:
       - text: '(slog|log)\.\w+'
         linters:
           - noctx
+      - path: '_test\.go$'
+        linters:
+          - forbidigo
+      - path: '(^|/)src/ui/[^/]+\.go$'
+        text: 'poll\.Manager\.Results'
+        linters:
+          - forbidigo
+      - path: '(^|/)src/(poll|store)/'
+        text: 'ApplyRunObservation|AckCompletions'
+        linters:
+          - forbidigo
+      - path: '(^|/)src/(theme|ui/styles)/'
+        text: 'lipgloss\.Color'
+        linters:
+          - forbidigo
 issues:
   max-issues-per-linter: 0
   max-same-issues: 0
