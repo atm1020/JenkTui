@@ -19,15 +19,11 @@ Run live verification after changes under `src/ui/`, `src/poll/`, `src/store/`,
 `src/notification/`, `src/config/`, `src/context/` (including keybindings),
 `src/buildstatus/`, `src/jobref/`, or `main.go`.
 
-Read [verify-jenktui](.agents/skills/verify-jenktui/SKILL.md) and the matching
+Follow [verify-jenktui](.agents/skills/verify-jenktui/SKILL.md) and the matching
 recipe in its [feature index](.agents/skills/verify-jenktui/features/README.md).
-Use its real-binary/local-Docker-Jenkins harness with isolated `$HOME` and private
-tmux server: build `dist/bin/jt` from `./dev/jt`, then run `up` and `doctor`.
-Drive **every** recipe entry point, snap before and after, and verify side effects
-in `runs.db` and Jenkins state. Run `down` after **every attempt**, including failures.
-Report what was proved and its evidence path `dist/verify/<RUN>/`. If Docker or
-Jenkins is unavailable, report the skip and reason; never claim live behavior
-from unit tests alone.
+This is a local session check (evidence under `dist/verify/` is gitignored and
+not a git-diff/PR requirement); never claim live behavior from unit tests alone,
+and note if Docker or Jenkins was unavailable.
 
 ## Performance verification
 
