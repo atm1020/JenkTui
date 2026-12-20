@@ -27,6 +27,7 @@ go run ./dev/perf ab my-change --base HEAD --page build    # build-page workload
 go run ./dev/perf capture error-dialog --page error        # HTML error dialog resize workload
 go run ./dev/perf ab my-change --base HEAD --page folder   # folder listing scroll workload
 go run ./dev/perf ab my-change --base HEAD --page myruns   # My Runs listing scroll workload
+go run ./dev/perf ab my-change --base HEAD --page scriptview # Replay Script scroll workload
 go run ./dev/perf list
 ```
 
@@ -84,6 +85,22 @@ Reference (2026-12-20, framed summary + table redesign vs `55527be` + workload,
 ranges-separate), `bench_allocs_per_op` 23409 → 3083 (−86.8%, ranges-separate),
 `cpu_model_view_ms` 1620 → 690 ms (−57.4%, ranges-separate),
 `terminal_bytes_per_second` 31.0 KB → 24.7 KB (−20.3%, ranges-separate).
+
+`--page scriptview` measures `scriptview-scroll-v1`: a 160×50 Replay Script
+page displaying a 200-line Groovy pipeline script, scrolling down one line
+every 50 ms and then back up. `BenchmarkScriptViewScrollFrame` measures one
+step's Update/View pair; `TestScriptViewScrollProfile` uses the shared harness,
+and `TestScriptViewScrollProfileChangesVisibleFrame` guards that each step
+changes the screen. The workload only drives the page's message API, so the
+same `src/ui/components/scriptview/profile_test.go` also runs against Replay
+Script pages that predate it via `git commit-tree` on top of the base ref.
+
+Reference (2026-12-20, framed panel redesign vs `51cd658` + workload, 5 rounds,
+`scriptview-redesign`): `bench_ns_per_op` 4.03 ms → 3.22 ms (−20.1%,
+ranges-separate), `bench_bytes_per_op` 1.43 MB → 747 KB (−47.9%,
+ranges-separate), `cpu_model_view_ms` 1020 → 820 ms (−19.6%, ranges-separate),
+`terminal_bytes_per_second` 10.3 KB → 13.0 KB (+26.9%, ranges-separate, live
+bottom-right scroll readout + side borders).
 
 Each round runs:
 

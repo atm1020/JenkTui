@@ -19,7 +19,7 @@ import (
 
 // Focus filters, equivalent to `go tool pprof -focus` with these patterns.
 var (
-	focusModelView = regexp.MustCompile(`components/((job|build|myruns)\.\(\*Model\)|folder\.(\(\*Model\)|Model)|dialogs/serversetup\.\(\*Dialog\))\.View$`)
+	focusModelView = regexp.MustCompile(`components/((job|build|myruns|scriptview)\.\(\*Model\)|folder\.(\(\*Model\)|Model)|dialogs/serversetup\.\(\*Dialog\))\.View$`)
 	focusRenderer  = regexp.MustCompile(`cursedRenderer`)
 )
 

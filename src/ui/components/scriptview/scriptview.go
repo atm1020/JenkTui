@@ -4,16 +4,21 @@ import (
 	c "context"
 	"errors"
 	"fmt"
+	"math"
+	"net/http"
 	"os"
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/atm1020/jenktui/src/context"
 	"github.com/atm1020/jenktui/src/jobref"
 	"github.com/atm1020/jenktui/src/poll"
 	"github.com/atm1020/jenktui/src/ui/animation"
+	"github.com/atm1020/jenktui/src/ui/block"
 	"github.com/atm1020/jenktui/src/ui/highlight"
 	"github.com/atm1020/jenktui/src/ui/styles"
 	"github.com/atm1020/jenktui/src/ui/util"
@@ -23,8 +28,19 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/atm1020/gojenkins"
+)
+
+const (
+	minFrameWidth        = 4
+	minFrameHeight       = 3
+	horizontalScrollStep = 6
+	scriptFileName       = "mainScript.groovy"
+	// replayJobMetaTree fetches only the fields needed for replay trigger
+	// baseline correlation and target classification when opened by URL.
+	replayJobMetaTree = "_class,name,url,lastBuild[number],nextBuildNumber"
 )
 
 type RawLines *[]string
@@ -37,10 +53,21 @@ type EditScriptMsg struct {
 	Content string
 }
 
+// scriptFetchSequence allocates globally unique request tokens across all
+// scriptview models so a late ScriptFetchedMsg from a previously closed page
+// can never match a newly opened replay view.
+var scriptFetchSequence atomic.Uint64
+
+func nextScriptFetchGeneration() uint64 {
+	return scriptFetchSequence.Add(1)
+}
+
 type ScriptFetchedMsg struct {
-	Generation int
+	Generation uint64
 	Content    string
+	JobMeta    *gojenkins.JobResponse
 	Error      error
+	ErrorTitle string
 }
 
 type Model struct {
@@ -48,16 +75,24 @@ type Model struct {
 	wWidth  int
 	wHeight int
 
-	viewport viewport.Model
-	keyMap   KeyMap
-	content  string
+	viewport      viewport.Model
+	viewportReady bool
+	keyMap        KeyMap
 
-	loading  bool
-	pulseBar *animation.PulseBar
+	originalContent string
+	content         string
+	edited          bool
+	lineCount       int
+
+	loading      bool
+	loadFailed   bool
+	loadErrTitle string
+	pulseBar     *animation.PulseBar
 
 	pipelineRun       *gojenkins.PipelineRun
 	job               *gojenkins.Job
-	requestGeneration int
+	needsJobMeta      bool
+	requestGeneration uint64
 	cancelRequest     c.CancelFunc
 }
 
@@ -74,24 +109,53 @@ func NewModel(ctx *context.ProgramContext, width, height int, job *gojenkins.Job
 	}
 }
 
-func appendStyle(content string) []string {
-	// Apply syntax highlighting for Groovy
-	highlighted := highlight.SyntaxHighlight(content, "script.groovy")
+// NewModelFromURL opens the replay script view immediately from a stored job
+// URL and build ID without contacting Jenkins before navigation. Init fetches
+// the replay script and lightweight job metadata concurrently.
+func NewModelFromURL(ctx *context.ProgramContext, width, height int, jobURL, buildID string) *Model {
+	absURL := jobref.ToAbsolute(ctx.Jenkins.Server, jobURL)
+	jobID, parentIDs := jobref.ToIDAndParents(absURL)
+	job := ctx.Jenkins.JobRef(jobID, parentIDs...)
+	job.Raw.URL = absURL
+	job.Raw.Name = jobref.DecodeName(jobID)
+	run := &gojenkins.PipelineRun{
+		ID:   buildID,
+		Base: strings.TrimRight(job.Base, "/") + "/" + buildID,
+		Job:  job,
+	}
+	m := NewModel(ctx, width, height, job, run)
+	m.needsJobMeta = true
+	return m
+}
 
-	lines := strings.Split(highlighted, "\n")
-	lineNumStyle := styles.GetTheme().S().LineNumber
-	lon := len(strconv.Itoa(len(lines) + 1))
-
-	for lineNum, v := range lines {
-		lineNumPadding := strings.Repeat(" ", lon-len(strconv.Itoa(lineNum)))
-		lines[lineNum] = lineNumStyle.Render(fmt.Sprintf("%d%s  ", lineNum+1, lineNumPadding)) + v
+func formatScriptLines(content string) ([]string, int) {
+	if content == "" {
+		return nil, 0
 	}
 
-	return lines
+	normalized := strings.ReplaceAll(content, "\r\n", "\n")
+	highlighted := highlight.SyntaxHighlight(normalized, scriptFileName)
+
+	lines := strings.Split(highlighted, "\n")
+	t := styles.GetTheme()
+	numStyle := t.S().LineNumber
+	sep := t.S().Gutter.Separator.Render("│")
+	numWidth := max(2, len(strconv.Itoa(len(lines))))
+
+	for i, line := range lines {
+		lines[i] = numStyle.Render(fmt.Sprintf(" %*d ", numWidth, i+1)) + sep + " " + line
+	}
+
+	return lines, len(lines)
 }
 
 func (m *Model) Init() tea.Cmd {
 	m.loading = true
+	m.loadFailed = false
+	m.loadErrTitle = ""
+	if m.pulseBar == nil {
+		m.pulseBar = animation.New(animation.Settings{Width: 32, FPS: 10})
+	}
 	return tea.Batch(m.pulseBar.Init(), m.fetchScript())
 }
 
@@ -99,7 +163,7 @@ func (m *Model) Update(msg tea.Msg) (util.JenkTuiModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		return m, m.handleWindowSizeMsg(msg)
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		return m, m.handleKeyPressUpdate(msg)
 	case ScriptFetchedMsg:
 		return m, m.handleScriptFetched(msg)
@@ -107,36 +171,43 @@ func (m *Model) Update(msg tea.Msg) (util.JenkTuiModel, tea.Cmd) {
 		return m, m.handleAnimationStep(msg)
 	case EditScriptMsg:
 		return m, m.handleEditScript(msg)
+	case util.ThemeChangedMsg:
+		return m, m.handleThemeChanged()
 	default:
 		return m, m.updateViewport(msg)
 	}
 }
 
 func (m *Model) View() string {
-	if m.loading {
-		return m.renderLoading()
-	}
+	opts := m.frameOpts()
+	iw, ih := m.innerSize()
+	t := styles.GetTheme()
 
-	m.viewport.Style = styles.GetTheme().S().SelectedBorder.
-		BorderTop(true).
-		BorderBottom(true).
-		BorderLeft(false).
-		BorderRight(false)
-	return m.viewport.View()
+	switch {
+	case m.loading:
+		return block.RenderFrame(opts, m.renderLoadingBody(iw, ih))
+	case m.loadFailed:
+		return block.RenderFrame(opts, m.renderLoadErrorBody(iw, ih))
+	case m.lineCount == 0:
+		msg := t.S().Base.Foreground(t.Grey).Italic(true).Render(ansi.Truncate("Replay script is empty", iw, "…"))
+		return block.RenderFrame(opts, lipgloss.Place(iw, ih, lipgloss.Center, lipgloss.Center, msg))
+	default:
+		return block.RenderFrame(opts, m.viewport.View())
+	}
 }
 
 func (m *Model) ID() string {
-	return "script:" + jobref.ToDisplayName(m.job.GetDetails().URL) + "/" + m.pipelineRun.ID
+	return "script:" + jobref.ToDisplayName(m.jobURL()) + "/" + m.runID()
 }
 
 func (m *Model) UpdateFooter() tea.Cmd {
-	return util.CmdFooterUrl(fmt.Sprintf("%smainScript.groovy", m.job.GetDetails().URL))
+	return util.CmdFooterUrl(fmt.Sprintf("%s%s", m.jobURL(), scriptFileName))
 }
 
 func (m *Model) CleanUp() tea.Cmd {
 	m.cancelInFlightRequest()
 	m.loading = false
-	m.requestGeneration++
+	m.requestGeneration = nextScriptFetchGeneration()
 	if m.pulseBar != nil {
 		m.pulseBar.Stop()
 	}
@@ -147,16 +218,282 @@ func (m *Model) KeyMap() help.KeyMap {
 	return m.keyMap
 }
 
+func (m *Model) outerSize() (w, h int) {
+	return max(minFrameWidth, m.wWidth), max(minFrameHeight, m.wHeight)
+}
+
+func (m *Model) innerSize() (w, h int) {
+	ow, oh := m.outerSize()
+	return max(1, ow-2), max(1, oh-2)
+}
+
+func (m *Model) jobURL() string {
+	if m.job == nil {
+		return ""
+	}
+	if details := m.job.GetDetails(); details != nil {
+		return details.URL
+	}
+	return ""
+}
+
+func (m *Model) runID() string {
+	if m.pipelineRun == nil {
+		return ""
+	}
+	return m.pipelineRun.ID
+}
+
+func (m *Model) scriptIdentity() string {
+	display := jobref.ToDisplayName(m.jobURL())
+	runID := m.runID()
+
+	var contextPart string
+	switch {
+	case display != "" && runID != "":
+		contextPart = fmt.Sprintf("%s #%s", display, runID)
+	case display != "":
+		contextPart = display
+	case runID != "":
+		contextPart = "#" + runID
+	}
+
+	if contextPart == "" {
+		return scriptFileName
+	}
+	return contextPart + " · " + scriptFileName
+}
+
+func (m *Model) frameOpts() block.FrameOpts {
+	ow, oh := m.outerSize()
+	return block.FrameOpts{
+		Title:       "replay",
+		Note:        m.scriptIdentity(),
+		Right:       m.headerRight(),
+		BottomRight: m.scrollReadout(),
+		Width:       ow,
+		Height:      oh,
+		Active:      true,
+	}
+}
+
+func (m *Model) headerRight() string {
+	t := styles.GetTheme()
+	subtle := t.S().Base.Foreground(t.SubtleText)
+
+	if m.loading {
+		return subtle.Render("loading")
+	}
+	if m.loadFailed {
+		return ""
+	}
+
+	parts := make([]string, 0, 2)
+	if m.edited {
+		parts = append(parts, t.S().Base.Foreground(t.Warning).Bold(true).Render("edited"))
+	}
+	parts = append(parts, subtle.Render(lineCountLabel(m.lineCount)))
+
+	sep := t.S().Base.Foreground(t.FaintBorder).Render(" · ")
+	return strings.Join(parts, sep)
+}
+
+func (m *Model) scrollReadout() string {
+	if m.loading || m.loadFailed || m.lineCount == 0 || !m.viewportReady {
+		return ""
+	}
+	first := min(m.lineCount, m.viewport.YOffset()+1)
+	visible := m.viewport.VisibleLineCount()
+	if visible <= 0 {
+		_, visible = m.innerSize()
+	}
+	last := min(m.lineCount, first+visible-1)
+	pct := int(math.Round(m.viewport.ScrollPercent() * 100))
+
+	t := styles.GetTheme()
+	return t.S().Base.Foreground(t.SubtleText).Render(fmt.Sprintf("%d-%d/%d · %d%%", first, last, m.lineCount, pct))
+}
+
+func lineCountLabel(n int) string {
+	if n == 1 {
+		return "1 line"
+	}
+	return fmt.Sprintf("%d lines", n)
+}
+
+func (m *Model) renderLoadingBody(iw, ih int) string {
+	t := styles.GetTheme()
+	label := t.S().Base.Foreground(t.SubtleText).Render(ansi.Truncate("Loading replay script…", iw, "…"))
+
+	content := label
+	if m.pulseBar != nil && ih >= 2 {
+		bar := t.S().Base.Foreground(t.Primary).Render(ansi.Truncate(m.pulseBar.View(), iw, ""))
+		if ih >= 3 {
+			content = lipgloss.JoinVertical(lipgloss.Center, label, "", bar)
+		} else {
+			content = lipgloss.JoinVertical(lipgloss.Center, label, bar)
+		}
+	}
+
+	return lipgloss.Place(iw, ih, lipgloss.Center, lipgloss.Center, content)
+}
+
+func (m *Model) renderLoadErrorBody(iw, ih int) string {
+	t := styles.GetTheme()
+	headline := "Could not load replay script."
+	if m.loadErrTitle != "" {
+		headline = m.loadErrTitle + "."
+	}
+	errLine := t.S().Base.Foreground(t.Error).Render(ansi.Truncate(headline, iw, "…"))
+	content := errLine
+	if back := m.keyMap.Back.Help().Key; back != "" && ih >= 2 {
+		hint := t.S().Base.Foreground(t.SubtleText).Render(ansi.Truncate(back+": Back returns to the previous page", iw, "…"))
+		if ih >= 3 {
+			content = lipgloss.JoinVertical(lipgloss.Center, errLine, "", hint)
+		} else {
+			content = lipgloss.JoinVertical(lipgloss.Center, errLine, hint)
+		}
+	}
+	return lipgloss.Place(iw, ih, lipgloss.Center, lipgloss.Center, content)
+}
+
+func (m *Model) initViewport() {
+	iw, ih := m.innerSize()
+	m.viewport = viewport.New(
+		viewport.WithWidth(iw),
+		viewport.WithHeight(ih),
+	)
+	// Restrict viewport's built-in keys to non-letter paging chords; all
+	// configured Scriptview directional bindings are dispatched in
+	// handleKeyPressUpdate so custom letter bindings (e.g. w/a/s/d) are never
+	// shadowed by viewport defaults like "d" (half-page down) or "u".
+	m.viewport.KeyMap = viewport.KeyMap{
+		PageDown:     key.NewBinding(key.WithKeys("pgdown", "space")),
+		PageUp:       key.NewBinding(key.WithKeys("pgup")),
+		HalfPageDown: key.NewBinding(key.WithKeys("ctrl+d")),
+		HalfPageUp:   key.NewBinding(key.WithKeys("ctrl+u")),
+	}
+	m.viewport.SetHorizontalStep(horizontalScrollStep)
+	m.viewport.Style = lipgloss.NewStyle()
+	m.viewportReady = true
+}
+
+func (m *Model) syncViewportSize() {
+	if !m.viewportReady {
+		return
+	}
+	iw, ih := m.innerSize()
+	m.viewport.SetWidth(iw)
+	m.viewport.SetHeight(ih)
+}
+
+func (m *Model) setScriptContent(content string, preserveScroll bool) {
+	if !m.viewportReady {
+		m.initViewport()
+	}
+	yOff, xOff := 0, 0
+	if preserveScroll {
+		yOff = m.viewport.YOffset()
+		xOff = m.viewport.XOffset()
+	}
+
+	lines, count := formatScriptLines(content)
+	m.lineCount = count
+	m.viewport.SetContentLines(lines)
+	m.viewport.SetYOffset(yOff)
+	m.viewport.SetXOffset(xOff)
+}
+
+func fetchReplayJobMeta(ctx c.Context, job *gojenkins.Job) (*gojenkins.JobResponse, error) {
+	if job == nil || job.Jenkins == nil || job.Jenkins.Requester == nil {
+		return nil, errors.New("jenkins client is unavailable")
+	}
+	var meta gojenkins.JobResponse
+	resp, err := job.Jenkins.Requester.GetJSON(ctx, job.Base, &meta, map[string]string{"tree": replayJobMetaTree})
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	if err != nil {
+		return nil, err
+	}
+	if resp == nil {
+		return nil, errors.New("empty response from Jenkins")
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("unexpected status %d", resp.StatusCode)
+	}
+	return &meta, nil
+}
+
 func (m *Model) fetchScript() tea.Cmd {
 	m.cancelInFlightRequest()
 	requestCtx, cancel := m.ctx.RequestContext()
 	m.cancelRequest = cancel
-	m.requestGeneration++
+	m.requestGeneration = nextScriptFetchGeneration()
 	generation := m.requestGeneration
+	run := m.pipelineRun
+	job := m.job
+	fetchMeta := m.needsJobMeta
 
 	return func() tea.Msg {
-		scriptContent, err := m.pipelineRun.GetReplayScript(requestCtx)
-		return ScriptFetchedMsg{Generation: generation, Content: scriptContent, Error: err}
+		// Cancel the script fetch immediately if job metadata fails, while
+		// letting lightweight job metadata finish so a deleted job always
+		// reports "Failed to get job" deterministically instead of racing with
+		// the build replay 404.
+		scriptCtx, cancelScript := c.WithCancel(requestCtx)
+		defer cancelScript()
+
+		var (
+			scriptContent string
+			scriptErr     error
+			jobMeta       *gojenkins.JobResponse
+			metaErr       error
+		)
+
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			scriptContent, scriptErr = run.GetReplayScript(scriptCtx)
+		}()
+
+		if fetchMeta {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				meta, err := fetchReplayJobMeta(requestCtx, job)
+				if err != nil {
+					metaErr = err
+					cancelScript()
+					return
+				}
+				jobMeta = meta
+			}()
+		}
+
+		wg.Wait()
+
+		if errors.Is(requestCtx.Err(), c.Canceled) {
+			return ScriptFetchedMsg{Generation: generation, Error: requestCtx.Err()}
+		}
+		if metaErr != nil && !errors.Is(metaErr, c.Canceled) {
+			return ScriptFetchedMsg{Generation: generation, Error: metaErr, ErrorTitle: "Failed to get job"}
+		}
+		if scriptErr != nil && !errors.Is(scriptErr, c.Canceled) {
+			return ScriptFetchedMsg{Generation: generation, Error: scriptErr, ErrorTitle: "Failed to fetch replay script"}
+		}
+		if metaErr != nil {
+			return ScriptFetchedMsg{Generation: generation, Error: metaErr, ErrorTitle: "Failed to get job"}
+		}
+		if scriptErr != nil {
+			return ScriptFetchedMsg{Generation: generation, Error: scriptErr, ErrorTitle: "Failed to fetch replay script"}
+		}
+
+		return ScriptFetchedMsg{
+			Generation: generation,
+			Content:    scriptContent,
+			JobMeta:    jobMeta,
+		}
 	}
 }
 
@@ -167,25 +504,14 @@ func (m *Model) cancelInFlightRequest() {
 	}
 }
 
-func (m *Model) renderLoading() string {
-	t := styles.GetTheme()
-	base := t.S().Base
-	content := base.Render(
-		fmt.Sprintf("Loading Replay Script\n\n%s", m.pulseBar.View()),
-	)
-
-	return lipgloss.Place(
-		m.wWidth,
-		m.wHeight,
-		lipgloss.Center,
-		lipgloss.Center,
-		content,
-		lipgloss.WithWhitespaceStyle(base),
-	)
-}
-
 func (m *Model) runScript() tea.Cmd {
 	return func() tea.Msg {
+		if m.needsJobMeta {
+			return util.ErrorMsg{
+				Error: errors.New("job metadata is unavailable"),
+				Title: "Failed to prepare replay tracking",
+			}
+		}
 		params := map[string]string{}
 		params["mainScript"] = m.content
 		// Replay gets a deadline but is deliberately not tied to CleanUp:
@@ -272,15 +598,30 @@ func (m *Model) editScript() tea.Cmd {
 	})
 }
 
-func (m *Model) handleKeyPressMsg(msg tea.KeyMsg) tea.Cmd {
-	if key.Matches(msg, m.keyMap.Run) {
+func (m *Model) handleKeyPressUpdate(msg tea.KeyPressMsg) tea.Cmd {
+	if m.loading || m.loadFailed {
+		return nil
+	}
+	switch {
+	case key.Matches(msg, m.keyMap.Run):
 		return tea.Batch(
 			m.runScript(),
 			util.CmdHandler(util.OpenJobTargetMsg{Target: util.TargetFromJob(m.ctx.Jenkins, m.job)}),
 		)
-	}
-	if key.Matches(msg, m.keyMap.Edit) {
+	case key.Matches(msg, m.keyMap.Edit):
 		return m.editScript()
+	case key.Matches(msg, m.keyMap.Up):
+		m.viewport.ScrollUp(1)
+		return nil
+	case key.Matches(msg, m.keyMap.Down):
+		m.viewport.ScrollDown(1)
+		return nil
+	case key.Matches(msg, m.keyMap.Left):
+		m.viewport.ScrollLeft(horizontalScrollStep)
+		return nil
+	case key.Matches(msg, m.keyMap.Right):
+		m.viewport.ScrollRight(horizontalScrollStep)
+		return nil
 	}
 	m.viewport, _ = m.viewport.Update(msg)
 	return nil
@@ -288,18 +629,8 @@ func (m *Model) handleKeyPressMsg(msg tea.KeyMsg) tea.Cmd {
 
 func (m *Model) handleWindowSizeMsg(msg tea.WindowSizeMsg) tea.Cmd {
 	m.wWidth, m.wHeight = msg.Width, msg.Height
-	if !m.loading {
-		m.viewport.SetWidth(msg.Width)
-		m.viewport.SetHeight(msg.Height)
-	}
-	return m.updateViewport(msg)
-}
-
-func (m *Model) handleKeyPressUpdate(msg tea.KeyMsg) tea.Cmd {
-	if m.loading {
-		return nil
-	}
-	return m.handleKeyPressMsg(msg)
+	m.syncViewportSize()
+	return nil
 }
 
 func (m *Model) handleScriptFetched(msg ScriptFetchedMsg) tea.Cmd {
@@ -307,41 +638,77 @@ func (m *Model) handleScriptFetched(msg ScriptFetchedMsg) tea.Cmd {
 		return nil
 	}
 	m.cancelInFlightRequest()
+	if m.pulseBar != nil {
+		m.pulseBar.Stop()
+	}
 	if msg.Error != nil {
 		m.loading = false
-		if m.pulseBar != nil {
-			m.pulseBar.Stop()
-		}
 		if errors.Is(msg.Error, c.Canceled) {
 			return nil
 		}
-		return util.CmdHandler(util.ErrorMsg{Error: msg.Error, Title: "Failed to fetch replay script"})
+		m.loadFailed = true
+		title := msg.ErrorTitle
+		if title == "" {
+			title = "Failed to fetch replay script"
+		}
+		m.loadErrTitle = title
+		return util.CmdHandler(util.ErrorMsg{Error: msg.Error, Title: title})
 	}
 	m.loading = false
+	m.loadFailed = false
+	m.loadErrTitle = ""
+	if msg.JobMeta != nil && m.job != nil {
+		if m.job.Raw == nil {
+			m.job.Raw = new(gojenkins.JobResponse)
+		}
+		if msg.JobMeta.Class != "" {
+			m.job.Raw.Class = msg.JobMeta.Class
+		}
+		if msg.JobMeta.Name != "" {
+			m.job.Raw.Name = msg.JobMeta.Name
+		}
+		if msg.JobMeta.URL != "" {
+			m.job.Raw.URL = msg.JobMeta.URL
+		}
+		if msg.JobMeta.LastBuild.Number > 0 {
+			m.job.Raw.LastBuild = msg.JobMeta.LastBuild
+		}
+		if msg.JobMeta.NextBuildNumber > 0 {
+			m.job.Raw.NextBuildNumber = msg.JobMeta.NextBuildNumber
+		}
+		m.needsJobMeta = false
+	}
+	m.originalContent = msg.Content
 	m.content = msg.Content
-	m.viewport = viewport.New(
-		viewport.WithHeight(m.wHeight),
-		viewport.WithWidth(m.wWidth),
-	)
-	m.viewport.SetContentLines(appendStyle(m.content))
+	m.edited = false
+	m.initViewport()
+	m.setScriptContent(m.content, false)
 	return nil
 }
 
 func (m *Model) handleAnimationStep(msg animation.StepMsg) tea.Cmd {
-	if m.loading {
+	if m.loading && m.pulseBar != nil {
 		return m.pulseBar.Update(msg)
 	}
-	return m.updateViewport(msg)
+	return nil
 }
 
 func (m *Model) handleEditScript(msg EditScriptMsg) tea.Cmd {
 	m.content = msg.Content
-	m.viewport.SetContentLines(appendStyle(m.content))
-	return m.updateViewport(msg)
+	m.edited = m.content != m.originalContent
+	m.setScriptContent(m.content, true)
+	return nil
+}
+
+func (m *Model) handleThemeChanged() tea.Cmd {
+	if !m.loading && !m.loadFailed && m.viewportReady {
+		m.setScriptContent(m.content, true)
+	}
+	return nil
 }
 
 func (m *Model) updateViewport(msg tea.Msg) tea.Cmd {
-	if !m.loading {
+	if !m.loading && !m.loadFailed && m.viewportReady {
 		m.viewport, _ = m.viewport.Update(msg)
 	}
 	return nil

@@ -15,6 +15,7 @@ import (
 	"github.com/atm1020/jenktui/src/store"
 	"github.com/atm1020/jenktui/src/ui/buildaction"
 	"github.com/atm1020/jenktui/src/ui/components/build"
+	"github.com/atm1020/jenktui/src/ui/components/scriptview"
 	"github.com/atm1020/jenktui/src/ui/styles"
 	"github.com/atm1020/jenktui/src/ui/util"
 
@@ -771,35 +772,115 @@ func must(t *testing.T, err error) {
 	}
 }
 
-// Replay resolves the row back into a live job and pipeline run and hands both
-// to the script view, the same replay the job and build views offer.
+// Replay navigates immediately with the stored job URL and build ID without
+// blocking on Jenkins requests; the script view fetches its script from Init.
 func TestReplayRunOpensScriptView(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-		switch request.URL.Path {
-		case "/job/demo/api/json":
-			_ = json.NewEncoder(w).Encode(map[string]any{"name": "demo", "url": "http://" + request.Host + "/job/demo/"})
-		case "/job/demo/42/wfapi/describe/api/json":
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": "42", "name": "#42", "status": "SUCCESS"})
-		default:
-			http.NotFound(w, request)
-		}
+		t.Errorf("unexpected network request before scriptview navigation: %s %s", request.Method, request.URL.Path)
+		http.NotFound(w, request)
 	}))
 	defer server.Close()
 
 	m := newTestModel(t, store.New(t.TempDir()))
 	m.ctx.Jenkins = gojenkins.CreateJenkins(nil, server.URL)
 
-	msg := m.replayRun(store.RunRecord{JobURL: server.URL + "/job/demo/", BuildID: "42"})()
+	jobURL := server.URL + "/job/demo/"
+	msg := m.replayRun(store.RunRecord{JobURL: jobURL, BuildID: "42"})()
 
 	replay, ok := msg.(build.ReplayMsg)
 	if !ok {
 		t.Fatalf("replay result = %#v, want build.ReplayMsg", msg)
 	}
-	if replay.Job == nil || replay.Job.GetName() != "demo" {
-		t.Fatalf("replay job = %#v, want demo", replay.Job)
+	if replay.Job != nil {
+		t.Fatalf("replay job = %#v, want nil (resolved after navigation)", replay.Job)
 	}
-	if replay.PipelineRun.ID != "42" || replay.PipelineRun.Job == nil {
-		t.Fatalf("replay run = %#v, want run 42 carrying its job", replay.PipelineRun)
+	if replay.JobURL != jobURL || replay.BuildID != "42" {
+		t.Fatalf("replay = %#v, want JobURL=%q BuildID=%q", replay, jobURL, "42")
+	}
+}
+
+// Replaying a stored My Runs row whose Jenkins build was deleted while the job
+// still exists must fail loudly instead of showing an empty replay script with
+// Run and Edit enabled.
+func TestReplayRunDeletedBuildReportsFailureInsteadOfEmptyScript(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/job/demo/api/json":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"_class":          "org.jenkinsci.plugins.workflow.job.WorkflowJob",
+				"name":            "demo",
+				"url":             "http://" + r.Host + "/job/demo/",
+				"lastBuild":       map[string]any{"number": 45},
+				"nextBuildNumber": 46,
+			})
+		case "/job/demo/42/replay/":
+			w.Header().Set("Content-Type", "text/html")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`<!DOCTYPE html><html><head><title>Not Found - Jenkins</title></head><body>404</body></html>`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	m := newTestModel(t, store.New(t.TempDir()))
+	m.ctx.Jenkins = gojenkins.CreateJenkins(nil, server.URL)
+	m.ctx.CacheDir = t.TempDir()
+
+	jobURL := server.URL + "/job/demo/"
+	msg := m.replayRun(store.RunRecord{JobURL: jobURL, BuildID: "42"})()
+	replay, ok := msg.(build.ReplayMsg)
+	if !ok {
+		t.Fatalf("replay result = %#v, want build.ReplayMsg", msg)
+	}
+
+	sv := scriptview.NewModelFromURL(m.ctx, 100, 14, replay.JobURL, replay.BuildID)
+	initCmd := sv.Init()
+	var fetched scriptview.ScriptFetchedMsg
+	var found bool
+	var collect func(tea.Cmd)
+	collect = func(cmd tea.Cmd) {
+		if cmd == nil || found {
+			return
+		}
+		switch out := cmd().(type) {
+		case tea.BatchMsg:
+			for _, child := range out {
+				collect(child)
+			}
+		case scriptview.ScriptFetchedMsg:
+			fetched = out
+			found = true
+		}
+	}
+	collect(initCmd)
+	if !found {
+		t.Fatal("scriptview Init did not emit ScriptFetchedMsg")
+	}
+	if fetched.Error == nil {
+		t.Fatalf("expected error for deleted build replay, got %#v", fetched)
+	}
+
+	_, errCmd := sv.Update(fetched)
+	if errCmd == nil {
+		t.Fatal("deleted build replay did not emit util.ErrorMsg")
+	}
+	if _, ok := errCmd().(util.ErrorMsg); !ok {
+		t.Fatalf("deleted build replay emitted %T, want util.ErrorMsg", errCmd())
+	}
+
+	plain := ansi.Strip(sv.View())
+	if strings.Contains(plain, "Replay script is empty") {
+		t.Fatalf("deleted build falsely rendered empty replay script:\n%s", plain)
+	}
+	if !strings.Contains(plain, "Failed to fetch replay script.") {
+		t.Fatalf("deleted build view missing failure message:\n%s", plain)
+	}
+	if _, runCmd := sv.Update(tea.KeyPressMsg{Code: 'r', Text: "r"}); runCmd != nil {
+		t.Fatal("Run key was enabled for a deleted build")
+	}
+	if _, editCmd := sv.Update(tea.KeyPressMsg{Code: 'e', Text: "e"}); editCmd != nil {
+		t.Fatal("Edit key was enabled for a deleted build")
 	}
 }
 

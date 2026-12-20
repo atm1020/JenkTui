@@ -166,7 +166,10 @@ Stable handles to wait on:
   `No health report available` (job page), `Build #<n>` (build page),
   `Loaded: a-b/N | Line: x | Scroll: y%` and `[t] ts:compact` / `ts:hide` /
   `ts:full` (log viewer; the key bracket reflects `key_map.log_viewer.cycle_timestamps`), `─ Jenkins`,
-  `─ Favorites` (search scope labels at the top right of the results), `My Runs`.
+  `─ Favorites` (search scope labels at the top right of the results), `My Runs`,
+  `╭─ replay ─ .*mainScript\.groovy` and `[0-9]+ lines?` (Replay Script page;
+  shows `edited` beside the line count after returning from `$EDITOR` with
+  changes, and `first-last/total · pct%` on the bottom-right border).
 
 Default keys (from `getDefaultKeyMapConfig` in `src/config/loader.go`;
 active dialogs and text-input modes can intercept global keys):
@@ -200,6 +203,9 @@ active dialogs and text-input modes can intercept global keys):
   inline Name/Build/Status filter editor (`tab` next field, `enter` apply, `esc`
   cancel), `t` focus Status filter, `s`/`S` cycle sort field/direction, `R`
   reset filter
+- **Replay Script:** `j`/`k`/`up`/`down` scroll vertically, `h`/`l`/`left`/`right`
+  scroll horizontally, `pgup`/`pgdown`/`ctrl+u`/`ctrl+d` page, `e` edit script
+  in `$EDITOR`, `r` replay script
 
 The home view has **no job list**. The way into jobs and folders is global
 search (`C-p`) or Favorites/My Runs.
