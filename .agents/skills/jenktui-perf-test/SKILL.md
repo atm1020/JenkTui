@@ -28,6 +28,7 @@ go run ./dev/perf capture error-dialog --page error        # HTML error dialog r
 go run ./dev/perf ab my-change --base HEAD --page folder   # folder listing scroll workload
 go run ./dev/perf ab my-change --base HEAD --page myruns   # My Runs listing scroll workload
 go run ./dev/perf ab my-change --base HEAD --page scriptview # Replay Script scroll workload
+go run ./dev/perf ab my-change --base HEAD --page home     # Home page resize + theme-switch workload
 go run ./dev/perf list
 ```
 
@@ -101,6 +102,23 @@ ranges-separate), `bench_bytes_per_op` 1.43 MB → 747 KB (−47.9%,
 ranges-separate), `cpu_model_view_ms` 1020 → 820 ms (−19.6%, ranges-separate),
 `terminal_bytes_per_second` 10.3 KB → 13.0 KB (+26.9%, ranges-separate, live
 bottom-right scroll readout + side borders).
+
+`--page home` measures `home-resize-theme-v1`: a Home page alternating between
+160×50 (`GitHub Dark`) and 120×36 (`Gruvbox`) every 50 ms.
+`BenchmarkHomeResizeFrame` measures one resize/theme Update/View pair;
+`TestHomeResizeProfile` uses the shared harness, and
+`TestHomeResizeProfileChangesVisibleFrame` guards that each step changes the
+screen. The workload only drives the page's public API, so the same
+`src/ui/components/home/profile_test.go` also runs against Home pages that
+predate it via `git commit-tree` on top of the base ref.
+
+Reference (2026-12-21, Home version loader vs `cde5e15` + workload, 5 rounds,
+`home-loader`): no measurable rendering difference (`bench_ns_per_op`
+707.9 µs → 692.7 µs, `ranges-overlap`; `bench_allocs_per_op` 2153 → 2153,
+`negligible`; `cpu_model_view_ms` 210 → 240 ms, `ranges-overlap`;
+`cpu_renderer_ms` 430 → 450 ms, `ranges-overlap`; `terminal_bytes_per_second`
+34.7 KB → 34.7 KB, `negligible`). Renderer cell/style work
+(`ultraviolet.(*Cell).Equal`, `(*Style).Equal`, `Line.Set`) remains the limiter.
 
 Each round runs:
 

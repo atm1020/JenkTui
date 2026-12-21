@@ -78,6 +78,7 @@ type App struct {
 	// configured server with none remembered) requires the user to pick one
 	// via the server selector dialog before the app can connect.
 	needsServerSelection bool
+	jenkinsInitGen       uint64
 
 	help      help.Model
 	helpLevel HelpLevel
@@ -271,7 +272,9 @@ func findServerByID(servers []context.ServerConfig, id string) *context.ServerCo
 	return nil
 }
 
-type JenkinsInitMsg struct{}
+type JenkinsInitMsg struct {
+	Generation uint64
+}
 
 type themeDefinitionsLoadedMsg struct {
 	definitions []colortheme.Definition
@@ -307,7 +310,13 @@ type pollRunsChangedConsumer interface {
 }
 
 type JenkinsInitErrMsg struct {
-	Error error
+	Generation uint64
+	Error      error
+}
+
+type jenkinsInitMissingPluginsMsg struct {
+	Generation uint64
+	Missing    []string
 }
 
 func (a *App) Init() tea.Cmd {
@@ -318,7 +327,8 @@ func (a *App) Init() tea.Cmd {
 		cleanup := a.replaceDialog(a.newServerSelectorDialog())
 		return tea.Batch(cleanup, a.dialog.Init())
 	}
-	return tea.Batch(a.router.CurrentView().Init(), a.initJenkinsClient())
+	initCmd := a.initJenkinsClient()
+	return tea.Batch(a.router.CurrentView().Init(), initCmd)
 }
 
 func (a *App) newServerSelectorDialog() *serverselector.Dialog {
@@ -326,20 +336,24 @@ func (a *App) newServerSelectorDialog() *serverselector.Dialog {
 }
 
 func (a *App) initJenkinsClient() tea.Cmd {
+	a.jenkinsInitGen++
+	gen := a.jenkinsInitGen
+	a.ctx.JenkinsInitPending = true
+	jenkinsClient := a.ctx.Jenkins
 	return func() tea.Msg {
 		ctx, cancel := a.ctx.RequestContext()
 		defer cancel()
-		_, err := a.ctx.Jenkins.Init(ctx)
+		_, err := jenkinsClient.Init(ctx)
 		if err != nil {
-			return JenkinsInitErrMsg{Error: err}
+			return JenkinsInitErrMsg{Generation: gen, Error: err}
 		}
-		log.Info("Jenkins client initialized", "version", a.ctx.Jenkins.Version)
+		log.Info("Jenkins client initialized", "version", jenkinsClient.Version)
 
 		// Check required plugins
-		plugins, err := a.ctx.Jenkins.GetPlugins(ctx, 1)
+		plugins, err := jenkinsClient.GetPlugins(ctx, 1)
 		if err != nil {
 			log.Warn("Could not check plugins", "error", err)
-			return JenkinsInitMsg{}
+			return JenkinsInitMsg{Generation: gen}
 		}
 
 		var missing []string
@@ -350,14 +364,13 @@ func (a *App) initJenkinsClient() tea.Cmd {
 		}
 
 		if len(missing) > 0 {
-			return util.ErrorMsg{
-				Title: "Missing Required Plugins",
-				Error: fmt.Errorf("the following required plugins are not installed:\n\n• %s\n\ninstall them from Manage Jenkins > Plugins",
-					strings.Join(missing, "\n• ")),
+			return jenkinsInitMissingPluginsMsg{
+				Generation: gen,
+				Missing:    missing,
 			}
 		}
 
-		return JenkinsInitMsg{}
+		return JenkinsInitMsg{Generation: gen}
 	}
 }
 
@@ -431,9 +444,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case util.RunTriggeredMsg:
 		return a, a.handleRunTriggeredMsg(msg)
 	case JenkinsInitMsg:
-		return a, a.handleJenkinsInitMsg()
+		return a, a.handleJenkinsInitMsg(msg)
 	case JenkinsInitErrMsg:
 		return a, a.handleJenkinsInitError(msg)
+	case jenkinsInitMissingPluginsMsg:
+		return a, a.handleJenkinsInitMissingPlugins(msg)
 	case util.ErrorMsg:
 		return a, a.handleError(msg)
 	default:
@@ -544,7 +559,8 @@ func (a *App) handleCloseDialog(msg util.CloseDialogMsg) tea.Cmd {
 		// Startup dialog dismissed without a pick — proceed with the
 		// already-resolved default server instead of leaving the app
 		// with no Jenkins client.
-		return tea.Batch(cleanup, a.router.CurrentView().Init(), a.initJenkinsClient())
+		initCmd := a.initJenkinsClient()
+		return tea.Batch(cleanup, a.router.CurrentView().Init(), initCmd)
 	}
 	return cleanup
 }
@@ -623,11 +639,43 @@ func (a *App) handleCompletionDeliveryDone(msg completionDeliveryDoneMsg) tea.Cm
 	return nil
 }
 
+func (a *App) finishJenkinsInit(generation uint64) (bool, tea.Cmd) {
+	if generation != 0 && generation != a.jenkinsInitGen {
+		return false, nil
+	}
+	if a.ctx != nil {
+		a.ctx.JenkinsInitPending = false
+	}
+	var viewCmd tea.Cmd
+	if a.router != nil {
+		viewCmd = a.router.Update(home.InitFinishedMsg{})
+	}
+	return true, viewCmd
+}
+
 func (a *App) handleJenkinsInitError(msg JenkinsInitErrMsg) tea.Cmd {
-	return util.CmdHandler(util.ErrorMsg{
+	ok, viewCmd := a.finishJenkinsInit(msg.Generation)
+	if !ok {
+		return nil
+	}
+	errCmd := util.CmdHandler(util.ErrorMsg{
 		Title: "Jenkins connection failed",
 		Error: jenkinshttp.Describe(msg.Error),
 	})
+	return tea.Batch(viewCmd, errCmd)
+}
+
+func (a *App) handleJenkinsInitMissingPlugins(msg jenkinsInitMissingPluginsMsg) tea.Cmd {
+	ok, viewCmd := a.finishJenkinsInit(msg.Generation)
+	if !ok {
+		return nil
+	}
+	errCmd := util.CmdHandler(util.ErrorMsg{
+		Title: "Missing Required Plugins",
+		Error: fmt.Errorf("the following required plugins are not installed:\n\n• %s\n\ninstall them from Manage Jenkins > Plugins",
+			strings.Join(msg.Missing, "\n• ")),
+	})
+	return tea.Batch(viewCmd, errCmd)
 }
 
 func (a *App) handleError(msg util.ErrorMsg) tea.Cmd {
@@ -1023,10 +1071,15 @@ func (a *App) selectServer(server context.ServerConfig) tea.Cmd {
 	// view and footer render using their zero-value widths after a server switch.
 	_, _ = a.footer.Update(tea.WindowSizeMsg{Width: a.wWidth, Height: a.maxHeight})
 	resizeCmd := a.router.Update(tea.WindowSizeMsg{Width: a.wWidth, Height: a.wHeight})
-	return tea.Batch(cleanup, a.router.CurrentView().Init(), resizeCmd, a.initJenkinsClient())
+	initCmd := a.initJenkinsClient()
+	return tea.Batch(cleanup, a.router.CurrentView().Init(), resizeCmd, initCmd)
 }
 
-func (a *App) handleJenkinsInitMsg() tea.Cmd {
+func (a *App) handleJenkinsInitMsg(msg JenkinsInitMsg) tea.Cmd {
+	ok, viewCmd := a.finishJenkinsInit(msg.Generation)
+	if !ok {
+		return nil
+	}
 	pm := poll.NewManager(a.ctx.Jenkins, a.ctx.RunStore, poll.Config{
 		PollInterval:    time.Duration(a.ctx.Config.PollInterval) * time.Second,
 		MaxParallelJobs: a.ctx.Config.PollMaxParallelJobs,
@@ -1035,7 +1088,7 @@ func (a *App) handleJenkinsInitMsg() tea.Cmd {
 	a.ctx.PollManager = pm
 	pm.Start()
 
-	return waitForPollDelivery(pm)
+	return tea.Batch(viewCmd, waitForPollDelivery(pm))
 }
 
 // newHelpModel builds the app-level help model with the app background painted
