@@ -29,29 +29,37 @@ replay, or delete them.
 - `trigger-confirm`: `ctrl+b` on a job page asks
   `Are you sure you want to trigger…`. `y` confirms, and `n`/`esc` cancel
   without side effects.
-- `trigger-toast`: a confirmed trigger shows `Build triggered` in the footer.
+- `trigger-toast`: a confirmed trigger shows
+  `Build triggered, polling started: <displayName>` in the footer.
 - `trigger-live`: the new build appears live in the job page's `[1] builds`
   pane with an animated spinner (preserving the previous selection until you
   move onto it).
 - `myruns-row`: `m` opens `My Runs` (framed `my runs` summary strip with live
-  status breakdown or active filter summary above the framed `runs` table with
-  faint horizontal row separators and `N runs` / `pos/total` readouts). The
-  triggered run shows `In progress`, then its final status (`Success` for
+  status breakdown — `in progress`/`passed`/`failed`/`aborted`/`other` — or
+  active filter summary with top-border note `filtered  (R resets)` above the
+  framed `runs` table with columns `JOB BUILD STATUS STARTED DURATION`, faint
+  horizontal row separators, `1 run` / `N runs` and `pos/total` readouts, and
+  `Loading runs...` / `No runs yet` / `No runs match the current filter` states).
+  The triggered run shows `In progress`, then its final status (`Success` for
   mobile-app) without a manual refresh.
 - `myruns-persist`: the run is a row in `runs.db` table `runs`
   (`server_id='local'`), and its trigger intent is resolved in
   `trigger_intents`.
 - `myruns-actions`: `j`/`k`/`g`/`G`/`pgup`/`pgdown`/`h`/`l` navigate, Enter
   opens the build, `ctrl+j` opens the job immediately in its loading state,
-  `L` the log, `r` replay, `ctrl+b` re-trigger, `x` cancel/abort, `o`/`O` open
-  build/job in browser, `d` delete the row, `/` opens the framed inline
-  Name/Build/Status filter editor, `s`/`S` sort, `t` open the filter editor
-  focused on Status (Up/Down selects), and `R` reset.
+  `L` the log, `r` replay, `ctrl+b` re-trigger, `x` cancel/abort (warns
+  `Build #<id> has already finished` on terminal rows; confirms on active rows),
+  `o`/`O` open build/job in browser, `d` deletes the row immediately from
+  `runs.db` (no confirm dialog or toast), `/` opens the framed inline `filter`
+  panel (`tab next · enter apply · esc cancel`) for Name/Build/Status, `s`/`S`
+  sort, `t` opens the filter panel focused on Status (`j`/`k`/`Up`/`Down`
+  select), and `R` resets filter/sort.
 
 ## How to get to it (user POV)
 
 - Trigger: `ctrl+b` on a job page, on a build page, or on a My Runs row.
-- My Runs: `m` from any page.
+- My Runs: `m` from any page, Command Palette `P` → `My Runs`, or Favorites
+  `f` → `r` on a favorited job (opens pre-filtered to that job).
 
 ## Driving it with jt
 
@@ -101,7 +109,8 @@ Steps:
     mobile-app takes about 26s, plus queue time and the 3s poll. If the run
     was first observed already terminal, verify its terminal row and DB
     instead: that initial observation does not generate a completion toast.
-  - The same row now reads `#B+1   Success   <date>  ~29s`, and the footer
+  - The same single-line table row now reads
+    `▸ <JOB>  #B+1   Success  <YYYY-MM-DD HH:MM>  ~29s`, and the footer
     toast reads `Build #B+1 completed: Success`.
   - Then run `$J snap RUN myruns-done`.
 - **Store side effects.**
@@ -115,7 +124,10 @@ Steps:
   - The build should be `number = B+1`, `result = "SUCCESS"`, and
     `building = false`.
 - **Build-page trigger (required).**
-  - From the ready job page, run `$J keys RUN Enter && $J wait RUN 'Build #[0-9]+'`.
+  - From the ready job page, run
+    `$J keys RUN Enter && $J wait RUN 'Build #[0-9]+' && $J wait RUN 'Started by:'`
+    (`Build #N` renders before `m.build` loads, and `C-b` is dropped until
+    `m.build != nil`).
   - Run `$J snap RUN build-trigger-before && $J keys RUN C-b && $J wait RUN 'Are you sure you want to trigger'`.
   - Run `$J snap RUN build-trigger-dialog && $J keys RUN y && $J crumb RUN 'Build triggered'`.
   - Run `$J snap RUN build-trigger-after`. This entry point returns to the job.
@@ -158,18 +170,20 @@ Steps:
   another job GET. My Runs resolves its URL once (one job GET, not two).
   Reopen a page to pick up externally changed parameter definitions; dynamic
   choice values still resolve through the live build form.
-- A job-name match can come from My Runs' filter line before any row is
-  loaded. Wait for `#<build number>` in a row before `ctrl+j` or Enter; an
-  early key is ignored. Likewise, an old breadcrumb can briefly remain during
-  navigation, so also wait for destination content.
+- A job-name match can come from My Runs' framed `my runs` summary strip
+  before any row is loaded. Wait for `#<build number>` in a row before `ctrl+j`
+  or Enter; an early key is ignored. Likewise, an old breadcrumb can briefly
+  remain during navigation, so also wait for destination content.
 - Every confirmed trigger runs a real build on the Docker Jenkins. That is
   expected, but do not loop this recipe without need.
 - Status words on screen are title case (`In progress`, `Success`). In
   `runs.db` and the Jenkins API they are upper case (`SUCCESS`).
-- Pressing `m` **from a job page** opens My Runs already filtered to that
-  job (header `Name: DevTeam … mobile-app | Order: Date ↓`). Pressing `m`
-  from home shows all runs. `R` resets the filter. Drive both entry points
-  if the filter is under test.
+- Pressing `m` **from a job page** (the only page implementing
+  `RunHistoryQuery()`) opens My Runs pre-filtered to that job (`my runs`
+  summary strip with top-border note `filtered  (R resets)` and
+  `Name: DevTeam  Frontend  mobile-app | Order: Date ↓`). Pressing `m` from
+  Home, Build, Folder, or Replay Script shows all runs. `R` resets the filter.
+  Drive both entry points if the filter is under test.
 - `wait 'Success'` can match an older build elsewhere on screen. Wait on it
   only while the My Runs view is open on a fresh RUN, where the triggered
   run is the only row.

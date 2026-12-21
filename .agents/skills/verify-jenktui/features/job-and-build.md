@@ -19,8 +19,9 @@ right (with instant stage/step jumping, 4 log scopes cycled via `s`/`S` —
 - `job-unsupported`: an unresolved target with no supported page stays on
   the destination with `Navigation to ... is not supported` and a configured
   Back-key hint. Back returns to the caller; Forward reopens the message.
-- `job-header`: compact 4-line framed `job` bar showing the folder path in its
-  top border, job name, favorite bookmark, `Health Score: N%` (or
+- `job-header`: compact 4-line framed `job` bar showing the full display path
+  (including job name when nested, e.g. `DevTeam  Frontend  mobile-app`) in
+  its top border, job name, favorite bookmark, `Health Score: N%` (or
   `No health report available`), run count, and build stability text.
 - `job-builds`: `[1] builds` pane showing recent `#N` runs from classic
   `wfapi/runs`, newest first, staying live-synced as new builds start. Each
@@ -69,11 +70,13 @@ right (with instant stage/step jumping, 4 log scopes cycled via `s`/`S` —
   the job page's `stagetimeline.Pane` header `#N · <summary>` on the left and
   status icon + compact duration on the right), and the split `steps` + inline
   `log` panes. Opening
-  from a job page fetches projected build details (`?tree=` without `depth=1`)
-  and the initial stage node in parallel (1 RTT); opening from My Runs /
+  from a job page fetches projected build details (`?tree=` without `depth=1`),
+  the initial stage node, and the optional `pipeline-graph-view` plugin tree
+  (capability-cached per server) in parallel (1 RTT); opening from My Runs /
   URL-only fetches projected job details (`?tree=` without `builds`),
   `wfapi/describe`, and projected build details in parallel before the initial
-  stage node (2 RTTs), preserving instant `ctrl+b` triggers, `p` build params,
+  stage node and optional plugin tree (2 RTTs), preserving instant `ctrl+b`
+  triggers (once `m.build` loads — wait for `Started by:`), `p` build params,
   artifact downloads, browser open, and `ctrl+j` return to the job page.
   Opening a failed or running build auto-focuses the first failed navigable
   stage (or active stage if none failed), loads its steps, and loads + indexes
@@ -101,19 +104,23 @@ right (with instant stage/step jumping, 4 log scopes cycled via `s`/`S` —
   with auto-follow (`● LIVE` / `[F] ■ follow`), pause on scroll-up (`○ PAUSED` /
   `[F] □ follow`), resume on `G` or `F`, and drain final lines automatically on
   completion. `z` toggles zoomed log mode (`z` unzooms immediately; `\` toggles
-  the collapsible right-hand `[\] stages` outline sidebar while zoomed, with
-  `Tab`/`Shift+Tab` switching focus between log and sidebar and `Esc` closing
-  the sidebar before unzooming; `1`/`2` unzoom straight to stages/steps); `L`
-  toggles full console log ↔ scoped log; `F` toggles live follow; `R` (or
-  `Enter` on error) retries loading.
+  the collapsible right-hand `[\] stages` outline sidebar while zoomed
+  (`space`/`l`/`→` expand stages on demand, `h`/`←` collapse or jump to parent
+  stage, `Enter` focuses log, `Tab`/`Shift+Tab` switch focus between log and
+  sidebar, and `Esc` closes the sidebar before unzooming; `1`/`2` unzoom
+  straight to stages/steps); `L` toggles full console log ↔ scoped log; `F`
+  toggles live follow; `R` (or `Enter` on error) retries loading. Log keys
+  `/`, `w`, and `t` also bridge directly from `[1] stages`, `[2] steps`, and
+  the zoomed sidebar.
 - `build-step-log`: `Enter` from `[2] steps` focuses `[3] log` on the selected
   flow step (preserving the `Loading <stage> stage…` stale-details guard during
   stage switches from both `[1] stages` and `[2] steps`). The footer **stays**
   at `…mobile-app  N` (no `console`) in scoped mode, and shows `…console` when
   focused on Full Console log.
-- `build-help`: `?` expands the footer into the full key list for the page.
-- `build-params`: `p` shows build parameters, or `No parameters used for
-  this build` when empty.
+- `build-help`: `?` toggles local pane help rendered below the footer, and
+  `ctrl+g` toggles full merged local+global help while expanded.
+- `build-params`: `p` (non-log panes only) shows build parameters, or
+  `No parameters used for this build` when empty.
 
 ## How to get to it (user POV)
 
@@ -142,8 +149,8 @@ Steps:
 - **Shared startup and replay.**
   - Repeat job opening from search, a folder row, Favorites, My Runs `ctrl+j`,
     and a build page `ctrl+j`. Snap the caller before opening and the ready
-    job afterwards; wait for build boxes and a stage name (`Checkout` for
-    mobile-app), not just health/breadcrumb text.
+    job afterwards; wait for `[1] builds` (`│▸ .*#[0-9]+`) and a stage name
+    (`Checkout` for mobile-app), not just health/breadcrumb text.
   - From a folder, use `$J wait RUN '[0-9]+ items'` (local seed counts vary).
     Snap before Enter, then after readiness. Back to the folder, snap,
     Forward to the job, wait for the same content, and snap again.
@@ -158,7 +165,7 @@ Steps:
     ordering and replay; terminal snapshots alone cannot prove request counts.
   - If initial polling fails, wait for `Could not load pipeline runs:` and
     `Back returns`, then snap the error and use Back to leave. Do not require
-    build boxes on a failed load. Do not change shared Jenkins permissions to
+    a build list on a failed load. Do not change shared Jenkins permissions to
     manufacture a failure: the persistent-403 real-manager regression test
     covers this case, both result orderings, stale failures, and recovery.
 - **Unsupported kind.**
@@ -170,7 +177,7 @@ Steps:
   - This is a real destination, not an error dialog or an automatic back-out.
 - **Inspect the stages.**
   - Run `$J screen RUN | grep -E 'Checkout|Unit Tests'`.
-  - Stage names appear in the grid.
+  - Stage names appear in `[2] stages`.
 - **Move the selection and drill into a stage.**
   - Run `$J keys RUN j`, wait for `[2] stages ─ #<N-1>`, then capture
     `$J snap RUN job-selection`. The selected build changes to the
@@ -221,10 +228,11 @@ Steps:
     Press `s` (`Stage: Unit`) to verify parallel branch de-interleaving (only
     `Unit` lines), `s` again for step scope, and `s` again (`Outside Stages`)
     for Pre-stage & Post-stage lines (`S` cycles backward).
-  - On a failed build (such as `#16` where `Integration` failed with an uncaught
-    post-stage `NoSuchMethodError`), verify smart auto-focus lands on `Integration`
-    and cycling to `Outside Stages` (`S` from `full`) surfaces the Post-stage
-    stacktrace.
+  - On a failed build (such as a failed run of `DevTeam/Backend/flaky-tests` or
+    a failing `complex-parallel-pipeline` scenario; seeded `webapp-build` runs
+    always pass), verify smart auto-focus lands on the first failed navigable
+    stage and cycling to `Outside Stages` (`S` from `full`) surfaces any
+    Pre-stage/Post-stage output.
   - Trigger a live run (`C-b` → confirm `y`), wait for the new `#N` row and
     final `SUCCESS` transition, then cross-check `$J db` (`runs` table) and
     `$J jenkins` (`/job/DevTeam/job/Frontend/job/webapp-build/<N>/api/json`).
@@ -255,9 +263,13 @@ Steps:
     unzoom back to `[1] stages`, and pressing `z` on `[2] steps` does not zoom
     and shows a footer notification (`Zoom is not available for the steps pane`).
 - **Full log toggle & zoom from the build page.**
-  - Run `$J keys RUN L && $J crumb RUN '<N>.*console' && $J wait RUN 'Loaded:'`
-    to focus Full Console log inline, then `z` to zoom full-screen (`zoomed`)
-    and `Escape` (or `z`) to return to the split build view.
+  - First focus `[1] stages` (`$J keys RUN 1`) if `[3] log` is already focused
+    in `full` mode (pressing `L` while `[3] log` is already focused in `full`
+    mode toggles *out* into scoped mode and removes `console` from the footer).
+    Then run `$J keys RUN L && $J crumb RUN '<N>.*console' && $J wait RUN 'Loaded:'`
+    (`Loaded:` requires inner log width ≥ 100, met at default `160×45`), then `z`
+    to zoom full-screen (`zoomed`) and `Escape` (or `z`) to return to the split
+    build view.
 - **Back to the job.**
   - From `[1] stages` or `[2] steps` (`1` or `2`), run `$J keys RUN b && $J crumb RUN 'Frontend.*mobile-app' && $J wait RUN '│▸ .*#[0-9]+'`.
 - **Proof.**
@@ -268,10 +280,11 @@ Steps:
 
 ## Gotchas
 
-- The left `[1] builds` pane is capped to the 10 runs returned by classic Stage
-  View (`wfapi/runs`), so older builds beyond the latest 10 do not appear in
-  the filter. Newly triggered builds appear live at the top of `[1] builds` as
-  soon as polling observes them (preserving the previous selection until moved).
+- The left `[1] builds` pane initializes from the 10 runs returned by classic
+  Stage View (`wfapi/runs`), so older builds beyond the latest 10 do not appear
+  on initial load; during a session `setRuns` merges newly observed runs without
+  evicting previously seen ones (up to the 50-run insights window), keeping the
+  previous selection until moved.
 - Both Job `[2] stages` and Build `[1] stages` use the vertical Stage Timeline
   View with zero horizontal overflow and vertical viewport scrolling (`j`/`k`),
   so stages are never clipped at the right edge; long parallel pipelines scroll

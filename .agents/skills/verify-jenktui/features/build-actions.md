@@ -8,31 +8,42 @@ cancel a running build. Every action has an observable Jenkins side effect.
 
 - `params-dialog`: `ctrl+b` on a parameterized job opens
   `Build <job>`, a form with one block per parameter. Each block shows the
-  name, the type (`string`, `text`, `bool`, `choice`, `password`, ...), the
-  description, and the value.
-- `params-submit`: `ctrl+s` submits. The footer shows `Build triggered`,
-  and the values reach Jenkins.
+  name, the type (`string`, `text`, `bool`, `choice`, `cascade`, `reference`,
+  `password`, ...), the description, and the value. Pressing `enter` on a
+  choice/cascade field opens a searchable (`/`) choice picker overlay
+  (single-select `enter`/`ctrl+s`; multi-select `space` toggle with `✓ `).
+  Active Choices parameters resolve dynamically (`loading choices…` spinner,
+  dependent cascade propagation, `ctrl+r` reload, submit blocked while pending;
+  `DynamicReferenceParameter` degrades to text with a bottom fallback banner
+  and omits `omitValueField` params on submit).
+- `params-submit`: `ctrl+s` submits (`esc` or `ctrl+c` cancels with toast
+  `Build trigger aborted`). The footer shows
+  `Build triggered, polling started: <job>`, the values reach Jenkins, and
+  triggering from a Build page navigates back to the Job page.
 - `params-error`: if Jenkins rejects the request, a `Failed to trigger build` dialog
   appears and the log records `Failed to trigger build`. `esc` closes it.
 - `artifacts-select`: `d` on a build page opens `Download artifacts` when the
   build has 2 or more artifacts (a single artifact downloads directly; 0 warns
   `No artifacts available for this build`). The dialog lists `[ ] name` entries
   with `N of M selected`: `space` toggles an entry, Enter downloads the selected
-  ones, `a` downloads all, and `D` on the build page downloads everything
+  ones (warns `Select at least one artifact` if none checked), `a` downloads
+  all, `esc` or `ctrl+c` closes, and `D` on the build page downloads everything
   without the selector. After saving, a confirmation asks
   `Downloaded N artifact(s). Open folder?`; use `n` to dismiss without
   launching the host file manager.
-- `artifacts-saved`: the toast reads `Artifacts saved to <path>`. Files land
-  under `<data>/artifacts/<server-id>/<job-path-with-underscores>/<build>/`
-  with mode `0600`.
+- `artifacts-saved`: the toast reads `Artifacts saved to <path>` (emitted
+  simultaneously with the open-folder confirmation; 5s TTL). Files land under
+  `<data>/artifacts/<server-id>/<job-path-with-underscores>/<build>/` with mode
+  `0600`.
 - `replay-view`: `r` on a job page, build page, or My Runs row opens the
   framed `replay` script view (`╭─ replay ─ <job> #<N> · mainScript.groovy`,
   `<M> lines` top-right, `first-last/M · pct%` scroll readout bottom-right)
-  with syntax-highlighted, numbered Groovy source (`1 │ ...`). The footer ends
-  with `mainScript.groovy`.
-- `replay-run`: in the script view, `r` replays. The toast reads
-  `Build triggered, polling started: <job>`, Jenkins records the cause
-  `Replayed #N`, and the run appears in My Runs.
+  with syntax-highlighted, numbered Groovy source (`1 │ ...`). The route
+  breadcrumb ends with `mainScript.groovy` (before the right-edge `? help`
+  badge).
+- `replay-run`: in the script view, `r` replays and navigates back to the job
+  page. The toast reads `Build triggered, polling started: <job>`, Jenkins
+  records the cause `Replayed #N`, and the run appears in My Runs.
 - `replay-edit`: `e` opens `$EDITOR` on the script; returning with modified
   contents updates the highlighted source, line count, and shows `edited`
   beside the line count in the top-right border. (Interactive editors take over
@@ -78,20 +89,22 @@ Steps:
     lists `ENVIRONMENT = verify-env`.
 - **Artifacts.**
   - On artifact-generator, run `$J keys RUN Enter`, wait for the actual
-    `Build #N` and `Artifacts: 1\.` before acting (later filenames in the
-    single-line `Artifacts:` summary can truncate on narrower panes, and the
-    header alone can appear while the page is still loading).
+    `Build #N`, `Started by:` (proving `m.build` loaded), and `Artifacts: 1\.`
+    before acting (later filenames in the single-line `Artifacts:` summary can
+    truncate on narrower panes, and `Build #N` renders before `m.build` loads).
   - Run `$J keys RUN d && $J wait RUN 'Download artifacts'`.
   - Run `$J keys RUN j j Space && $J wait RUN '\[x\] coverage.csv'`.
   - Run `$J keys RUN Enter && $J wait RUN 'Downloaded 1 artifact' 10`.
-    Snap that confirmation, then `$J keys RUN n` and confirm the footer
-    `Artifacts saved to`.
+    Check `$J crumb RUN 'Artifacts saved to' 5` immediately (the 5s toast fires
+    simultaneously with the confirmation dialog), snap the confirmation, then
+    dismiss with `$J keys RUN n`.
   - Proof: GET `/job/DevTeam/job/Backend/job/artifact-generator/N/artifact/build/reports/coverage.csv`
     with `$J jenkins RUN`, then compare bytes with the downloaded file
     (remove the one newline `jt jenkins` appends). Verify mode `0600`.
     Then copy the file into `dist/verify/RUN/artifacts/` **before** `down`.
 - **Replay.**
-  - On the artifact-generator build page, run `$J keys RUN r && $J crumb RUN 'mainScript.groovy'`.
+  - On the artifact-generator build page (after `Started by:` has rendered),
+    run `$J keys RUN r && $J crumb RUN 'mainScript.groovy'`.
     Wait for `$J wait RUN '╭─ replay ─ .*mainScript\.groovy'` and
     `$J wait RUN '[0-9]+ lines?'` (or `pipeline`) before acting; the footer and
     loading frame can appear before the Groovy source loads.
@@ -104,8 +117,8 @@ Steps:
     `$J db RUN "select build_id,status from runs where job_name like '%artifact-generator%'"`
     reaches `SUCCESS`.
 - **Cancel.**
-  - On long-running-scan, trigger with `C-b`, then `y`, then wait for
-    `Build triggered`.
+  - On long-running-scan, run
+    `$J keys RUN C-b && $J wait RUN 'Are you sure you want to trigger' && $J keys RUN y && $J crumb RUN 'Build triggered' 10`.
   - Poll Jenkins until `…/lastBuild/api/json?tree=number,building` shows
     `building: true`.
   - Wait for `#<new>` to appear at the top of `[1] builds`. If the selection
@@ -121,16 +134,18 @@ Steps:
 Verified 2026-10-03 (`dist/verify/proof-pages/`): deploy-service #13
 `ENVIRONMENT=verify-env` SUCCESS, a byte-identical artifact download,
 artifact-generator #27 replayed from #26, and long-running-scan #113
-ABORTED.
+ABORTED. Re-verified 2026-12-21 (`dist/verify/maint-main/`).
 
 ## Gotchas
 
-- **App bug: string and text parameters cannot contain `j`, `k`, or `?`.**
-  The dialog's navigation and help keys (`BuildParams.Down/Up`,
-  `HelpToggle`) are matched before the focused field sees the key
-  (`src/ui/components/dialogs/buildparams/buildparams.go` `handleKeyPress`).
-  Typing `-jtv` produces `-tv`. Avoid those letters in values unless the bug
-  itself is under test.
+- **App bugs in `buildparams.go`:**
+  - String and text parameters cannot contain `j`, `k`, or `?` (navigation and
+    help keys are matched before the focused field in `handleKeyPress`; typing
+    `-jtv` produces `-tv`).
+  - `enter` (`OpenPicker`) is matched unconditionally before `updateFocusedField`,
+    so `enter` cannot insert newlines in multiline `text` fields.
+  - Boolean fields display `(space to toggle)`, while `BuildParams.Toggle`
+    defaults to `h`/`l`; `space` does nothing on booleans.
 - **Stale fixture:** older seeded `QA/all-param-types` jobs can have
   `REGION` with `choices: []`, causing Jenkins `500` on submit. This was
   still present in the local instance on 2026-11-08; the dialog showed
