@@ -154,10 +154,13 @@ $J keys RUN C-p && $J wait RUN 'Global Search' && $J keys RUN C-r && $J wait RUN
 
 Stable handles to wait on:
 
-- **Footer breadcrumb** (bottom row): it shows `👤 admin` followed by the path,
-  e.g. `DevTeam  Frontend  mobile-app  557  console`. Nerd-font icons sit
-  between the parts, so match the words with `.*` between them, not exact
-  spacing.
+- **Footer breadcrumb** (bottom row): themed status bar showing the identity
+  badge (` admin · Local`, dropping `· Local` on narrow terminals), `│`, the
+  route path (e.g. `DevTeam  Frontend  mobile-app  557  console`,
+  truncating parent segments with `…` on narrow terminals to preserve the leaf),
+  optional transient toast pill, and configured help key hint (`? help`).
+  Nerd-font icons sit between the parts, so match the words with `.*` between
+  them, not exact spacing.
 - **Footer toast** (right side of the bottom row): e.g. `Added to favorites`,
   `Build triggered`.
 - **View headers**: `Command Palette` (`P`; configurable via `key_map.global.command_palette`), `Global Search` (the search box placeholder; it

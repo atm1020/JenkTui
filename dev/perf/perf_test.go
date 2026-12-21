@@ -359,6 +359,16 @@ func TestHomeWorkloadRegistration(t *testing.T) {
 	}
 }
 
+func TestFooterWorkloadRegistration(t *testing.T) {
+	o := measureOpts{pageName: "footer", rounds: 1, benchCount: 1, duration: 1e9}
+	if err := o.validate(); err != nil {
+		t.Fatal(err)
+	}
+	if o.page.pkg != "./src/ui/components/footer" || o.page.benchmark != "BenchmarkFooterChromeFrame" || o.page.profileTest != "TestFooterChromeProfile" {
+		t.Fatalf("wrong footer workload: %+v", o.page)
+	}
+}
+
 // TestRegisteredWorkloadsExist checks every --page entry against its
 // package's test sources. capture/ab refuse a package that lacks the replay
 // benchmark and silently skip a missing live profile, so a registration whose

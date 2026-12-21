@@ -29,6 +29,7 @@ go run ./dev/perf ab my-change --base HEAD --page folder   # folder listing scro
 go run ./dev/perf ab my-change --base HEAD --page myruns   # My Runs listing scroll workload
 go run ./dev/perf ab my-change --base HEAD --page scriptview # Replay Script scroll workload
 go run ./dev/perf ab my-change --base HEAD --page home     # Home page resize + theme-switch workload
+go run ./dev/perf ab my-change --base HEAD --page footer   # Footer chrome resize/theme/toast workload
 go run ./dev/perf list
 ```
 
@@ -119,6 +120,28 @@ Reference (2026-12-21, Home version loader vs `cde5e15` + workload, 5 rounds,
 `cpu_renderer_ms` 430 → 450 ms, `ranges-overlap`; `terminal_bytes_per_second`
 34.7 KB → 34.7 KB, `negligible`). Renderer cell/style work
 (`ultraviolet.(*Cell).Equal`, `(*Style).Equal`, `Line.Set`) remains the limiter.
+
+`--page footer` measures `footer-chrome-v1`: a Footer cycling across wide/narrow
+widths (160, 120, 80), themes (`GitHub Dark`, `Gruvbox`, `Nord`), long
+breadcrumbs, and transient notifications every 50 ms.
+`BenchmarkFooterChromeFrame` measures one step's Update/View pair;
+`TestFooterChromeProfile` uses the shared harness, and
+`TestFooterChromeProfileChangesVisibleFrame` guards that each step changes the
+screen. The workload only drives the component's public API, so the same
+`src/ui/components/footer/profile_test.go` also runs against Footer versions
+that predate it via `git commit-tree` on top of the base ref.
+
+Reference (2026-12-21, Footer chrome redesign vs `d2e2ec9` + workload, 5 rounds,
+`footer-redesign`): no frame-time or CPU regression (`bench_ns_per_op`
+241.2 µs → 241.4 µs, `negligible(<2%)`; `cpu_model_view_ms` 70 → 70 ms,
+`negligible(<2%)`; `cpu_sampled_ms` 180 → 190 ms, `ranges-overlap`;
+`cpu_renderer_ms` 20 → 30 ms, `ranges-overlap`), while allocations dropped
+(`bench_allocs_per_op` 769 → 434, −43.6%, `ranges-separate`; live 10 s
+`allocations` 169.3k → 119.6k, −29.3%, `ranges-separate`) and
+`terminal_bytes_per_second` rose 3.16 KB → 8.02 KB (`ranges-separate`, styled
+themed badges, breadcrumb hierarchy, and full-width bar surface).
+`lipgloss/v2.Style.Render` and `styles.(*Theme).buildStyles` (from theme
+switches in the workload) remain the limiter.
 
 Each round runs:
 

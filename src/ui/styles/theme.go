@@ -178,6 +178,25 @@ type GutterStyles struct {
 	VisualSeparator  lipgloss.Style
 }
 
+type FooterStyles struct {
+	Bar         lipgloss.Style
+	Divider     lipgloss.Style
+	Badge       lipgloss.Style
+	BadgeIcon   lipgloss.Style
+	BadgeUser   lipgloss.Style
+	BadgeSep    lipgloss.Style
+	RouteParent lipgloss.Style
+	RouteSep    lipgloss.Style
+	RouteLeaf   lipgloss.Style
+	HelpKey     lipgloss.Style
+	HelpLabel   lipgloss.Style
+	NotiInfo    lipgloss.Style
+	NotiSuccess lipgloss.Style
+	NotiWarning lipgloss.Style
+	NotiError   lipgloss.Style
+	NotiSkipped lipgloss.Style
+}
+
 type Styles struct {
 	Base         lipgloss.Style
 	SelectedBase lipgloss.Style
@@ -242,6 +261,9 @@ type Styles struct {
 
 	// Gutter
 	Gutter GutterStyles
+
+	// Footer chrome
+	FooterChrome FooterStyles
 }
 
 func (t *Theme) S() *Styles {
@@ -385,6 +407,25 @@ func (t *Theme) buildStyles() *Styles {
 			CurrentSeparator: lipgloss.NewStyle().Foreground(t.GutterSeparator).Background(t.GutterCurrentBg),
 			CurrentMarker:    lipgloss.NewStyle().Foreground(t.FgBase),
 			VisualSeparator:  lipgloss.NewStyle().Foreground(t.GutterSeparator).Background(t.GutterVisualBg),
+		},
+
+		FooterChrome: FooterStyles{
+			Bar:         lipgloss.NewStyle().Background(t.FooterBackground).Foreground(t.FooterForeground),
+			Divider:     lipgloss.NewStyle().Background(t.FooterBackground).Foreground(t.FooterDivider),
+			Badge:       lipgloss.NewStyle().Background(t.SelectedBackground).Foreground(t.FooterForeground),
+			BadgeIcon:   lipgloss.NewStyle().Background(t.SelectedBackground).Foreground(t.Primary),
+			BadgeUser:   lipgloss.NewStyle().Background(t.SelectedBackground).Foreground(t.FooterForeground).Bold(true),
+			BadgeSep:    lipgloss.NewStyle().Background(t.SelectedBackground).Foreground(t.SubtleText),
+			RouteParent: lipgloss.NewStyle().Background(t.FooterBackground).Foreground(t.SubtleText),
+			RouteSep:    lipgloss.NewStyle().Background(t.FooterBackground).Foreground(t.FooterDivider),
+			RouteLeaf:   lipgloss.NewStyle().Background(t.FooterBackground).Foreground(t.FooterPageFg),
+			HelpKey:     lipgloss.NewStyle().Background(t.SelectedBackground).Foreground(t.Primary).Bold(true),
+			HelpLabel:   lipgloss.NewStyle().Background(t.SelectedBackground).Foreground(t.FooterForeground),
+			NotiInfo:    lipgloss.NewStyle().Background(t.Info).Foreground(t.HighlightForeground).Bold(true),
+			NotiSuccess: lipgloss.NewStyle().Background(t.Success).Foreground(t.HighlightForeground).Bold(true),
+			NotiWarning: lipgloss.NewStyle().Background(t.Warning).Foreground(t.HighlightForeground).Bold(true),
+			NotiError:   lipgloss.NewStyle().Background(t.Error).Foreground(t.HighlightForeground).Bold(true),
+			NotiSkipped: lipgloss.NewStyle().Background(t.Grey).Foreground(t.HighlightForeground).Bold(true),
 		},
 	}
 }

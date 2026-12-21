@@ -7,9 +7,11 @@ is saved to config. `?` expands any page's footer into its full key list.
 ## Sub-features
 
 - `home-splash`: the JENKTUI logo above a rounded border box with `Server <url>`,
-  `Jenkins <version>`, and `JenkTui <version>`. The footer reads
-  `👤 admin  home`. Missing `Server` or `Jenkins` rows are omitted cleanly with
-  no blank gaps, and the Home surface stays transparent (OSC 11; zero `[48;`
+  `Jenkins <version>`, and `JenkTui <version>`. The bottom footer renders on a
+  single themed line with the identity badge (` admin · Local`), `│`, the
+  current route (`home`), and the configured help hint (`? help`, without
+  brackets). Missing `Server` or `Jenkins` rows are omitted cleanly with no
+  blank gaps, and the Home surface stays transparent (OSC 11; zero `[48;`
   background escapes above the footer).
 - `home-version`: while connecting to a configured server before Jenkins
   authentication completes, the `Jenkins` row renders an inline spinner with
@@ -72,7 +74,10 @@ Steps:
     `$J keys RUN '?'` to collapse it.
 
 Verified 2026-12-21 (`dist/verify/home-loader/`: `home`, `theme-picker`,
-`theme-preview`, `theme-after`, `help-local`, `help-full`).
+`theme-preview`, `theme-after`, `help-local`, `help-full`; and
+`dist/verify/footer-redesign/` + `dist/verify/footer-narrow/` for themed
+single-line footer chrome across wide `160×45` and narrow `52×24` terminals,
+theme switching, help toggle, and transient toast expiry).
 
 ## Gotchas
 
