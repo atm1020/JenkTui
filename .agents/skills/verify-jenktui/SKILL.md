@@ -52,7 +52,8 @@ $J up demo
   (`poll_interval: 3`, desktop and sound notifications off)
 - starts the app in a 160x45 tmux pane
 
-It treats the app as **ready** when the home splash shows `Jenkins  2.x.y`.
+It treats the app as **ready** when the home splash shows `Jenkins   2.x.y` (3 spaces;
+`jt up` matches `Jenkins +[0-9]+\.[0-9]+`).
 That line only appears after an authenticated call to Jenkins succeeds. With
 `JT_SECOND_SERVER=1` the app instead opens the startup server picker
 (`Select Jenkins server`), which also counts as ready. `up` prints
@@ -127,9 +128,14 @@ under a dialog does not prove that dialog closed. Data loads asynchronously;
 keys sent too early are dropped or land on the previous view. Two traps the
 proof runs hit:
 
-- Dialogs draw over the old page, so the old page's text stays on screen. A
-  plain `wait 'Health Score'` can match the page you just left. **Use
-  `crumb` for the page identity**, then `wait` for page content.
+- Dialogs draw over the old page, so the old page's text (and the footer row,
+  which `App.View` redraws on top) stays on screen. A plain `wait 'Health Score'`,
+  `wait 'Jenkins'` (under top-anchored `Command Palette`), or `crumb 'admin.*home'`
+  can match while the dialog is still open. **Use `crumb` for page transitions**,
+  then `wait` for destination content; when closing a dialog over the same page,
+  confirm the dialog's title is gone before sending the next key (and never send
+  another key immediately after `Escape` without waiting for close, or tmux/Bubble Tea
+  can merge `\x1b` + the next character into an escape sequence).
 - A pipeline or unknown-kind job URL (including My Runs → `ctrl+j`) first
   paints a centered `Loading job...` spinner without
   page chrome. The job page drops every key while it is loading, and its
@@ -137,12 +143,18 @@ proof runs hit:
   alone identifies the destination, not readiness. The job page is ready only when
   the master-detail build list has drawn a selected run row: `$J wait RUN '│▸ .*#[0-9]+'`
   (or `No pipeline runs found` on an empty job). Folder pages are ready
-  at `N items`. If classification finds an unsupported kind, wait for
+  at `N items` (or `shown/total items` when filtered; `Could not load children.` on
+  failure). If classification finds an unsupported kind, wait for
   `Navigation to ... is not supported` and the configured `Back returns` hint
-  instead of build boxes. Back returns normally; Forward reopens that page.
+  instead of a build list. Back returns normally; Forward reopens that page.
   If initial polling fails, wait for `Could not load pipeline runs:` and
   `Back returns` instead. The error replaces the spinner; a successful poll
   retry can restore the page without reopening it.
+- On the Build page, `Build #<n>` renders from `pipelineRun.ID` before build
+  details finish loading (`m.build == nil`). Actions in `handleSharedBuildActions`
+  (`ctrl+b`, `r`, `x`, `d`/`D`, `o`/`O`, `ctrl+j`) are dropped until `m.build`
+  loads; wait for `Started by:` (or `Node:`) in addition to `Build #[0-9]+`
+  before sending build actions.
 
 The canonical "open a job" sequence:
 
@@ -154,21 +166,29 @@ $J keys RUN C-p && $J wait RUN 'Global Search' && $J keys RUN C-r && $J wait RUN
 
 Stable handles to wait on:
 
-- **Footer breadcrumb** (bottom row): themed status bar showing the identity
-  badge (` admin · Local`, dropping `· Local` on narrow terminals), `│`, the
-  route path (e.g. `DevTeam  Frontend  mobile-app  557  console`,
-  truncating parent segments with `…` on narrow terminals to preserve the leaf),
-  optional transient toast pill, and configured help key hint (`? help`).
-  Nerd-font icons sit between the parts, so match the words with `.*` between
-  them, not exact spacing.
-- **Footer toast** (right side of the bottom row): e.g. `Added to favorites`,
-  `Build triggered`.
+- **Footer breadcrumb** (bottom row when help is collapsed): themed status bar
+  showing the identity badge (` admin · Local`, dropping `· Local` on narrow
+  terminals), `│`, the route path (e.g.
+  `DevTeam  Frontend  mobile-app  557  console`, truncating parent segments
+  with `…` on narrow terminals to preserve the leaf), optional transient toast
+  pill (to the left of the help badge), and configured help key hint (`? help`,
+  compacting to `?` on widths 12–23 and hiding below 12). When Help is expanded
+  (`?`), help lines render *below* the footer row, so `$J crumb` (which inspects
+  the last non-blank row) will not match the footer breadcrumb until help is
+  collapsed. Nerd-font icons sit between the parts, so match the words with `.*`
+  between them, not exact spacing.
+- **Footer toast** (bottom row, to the left of the `? help` badge; 5s TTL):
+  e.g. `Added to favorites`, `Build triggered, polling started: ...`,
+  `Notification style saved`.
 - **View headers**: `Command Palette` (`P`; configurable via `key_map.global.command_palette`), `Global Search` (the search box placeholder; it
   disappears once a query is typed, so wait for it only right after `C-p`
-  or `C-r`), `Health Score` or
+  or `C-r`; Favorites scope uses `Search Favorites...`), `Health Score` or
   `No health report available` (job page), `Build #<n>` (build page),
-  `Loaded: a-b/N | Line: x | Scroll: y%` and `[t] ts:compact` / `ts:hide` /
-  `ts:full` (log viewer; the key bracket reflects `key_map.log_viewer.cycle_timestamps`), `─ Jenkins`,
+  `Loaded: a-b/N | Line: x | Scroll: y%` (requires inner log width ≥ 100) and
+  `[t] ts:compact` / `ts:hide` / `ts:full` (log viewer; rightmost toolbar item,
+  hidden when horizontal space is tight such as split Build view at 160 cols or
+  zoomed with the sidebar open; the key bracket reflects
+  `key_map.log_viewer.cycle_timestamps`), `─ Jenkins`,
   `─ Favorites` (search scope labels at the top right of the results), `My Runs`,
   `╭─ replay ─ .*mainScript\.groovy` and `[0-9]+ lines?` (Replay Script page;
   shows `edited` beside the line count after returning from `$EDITOR` with
@@ -177,26 +197,34 @@ Stable handles to wait on:
 Default keys (from `getDefaultKeyMapConfig` in `src/config/loader.go`;
 active dialogs and text-input modes can intercept global keys):
 
-- **Global:** `ctrl+p` search, `b` back, `]` forward, `m` My Runs,
-  `f` search Favorites, `S` (Shift+S) change search scope in the picker,
-  `ctrl+s` server, `ctrl+t` theme, `?` help, `ctrl+c` quit
+- **Global:** `ctrl+p` search, `P` Command Palette, `b` back, `]` forward,
+  `m` My Runs, `f` search Favorites, `ctrl+s` server, `ctrl+t` theme, `?` help
+  toggle, `ctrl+g` toggle full global help while `?` is expanded, `ctrl+c` quit
+  (inside the Global Search / Favorites picker, `S` — Shift+S,
+  `key_map.dialogs.global_search.toggle_scope` — switches scope)
 - **Job:** `1`/`2` (or `B`/`S`) focus `[1] builds` / `[2] stages` pane,
   `tab`/`shift+tab` toggle panes, `esc` backs out from `[2] stages` (or clears
-  an applied filter), `/` filter builds (by ID, status, or stage), `enter` open
-  build (or open focused stage directly from `[2] stages`), `L` log, `ctrl+b`
-  trigger, `r` replay, `x` cancel, `n` copy node, `F` favorite
+  an applied filter), `j`/`k`/`up`/`down`, `g`/`G`/`home`/`end`,
+  `pgup`/`pgdown`/`h`/`l` navigate builds, `/` filter builds (by ID, status, or
+  stage), `enter` open build (or open focused stage directly from `[2] stages`),
+  `L` log, `ctrl+b` trigger, `r` replay, `x` cancel, `n` copy node, `F` favorite,
+  `o`/`O` open build/job in browser
 - **Build:** `1`/`2`/`3` focus `[1] stages` / `[2] steps` / `[3] log` pane,
   `tab`/`shift+tab` cycle all 3 panes, `j`/`k`/`up`/`down` move vertically
-  inside the active pane, `enter` drills down (`stages → steps → log`, or from
-  zoomed stages unzooms and focuses `[3] log`, or retries a failed log), `esc`
-  backs out (`zoom → log → prior pane → stages`), `<`/`>` quick prev/next stage
-  from any pane, `s`/`S` cycle log scope (`full`/`stage`/`step`/`outside`), `F`
-  follow live log, `L` toggle full/scoped log, `z` zoom focused pane (`[1] stages`
-  when stages is focused, `[3] log` when log is focused; notifies on `[2] steps`), `\` toggle
-  stages/steps side panel (while log is zoomed), `R` retry log, `/` search log,
-  `w` wrap, `t` cycle timestamps (`compact`/`hide`/`full`; config:
-  `log_timestamp_mode`, `key_map.log_viewer.cycle_timestamps`), `p` params, `n`
-  copy node, `d`/`D` artifacts, `ctrl+j` job
+  inside the active pane (`h`/`l`/`left`/`right` scroll horizontally in log),
+  `enter` drills down (`stages → steps → log`, from zoomed stages unzooms and
+  focuses `[3] log`, from zoomed sidebar focuses `[3] log`, or retries a failed
+  log), `esc` backs out (`sidebar → zoom → log → prior pane → stages`), `<`/`>`
+  quick prev/next stage from any pane, `s`/`S` cycle log scope
+  (`full`/`stage`/`step`/`outside`), `F` follow live log, `L` toggle full/scoped
+  log, `z` zoom focused pane (`[1] stages` when stages is focused, `[3] log` when
+  log is focused; notifies on `[2] steps`), `\` toggle stages/steps side panel
+  (while log is zoomed), `R` retry log, `/` search log, `w` wrap, `t` cycle
+  timestamps (`compact`/`hide`/`full`; config: `log_timestamp_mode`,
+  `key_map.log_viewer.cycle_timestamps`), `p` params and `n` copy node (non-log
+  panes only; `[3] log` binds `n`/`p` to search match navigation), `d`/`D`
+  artifacts, `ctrl+b` trigger (returns to job), `r` replay, `x` cancel, `o`/`O`
+  open build/job in browser, `ctrl+j` job
 - **Folder:** `j`/`k` move, `g`/`G` top/bottom, `pgup`/`pgdown` (or `h`/`l`)
   page, `enter` open child, `F` favorite the folder itself, `/` filter by name
   (`key_map.folder.search`; `esc` clears)
@@ -207,8 +235,8 @@ active dialogs and text-input modes can intercept global keys):
   cancel), `t` focus Status filter, `s`/`S` cycle sort field/direction, `R`
   reset filter
 - **Replay Script:** `j`/`k`/`up`/`down` scroll vertically, `h`/`l`/`left`/`right`
-  scroll horizontally, `pgup`/`pgdown`/`ctrl+u`/`ctrl+d` page, `e` edit script
-  in `$EDITOR`, `r` replay script
+  scroll horizontally, `pgup`/`pgdown`/`space`/`ctrl+u`/`ctrl+d` page, `e` edit
+  script in `$EDITOR`, `r` replay script
 
 The home view has **no job list**. The way into jobs and folders is global
 search (`C-p`) or Favorites/My Runs.
@@ -217,13 +245,16 @@ Back history holds only **3** views (`maxHistorySize` in
 `src/ui/router/router.go`), so `b` cannot always reach home. If you need
 home again, run `down` and `up`.
 
-Closing dialogs: search, theme, and server dialogs close with `ctrl+c`
-(inside a dialog, it closes only the dialog). Build params and artifacts
-close with `esc`, as do the confirm and error dialogs. Error dialogs with captured
-HTML offer `y` to copy it (config: `key_map.dialogs.error.copy_html`); this writes
-the clipboard and may expose sensitive data. See [error details](features/error-details.md). Outside a dialog,
-`ctrl+c` **quits the app**. Run `doctor` after any `ctrl+c` you are unsure
-about.
+Closing dialogs: search, theme, node selector, and server selector dialogs
+close with `ctrl+c` (inside a dialog, it closes only the dialog). Command
+Palette, Notification Style, build params, artifact selector, and server setup
+close with `esc` or `ctrl+c` (server setup returns to the server selector when
+servers exist, or quits cleanly on 0-server first-run). Confirm and error
+dialogs close with `esc`. Error dialogs with captured HTML offer `y` to copy it
+(config: `key_map.dialogs.error.copy_html`); this writes the clipboard and may
+expose sensitive data. See [error details](features/error-details.md). Outside
+a dialog, `ctrl+c` **quits the app**. Run `doctor` after any `ctrl+c` you are
+unsure about.
 
 `type` sends text exactly, but it does not bypass the app's key routing:
 in the build-params dialog, `j`, `k`, and `?` are navigation keys and never
@@ -280,10 +311,11 @@ Proof standards:
   `JT_JENKINS_URL` at a shared or production Jenkins (`jt` refuses
   non-localhost URLs).
 - **Side effects that escape the sandbox:** `o`/`O` (open in browser) launch
-  the host's browser, `y` (yank in the log viewer) writes the host clipboard,
-  and desktop notifications are off unless you enable them. Avoid these keys
-  unless they are the feature under test. If they are, say in the proof which
-  effect you observed.
+  the host's browser; `y` (yank in the log viewer or copy HTML in an error
+  dialog) and `n` / Command Palette `Copy Node` write the host clipboard; and
+  desktop notifications are off unless you enable them. Avoid these keys unless
+  they are the feature under test. If they are, say in the proof which effect
+  you observed.
 
 ## Cleanup
 

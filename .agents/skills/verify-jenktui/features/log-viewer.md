@@ -5,9 +5,9 @@ The console log viewer is integrated directly into the Build page's `log` panel
 `L` from Job or My Runs lands straight in the Build page's zoomed full-console
 log view (`zoomed`), and pressing `z` (or `Esc`) unzooms into the full split
 Build + Stages + Steps + Log view. It loads logs in chunks, indexes stage/step/
-outside-of-stage lines from Jenkins' `/logText/progressiveHtml` (with
-`/consoleText` fallback), supports vim-style movement, and searches within the
-log with a match counter and next/previous navigation.
+outside-of-stage lines from Jenkins' `/logText/progressiveHtml` (falling back to
+`/logText/progressiveText` and `/consoleText`), supports vim-style movement, and
+searches within the log with a match counter and next/previous navigation.
 
 ## Sub-features
 
@@ -15,8 +15,10 @@ log with a match counter and next/previous navigation.
   opens the unified Build page in zoomed full console log mode (`zoomed`,
   footer breadcrumb ends with `console`). On the build page, `L` toggles Full
   Console ↔ scoped log (focusing the log pane first if already in `full` mode);
-  `z` toggles zoomed log mode (`z`/`Esc` restores the pre-zoom pane; `1`/`2`
-  unzoom straight to stages/steps).
+  `z` zooms the currently focused pane (`[1] stages` zooms stages, `[3] log`
+  zooms/unzooms log and restores `[3] log`, `[2] steps` emits `"Zoom is not
+  available for the steps pane"`; `1`/`2` unzoom straight to stages/steps). `R`
+  (or `Enter` on load failure) retries/refreshes the active log scope.
 - `log-sidebar`: in zoomed log mode (`L` or `z`), `\` (configurable via
   `key_map.build.toggle_log_sidebar`) toggles a collapsible right-hand
   Stages/Steps outline panel (defaults to closed, resets to closed on unzoom).
@@ -32,12 +34,15 @@ log with a match counter and next/previous navigation.
 - `log-status`: a status line `Loaded: a-b/N | Line: x | Scroll: y%` in the
   embedded log toolbar.
 - `log-move`: when the `[3] log` pane is focused (`3`/`Tab`/`Enter` from
-  steps/zoomed), `j`/`k` move by line, `{` pages down, `}` pages up, `G` (or
-  `end`) jumps to the bottom, and `gg` (or `home`) jumps to the top.
-- `log-search`: `/` focuses the inline search input (also works directly from
-  the stages and steps panes). Type the query and press Enter to show a `k/N`
-  match counter (`Esc` cancels search). `n` and `p` go to the next and previous
-  match.
+  steps/zoomed), `j`/`k` move by line, `h`/`l`/`left`/`right` scroll
+  horizontally when unwrapped (6 cols/step), `{` pages down, `}` pages up, `G`
+  (or `end`) jumps to the bottom, and `gg` (or `home`) jumps to the top.
+- `log-search`: `/` focuses the inline search input (also bridged directly from
+  stages, steps, and the zoomed sidebar, alongside `w` and `t`). Type the query
+  (up to 32 chars) and press Enter to show a `k/N` match counter (`Esc` exits the
+  search input without clearing prior highlights; a 0-match query keeps focus in
+  the search input and toasts `"No matches found for '<query>'"`). `n` and `p`
+  go to the next and previous match.
 - `log-wrap`: `w` toggles line wrapping. Exercise wrapped continuation gutters,
   embedded ANSI colors, timestamps, visual selection, and search highlights on
   wrapped rows against `DevTeam/Backend/log-wrap-styles`.
@@ -49,17 +54,22 @@ log with a match counter and next/previous navigation.
   preserves the chosen mode across scope switches. Exercise against
   `DevTeam/Backend/timestamper-pipeline` and
   `DevTeam/Backend/timestamp-formats-log`.
-- `log-visual`: `v` starts visual (line selection) mode, `y` yanks the
-  selection to the clipboard, and `esc` exits.
+- `log-visual`: `v` toggles visual (line selection) mode (` VISUAL  [y] yank  [esc] exit`
+  toolbar, toasts `"Visual mode enabled"` / `"Visual mode disabled"`; `j`/`k`/`gg`/`G`
+  extend selection), `y` yanks the raw disk lines to the clipboard (`"Copied N lines"`),
+  and `esc` exits.
 - `log-live-follow`: opening an in-progress build (via `Enter` or zoomed `L`
   from Job or My Runs) automatically streams incremental progressive chunks
   (`/logText/progressiveHtml`, falling back to `/logText/progressiveText` and
-  `/consoleText`) and follows the live tail (`● LIVE` badge + `[F] ■ follow`).
-  Scrolling up (`k`, `}`, `gg`), searching (`/`), or entering visual mode (`v`)
-  auto-pauses follow (`○ PAUSED` + `[F] □ follow`) while lines continue loading
-  in the background; `G` or `F` resumes follow and jumps to the latest output.
-  When the build completes, final lines drain automatically and the live badge
-  clears.
+  `/consoleText`) and follows the live tail (`● LIVE` badge + `[F] ■ follow`,
+  unless opened directly on an already-finished stage). Scrolling up (`k`, `}`,
+  `gg`), searching (`/`), stepping matches (`n`/`p`), changing stage/step in
+  `full` scope, or entering visual mode (`v`) auto-pauses follow (`○ PAUSED` +
+  `[F] □ follow`) while lines continue loading in the background; `G` or `F`
+  resumes follow (`"Following live logs"` / `"Live log follow paused"`; finished
+  builds toast `"Build has finished — live follow is only available while running"`)
+  and jumps to the latest output. When the build completes, final lines drain
+  automatically and the live badge clears.
 
 ## How to get to it (user POV)
 
@@ -131,7 +141,7 @@ Steps:
     `$J keys RUN L && $J crumb RUN 'timestamp-formats-log.*console' && $J wait RUN 'Loaded:'`.
   - Confirm default `compact` mode: `$J wait RUN '\[t\] ts:compact'` and
     `$J snap RUN log-ts-compact`. Leading ISO/RFC3339 timestamps render as
-    dimmed `HH:MM:SS` (e.g., `09:13:47  INFO  [ci-runner]`).
+    dimmed `HH:MM:SS` followed by a single space (e.g., `09:13:47 INFO  [ci-runner]`).
   - Press `t` to switch to `hide`:
     `$J keys RUN t && $J wait RUN '\[t\] ts:hide' && $J snap RUN log-ts-hide`.
     Leading timestamps are stripped (e.g., `INFO  [ci-runner]`).
@@ -175,8 +185,12 @@ Steps:
   An intervening movement key clears the pending `g`.
 - Page keys look reversed: by default, `{` pages **down** and `}` pages
   **up**.
-- After a search, the focus stays in the search box until you press Enter.
-  Typing `n` before Enter adds an `n` to the query.
+- After pressing `/`, focus stays in the search box until you press Enter on a
+  matching query (or `Esc` to blur without clearing prior highlights). Typing
+  `n` before Enter adds an `n` to the query, and a 0-match query keeps focus in
+  the search box (`Matches: 1/0 |`).
+- `Scroll: 0%` at Line 1 only holds for long logs (`total > 200`, such as
+  `log-heavy-job`); shorter logs print `1%` or higher at Line 1.
 - `log_timestamp_mode` accepts `compact` (default), `hide`, or `full`; invalid
   values fall back to `compact`. Custom cycling uses
   `key_map.log_viewer.cycle_timestamps` (note the underscore in `log_viewer`).
@@ -186,5 +200,8 @@ Steps:
   when verifying yank, and say so in the proof.
 - In-progress builds auto-follow and stream new output dynamically (`● LIVE`);
   use a completed, numbered build when asserting an exact static line count.
-- Full `Loaded:` and match-counter handles require a wide terminal; keep
-  the default 160 columns for these recipes.
+- Full `Loaded:`, match-counter, and `[t] ts:<mode>` toolbar handles require
+  horizontal space (`[t] ts:<mode>` is the rightmost toolbar item and hides in
+  unzoomed split view at 160 cols or when the zoomed sidebar is open, though `t`
+  still cycles modes). Keep the default 160 columns and stay zoomed with the
+  sidebar closed when waiting on `\[t\] ts:`.

@@ -4,10 +4,10 @@ JSON-response errors can offer the original HTML through an explicit clipboard a
 
 ## Sub-features
 
-- `error-html-copy`: `y` sends the captured HTML bytes, not the summary, through Bubble Tea's clipboard command.
+- `error-html-copy`: `y` (`key_map.dialogs.error.copy_html`) sends the captured HTML bytes, not the summary, through Bubble Tea's clipboard command.
 - `error-html-warning`: warn about sensitive data and identify incomplete captures.
 - `error-no-html`: ordinary errors have no copy action.
-- `error-close`: `esc` closes without copying; copy does not close the dialog.
+- `error-close`: `esc` (`key_map.dialogs.error.close`) closes without copying; copy does not close the dialog.
 
 ## How to get to it (user POV)
 
@@ -17,11 +17,13 @@ The shared error overlay appears when an operation reports an error. A reproduci
 
 Preconditions: local Jenkins and seed data; `up` and `doctor` passed. Use a disposable pipeline named `html-copy-diagnostic` with one completed build. Set `JT_CONFIG_JSON='{"poll_interval":3600,"notification":{"desktop_enabled":false}}'` before `up` so the selected build remains in the loaded job window. Use the gojenkins version pinned in `go.mod`, without a local workspace override.
 
-- **Open disposable job:** `$J keys RUN C-p && $J wait RUN 'Global Search' && $J type RUN html-copy-diagnostic && $J keys RUN Enter && $J wait RUN '‣ .*html-copy-diagnostic' && $J keys RUN Enter && $J crumb RUN html-copy-diagnostic && $J wait RUN '│▸ .*#1'`. Snapshot with `$J snap RUN error-before`.
-- **Cause a real HTML failure:** delete only that disposable build using local Jenkins administration, then `$J keys RUN Enter && $J wait RUN 'copy HTML' && $J snap RUN error-html`. Expect HTTP 404, an HTML explanation, and `HTML may contain sensitive data`, without rendering the page source.
+- **Open disposable job:** `$J keys RUN C-p && $J wait RUN 'Global Search' && $J type RUN html-copy-diagnostic && $J keys RUN Enter && $J wait RUN '1 item' && $J keys RUN Enter && $J crumb RUN html-copy-diagnostic && $J wait RUN '│▸ .*#1'`. Snapshot with `$J snap RUN error-before`.
+- **Cause a real HTML failure:** delete only that disposable build using local Jenkins administration, then `$J keys RUN Enter && $J wait RUN 'copy HTML' && $J snap RUN error-html`. Expect HTTP 404, an HTML explanation (note the summary wraps across lines in the dialog, so wait on `'copy HTML'` or `'HTML may contain sensitive data'` rather than an unwrapped single-line phrase), without rendering the page source.
 - **Copy:** `$J keys RUN y && $J wait RUN 'HTML sent to clipboard' && $J snap RUN error-copied`. This writes the clipboard. Inspect the terminal's OSC 52 transfer without logging its body; record decoded byte count and an HTML-signature assertion only. The confirmation inside the dialog hint block proves dispatch, not acceptance by the host clipboard.
-- **Close:** `$J keys RUN Escape && $J snap RUN error-closed`. Confirm the overlay disappeared. Run `doctor`, then `down`, and delete the disposable job.
+- **Close:** `$J keys RUN Escape`, wait until `'HTML may contain sensitive data'` disappears from `$J screen RUN` before snapping `$J snap RUN error-closed` (closing happens asynchronously via `CloseDialogMsg`). Run `doctor`, then `down`, and delete the disposable job.
 - **Unavailable and truncated captures:** the deterministic dialog tests cover no-body errors, truncation, custom bindings, and exact clipboard-message bytes: `go test ./src/ui/components/dialogs/errorpage`. These are unit evidence, not live clipboard evidence.
+
+Verified 2026-12-21 (`dist/verify/maint-err/`): disposable `html-copy-diagnostic` build #1 deleted, real HTTP 404 HTML overlay shown, `y` displayed `HTML sent to clipboard`, `Escape` closed cleanly, disposable job removed.
 
 ## Gotchas
 

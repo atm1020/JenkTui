@@ -45,8 +45,9 @@ with `J=dist/bin/jt` (build it once per session with
   - `DevTeam/Backend/timestamp-formats-log`: real-world tool/CI timestamp formats
     (ISO-8601, RFC 3339, Log4j, Go, Syslog, elapsed, and double-timestamped) for
     verifying `log_timestamp_mode` (`compact`/`hide`/`full`) and `cycle_timestamps`
-  - `DevTeam/Backend`: currently five seeded children; check the actual
-    Jenkins count and row order rather than assuming a fixed fixture.
+  - `DevTeam/Backend`: currently 9 seeded children (`8 pipelines · 1 freestyle`);
+    check the actual Jenkins count and row order rather than assuming a fixed
+    fixture.
 
 ## Proof and skip reporting
 
@@ -76,18 +77,19 @@ order:
 
 One row per feature file; related surfaces share a recipe. Historical
 end-to-end evidence is in `dist/verify/proof-*` (2026-10-03, Jenkins 2.568.3).
-All twelve feature files received source review and feature-level live coverage
-on 2026-12-05 against Jenkins 2.580.3: `dist/verify/maintain-main/` and
-`dist/verify/maintain-srv/` (with `crumb-preflight.md` and `error-details.md`
-covered by source audit + unit tests due to disposable API-token / build-delete
-prerequisites). That maintenance pass does not establish every sub-feature or
+All twelve feature files received source review and live coverage on 2026-12-21
+against Jenkins 2.580.3 (`dist/verify/maint-main/`, `maint-srv/`, `maint-tls/`,
+`maint-comp/`, `maint-err/`, `maint-crumb/`), including private-CA TLS on
+`https://localhost:8443`, broken-D-Bus completion footer retry checks, real
+deleted-build HTTP 404 HTML error diagnostics, and disposable API-token crumb
+preflight. That maintenance pass does not establish every sub-feature or
 optional external effect below.
 
 | Surfaces | Recipe |
 |---|---|
 | API-token trigger/replay crumb preflight + strict routing | [crumb-preflight.md](./crumb-preflight.md) |
 | Shared error dialog + explicit HTML copy | [error-details.md](./error-details.md) |
-| Home splash | [home-theme-help.md](./home-theme-help.md) |
+| Home splash, footer chrome, theme selector, two-tier help | [home-theme-help.md](./home-theme-help.md) |
 | Command palette, notification-style popup, chooser styling, shortcuts, and action dispatch | [command-palette.md](./command-palette.md) |
 | Global search dialog | [search-and-browse.md](./search-and-browse.md) |
 | Folder listing | [search-and-browse.md](./search-and-browse.md) |
@@ -114,17 +116,22 @@ Not verified yet:
 - Multibranch (`merge-queue-test`)
 - Desktop notifications
 
-## Known app issues found while verifying (2026-10-03)
+## Known app issues found while verifying
 
 These are recorded in the recipes so that a run does not mistake them for
 harness failures:
 
 1. Build params: `j`, `k`, and `?` cannot be typed into string or text
-   fields ([build-actions.md](./build-actions.md)).
-2. Favorites: `d` gives no feedback when nothing is selected, and an old toast can linger
-   ([favorites.md](./favorites.md)).
-3. Older seed data: `all-param-types` can retain empty `REGION` choices
+   fields, `enter` is intercepted by `OpenPicker` before multiline `text`
+   fields, and boolean fields display `(space to toggle)` while `Toggle`
+   defaults to `h`/`l` ([build-actions.md](./build-actions.md)).
+2. Global Search / Favorites picker: uppercase `S` (`toggle_scope`) is matched
+   before text input and `/` result filtering, so typing `S` switches scopes
+   instead of entering `S` ([search-and-browse.md](./search-and-browse.md)).
+3. Favorites: `d` gives no feedback when nothing is selected, and an old toast
+   can linger ([favorites.md](./favorites.md)).
+4. Older seed data: `all-param-types` can retain empty `REGION` choices
    and return 500. Current seed XML is fixed; check/reseed the fixture
    ([build-actions.md](./build-actions.md)).
-4. Logging: router evictions are logged at `ERRO`, so `ERRO` lines are
+5. Logging: router evictions are logged at `ERRO`, so `ERRO` lines are
    noise. `doctor` counts them instead of failing on them.

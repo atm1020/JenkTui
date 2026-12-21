@@ -6,34 +6,46 @@ listing, and `b` walks back through navigation history.
 
 ## Sub-features
 
-- `search-open`: `ctrl+p` opens the shared search picker with `─ Jenkins` above the results.
+- `search-open`: `ctrl+p` (or `P` → `Search Jenkins`) opens the shared search
+  picker with `─ Jenkins` above the results (`ctrl+g` toggles dialog help;
+  `Tab` or `ctrl+k`/`ctrl+j` switch focus between input and results).
 - `search-scope`: `S` (Shift+S) switches between Jenkins and [Favorites](./favorites.md), preserving the query. Switching to Jenkins submits a nonempty query.
 - `search-query`: typing a name and pressing Enter lists matching items with
-  `N item(s)`, a leaf name, and a parent `»` breadcrumb on the next line;
-  no URL is displayed.
+  `N item(s)`, a leaf name, and a parent `»` breadcrumb (or `(root)` for
+  top-level items, or dimmed `group` label for non-item hits) on the next line;
+  no URL is displayed. When results are focused, `/` filters the returned rows
+  locally (`Find: `). Jenkins `< 2.492` shows `Legacy search enabled (server version < 2.492)`.
 - `search-clear`: `ctrl+r` clears the input.
 - `search-open-job`: Enter on a job result opens its loading page immediately,
   even when the result's class is unresolved. Unsupported kinds show the
-  existing navigation notice in-page with a Back-key hint.
+  existing navigation notice in-page with a Back-key hint; non-item URLs stay
+  in the dialog and emit footer warning `Navigation to "<label>" is not supported`.
+  Navigating to the active view emits `Already on this page`.
 - `search-open-folder`: Enter on a folder result opens the folder listing:
-  a `╭─ folder` (or `╭─ multibranch`) summary frame with the container's
-  name and a breakdown such as `8 pipelines  ·  1 freestyle`, above an
-  `╭─ items` (or `╭─ branches`) frame whose top border ends in `N items` and
-  whose bottom border shows `pos/total`. Columns are
+  a `╭─ folder` (or `╭─ multibranch`, with `─ <DisplayPath>` on nested
+  containers) summary frame with the container's name, optional bookmark (`F`
+  toggles favorite on the container itself), and breakdown such as
+  `8 pipelines  ·  1 freestyle`, above an `╭─ items` (or `╭─ branches`) frame
+  with faint `─` row separators whose top border ends in `N items` and whose
+  bottom border shows `pos/total` (showing `Loading children...`,
+  `Could not load children.`, `No items`, or `No matching items` as
+  appropriate; orphaned/disabled pipelines render struck-through). Columns are
   `TYPE NAME STATUS W LAST SUCCESS LAST FAILURE LAST DURATION` on a wide
   terminal; narrower terminals drop last duration, then last failure, then
-  the type label, last success, and weather.
+  the type label, last success, weather, and finally the status label (keeping
+  status icon and `NAME`).
 - `browse-folder`: in a folder, `j`/`k` move the selected `▸` row, and Enter
   opens the selected child, including a loading state for known pipelines.
   Back restores the selection on the child you left.
-- `filter-folder`: `/` (`key_map.folder.search`) opens ` / ` in the listing
-  header; typing narrows the rows and the readout becomes `shown/total items`.
-  Enter keeps the filter (`Filter: "…"  (Esc clears)`), Esc clears it.
+- `filter-folder`: `/` (`key_map.folder.search`) opens ` / ` (`name…`
+  placeholder) in the listing header; fuzzy-typing narrows the rows and the
+  readout becomes `shown/total items`. Enter (or `up`/`down` on a match) keeps
+  the filter (`Filter: "…"  (Esc clears)`), Esc clears it.
 - `nav-back`: `b` returns to the previous view. `]` goes forward again.
 
 ## How to get to it (user POV)
 
-- Press `ctrl+p` from any page (home, job, build, My Runs).
+- Press `ctrl+p` (or `P` → `Search Jenkins`) from any page (home, job, build, My Runs).
 - To open a folder or job, select a search result, a Favorites row, or a row
   in another folder listing.
 
@@ -77,7 +89,8 @@ Steps:
 - **Filter the folder** (after Back, on the listing).
   - Run `$J keys RUN / && $J wait RUN ' / ' && $J type RUN api && $J wait RUN '[0-9]+/[0-9]+ items'`.
   - Then `$J keys RUN Enter && $J wait RUN 'Filter: "api"'`, and
-    `$J keys RUN Escape && $J wait RUN 'LAST SUCCESS'` to clear it.
+    `$J keys RUN Escape` then wait for `Filter: "api"` to disappear and `NAME`
+    to remain (`LAST SUCCESS` is dropped on narrower terminals).
   - Verified 2026-12-13 (`dist/verify/phase1-folder/`).
 - **Proof.**
   - Run `$J snap RUN search-folder` after the folder opens.
@@ -88,10 +101,14 @@ Steps:
 - `Global Search` is the input's **placeholder**, not a title. It
   disappears once a query is typed, so wait for it only right after `C-p`
   or `C-r`.
+- **App quirk:** uppercase `S` (`toggle_scope`) is matched before both text
+  input and `/` local result filtering, so typing `S` switches scopes instead
+  of entering `'S'` (lowercase `s` types normally).
 - `Escape` does **not** close the search dialog. `ctrl+c` does, and it
   closes only the dialog. If no dialog is open, `ctrl+c` quits the app.
 - Back history keeps only 3 views. After a longer path, `b` stops short of
-  home.
+  home. Note also that the Home footer reads lowercase `home` on initial boot
+  and capitalized `Home` after returning via `b`.
 - Each `ctrl+p` opens a fresh search dialog with an empty input; `ctrl+r`
   clears the query while the dialog is already open and the input is focused.
 - Opening a pipeline or unknown-kind target first shows `Loading job...`, without job-page
@@ -102,11 +119,11 @@ Steps:
   target; this change removes classification after resolution, not that lookup.
 - Results come from Jenkins's search API, so a short query such as `app`
   can return many pages (`h`/`l` change page). Use exact seed names.
-- The search box starts focused. Once results are shown, `j`/`k` move the
-  selection instead of typing into the box. Press `Tab` to move focus back
-  to the input.
-- Backend currently has five seeded jobs. Use Jenkins's actual child count,
-  not a fixed count or assumed ordering.
+- The search box starts focused. Once results are shown, `j`/`k` (not arrow
+  keys by default) move the selection instead of typing into the box. Press
+  `Tab` (or `ctrl+k`) to move focus back to the input.
+- `DevTeam/Backend` currently has 9 seeded jobs (`8 pipelines · 1 freestyle`).
+  Use Jenkins's actual child count, not a fixed count or assumed ordering.
 - The seed folders are `DevTeam`, `Ops`, `QA`, and `Dynamic`. The live
   Jenkins also holds extra top-level jobs from other work (such as
   `badge-*`). Do not count on exact top-level item counts.

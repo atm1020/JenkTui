@@ -2,42 +2,53 @@
 
 The home view is a splash that shows the connected server, the Jenkins
 version, and the JenkTui version. `ctrl+t` opens a live theme picker that
-is saved to config. `?` expands any page's footer into its full key list.
+is saved to config. `?` toggles a two-tier help panel rendered below the footer.
 
 ## Sub-features
 
 - `home-splash`: the JENKTUI logo above a rounded border box with `Server <url>`,
   `Jenkins <version>`, and `JenkTui <version>`. The bottom footer renders on a
-  single themed line with the identity badge (` admin · Local`), `│`, the
-  current route (`home`), and the configured help hint (`? help`, without
-  brackets). Missing `Server` or `Jenkins` rows are omitted cleanly with no
-  blank gaps, and the Home surface stays transparent (OSC 11; zero `[48;`
-  background escapes above the footer).
+  single themed line with the identity badge (` admin · Local`, degrading on
+  narrow terminals), `│`, the current route (`home`, truncating parent segments
+  to preserve the leaf), optional transient toast pill, and the configured help
+  hint (`? help`, compacting to `?` at widths 12–23 and hiding below 12).
+  Missing `Server` or `Jenkins` rows are omitted cleanly with no blank gaps,
+  and the Home surface stays transparent (OSC 11; zero `[48;` background escapes
+  above the footer).
 - `home-version`: while connecting to a configured server before Jenkins
   authentication completes, the `Jenkins` row renders an inline spinner with
   `Connecting...` (stopped cleanly on success, connection failure, or view
   cleanup). Once authentication succeeds, it switches to the Jenkins version.
   The `JenkTui` line displays `version.Version`; do not require a `+dirty`
   suffix. The harness records its separate Git stamp in `build.txt`.
-- `theme-open`: `ctrl+t` opens `Select Theme`, a list of themes with `●`
-  on the current one (default `GitHub Dark`).
-- `theme-apply`: `j`/`k` previews colors immediately. Enter commits and
-  closes; `ctrl+c` cancels the preview and restores the original theme.
-- `theme-persist`: the choice is written to `config.json` `theme`.
-- `help-toggle`: `?` expands the footer to the page's full binding list
-  (on a build page with the default Stages pane focused: `< prev stage`,
-  `L toggle full log`, `s log scope`, `z zoom stages`, `d choose artifacts`,
-  `x cancel build`, and so on; press `3` to focus Log and check `z zoom log`).
-  `?` again collapses it. While expanded, `ctrl+g` toggles between local help
-  (with `ctrl+g more` / `P commands` hints) and full merged local+global help.
+- `theme-open`: `ctrl+t` (or `P` → `Change Theme`) asynchronously reloads the
+  11 built-in themes plus any valid custom JSON themes in
+  `<configDir>/themes/*.json`, opening `Select Theme` sorted alphabetically
+  with `●` on the current one (default `GitHub Dark`).
+- `theme-apply`: `j`/`k`/`up`/`down` preview colors immediately, and `/`
+  filters the theme list inline (typed letters go to the filter input while
+  `ctrl+c` still cancels). Enter commits and closes; `ctrl+c` cancels the
+  preview and restores the original theme.
+- `theme-persist`: the choice is written to `config.json` `theme` (display name;
+  on load, both display names and filename slugs are accepted).
+- `help-toggle`: `?` toggles a help panel rendered *below* the footer with the
+  page's full binding list (on a build page with the default Stages pane
+  focused: `< prev stage`, `L toggle full log`, `s log scope`, `z zoom stages`,
+  `d choose artifacts`, `x cancel build`, and so on; press `3` to focus Log and
+  check `z zoom log`). `?` again collapses it. While expanded, `ctrl+g` toggles
+  between local help (with `ctrl+g more` / `P commands` hints) and full merged
+  local+global help (`ctrl+g` is a no-op when help is hidden; `P` → `Show Help`
+  opens full merged help directly).
 
 ## How to get to it (user POV)
 
 - Home: app start (single server, or multi-server with a matching `last_server_id`),
   or after picking a server. `b` returns there only within 3 steps of history
   (crumb shows `home` at startup and `Home` after returning via `b`).
-- Theme: `ctrl+t` from any page (when no dialog is open or capturing text).
-- Help: `?` on any page (when no dialog is open or capturing text).
+- Theme: `ctrl+t` or Command Palette `P` → `Change Theme` from any page (when
+  no dialog is open or capturing text).
+- Help: `?` on any page, or `P` → `Show Help` to jump straight to full merged
+  help (when no dialog is open or capturing text).
 
 ## Driving it with jt
 
@@ -61,8 +72,14 @@ Steps:
   - Run `$J keys RUN C-t && $J wait RUN 'Select Theme'`, then
     `$J snap RUN theme-picker`. `● GitHub Dark` is marked.
   - Run `$J keys RUN j`, then `$J snap RUN theme-preview`. Cancel with
-    `C-c` and confirm the original theme/config remain. Reopen with `C-t`,
-    wait for `Select Theme`, then run `$J keys RUN j Enter`.
+    `C-c`, wait until `Select Theme` disappears from `$J screen RUN`, and
+    confirm `config.json` stays unchanged (`json.load(open('$CFG')).get('theme')`
+    is `None` or `'GitHub Dark'`; `jt up`'s default config omits `"theme"` until
+    first save). Reopen with `C-t`, wait for `Select Theme`, optionally filter
+    with `/` (`gruv` + `Enter`) or move with `j`, press `Enter`, and wait until
+    `Select Theme` disappears before reading `config.json` (do not use
+    `$J crumb RUN 'admin.*home'` to wait for close, as the footer stays visible
+    above the open dialog).
   - Proof: `python3 -c "import json;print(json.load(open('$CFG'))['theme'])"`
     prints `Gruvbox`. Capture `$J snap RUN theme-after`; compare actual
     palette escapes on the same home surface, not only the whole-screen
@@ -86,5 +103,8 @@ theme switching, help toggle, and transient toast expiry).
   where the `●` marker is.
 - Theme proof needs the `.ansi` capture or the md5 of `capture-pane -e`.
   The plain text does not change.
+- Expanded help renders **below** the footer row. Because `$J crumb` inspects
+  only the last non-blank row, `$J crumb` will not match the footer breadcrumb
+  while help is expanded — use `$J wait` instead until `?` collapses help.
 - `ctrl+t` writes `config.json` in the isolated HOME only. Never copy
   that file over the developer's config.
