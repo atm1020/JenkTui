@@ -314,7 +314,7 @@ func (m *Model) IsCapturingInput() bool {
 
 func (m *Model) handleMsg(msg tea.Msg) tea.Cmd {
 	switch msg.(type) {
-	case animation.FrameMsg, LiveLogTickMsg, FullLogDownloadedMsg:
+	case animation.FrameMsg, LiveLogTickMsg, FullLogDownloadedMsg, FullLogReindexedMsg:
 		// Frame ticks, live-log timer ticks, and no-op incremental chunks avoid
 		// invalidating cached sections until visible content actually changes.
 	default:
@@ -354,6 +354,8 @@ func (m *Model) handleMsg(msg tea.Msg) tea.Cmd {
 		return m.handleStepLogFetched(msg)
 	case FullLogDownloadedMsg:
 		return m.handleFullLogDownloaded(msg)
+	case FullLogReindexedMsg:
+		return m.handleFullLogReindexed(msg)
 	case LiveLogTickMsg:
 		return m.handleLiveLogTick(msg)
 	case ScopedLogExtractedMsg:
@@ -1565,27 +1567,8 @@ func (m *Model) handleBuildFetchMsg(msg BuildFetchedMsg) tea.Cmd {
 		}
 	}
 
-	if m.logPane != nil {
-		m.syncLogSelectionMetadata()
-		if m.logPane.fullLogPath != "" && m.isActive() && !m.logPane.live && !m.logPane.fullLogFetching {
-			// NewModelForLogFromURL may have fetched an initial /consoleText snapshot
-			// before build status arrived; activate live streaming & auto-follow now.
-			m.logPane.live = true
-			if !m.logPane.followUserOverridden && m.shouldAutoFollowInitial() {
-				m.logPane.following = true
-				if m.logPane.viewer != nil && m.logPane.viewer.TotalLines() > 0 {
-					if cmd := m.logPane.viewer.GoToBottom(); cmd != nil {
-						cmds = append(cmds, cmd)
-					}
-				}
-			}
-			m.logPane.syncToolbar()
-			if cmd := m.scheduleLiveLogTick(); cmd != nil {
-				cmds = append(cmds, cmd)
-			}
-		} else if cmd := m.loadFullLog(false); cmd != nil {
-			cmds = append(cmds, cmd)
-		}
+	if cmd := m.syncLogPaneAfterBuildFetch(); cmd != nil {
+		cmds = append(cmds, cmd)
 	}
 
 	if !m.isTerminal() {

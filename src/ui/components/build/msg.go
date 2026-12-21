@@ -123,12 +123,22 @@ type FullLogDownloadedMsg struct {
 	Stream      *progressiveLogStream
 	FilePath    string
 	Index       *LogIndex
+	StageSig    string
 	NewLines    []string
 	TotalLines  int
 	MoreData    bool
 	Incremental bool
 	Terminal    bool
 	Error       error
+}
+
+// FullLogReindexedMsg delivers a rebuilt plain-text LogIndex after build stage
+// metadata arrives for a full log that was already downloaded by URL.
+type FullLogReindexedMsg struct {
+	model      *Model
+	Generation int
+	StageSig   string
+	Index      *LogIndex
 }
 
 // LiveLogTickMsg triggers the next incremental progressive log poll for an

@@ -97,6 +97,7 @@ type logPane struct {
 	// Cached full console log + its progressiveHtml/plain-text LogIndex.
 	fullLogPath     string
 	fullLogIndex    *LogIndex
+	fullLogStageSig string
 	fullLogTerminal bool
 	fullLogFetching bool
 	fullLogGen      int
@@ -428,11 +429,16 @@ func (m *Model) loadFullLog(forceRefresh bool) tea.Cmd {
 		}
 		p.fullLogPath = ""
 		p.fullLogIndex = nil
+		p.fullLogStageSig = ""
 		p.fullLogTerminal = false
 	}
 
 	if !forceRefresh && p.fullLogFetching {
 		return nil
+	}
+
+	if !forceRefresh && p.fullLogPath != "" && p.live && p.stream != nil {
+		return m.scheduleLiveLogTick()
 	}
 
 	run := m.pipelineRun
@@ -469,6 +475,7 @@ func (m *Model) loadFullLog(forceRefresh bool) tea.Cmd {
 	stream := newProgressiveLogStream(cacheDir, filePath)
 	p.stream = nil // ownership transfers to the goroutine until result returns
 	stages := slices.Clone(run.Stages)
+	stageSig := stageMetadataSignature(stages)
 	terminal := m.isTerminal()
 
 	download := func() tea.Msg {
@@ -480,6 +487,7 @@ func (m *Model) loadFullLog(forceRefresh bool) tea.Cmd {
 			Stream:      stream,
 			FilePath:    chunk.FilePath,
 			Index:       chunk.Index,
+			StageSig:    stageSig,
 			NewLines:    chunk.NewLines,
 			TotalLines:  chunk.TotalLines,
 			MoreData:    chunk.MoreData,
@@ -516,6 +524,7 @@ func (m *Model) fetchNextLiveLogChunk() tea.Cmd {
 	stream := p.stream
 	p.stream = nil // exclusive ownership while fetch is in flight
 	stages := slices.Clone(run.Stages)
+	stageSig := stageMetadataSignature(stages)
 	terminal := m.isTerminal()
 
 	ctx, cancel := m.ctx.RequestContext()
@@ -530,6 +539,7 @@ func (m *Model) fetchNextLiveLogChunk() tea.Cmd {
 			Stream:      stream,
 			FilePath:    chunk.FilePath,
 			Index:       chunk.Index,
+			StageSig:    stageSig,
 			NewLines:    chunk.NewLines,
 			TotalLines:  chunk.TotalLines,
 			MoreData:    chunk.MoreData,
@@ -1124,6 +1134,7 @@ func (m *Model) handleFullLogDownloaded(msg FullLogDownloadedMsg) tea.Cmd {
 	if msg.Index != nil {
 		p.fullLogIndex = msg.Index
 	}
+	p.fullLogStageSig = msg.StageSig
 	p.lastFullTotalLines = msg.TotalLines
 	m.syncLogSelectionMetadata()
 
@@ -1143,6 +1154,9 @@ func (m *Model) handleFullLogDownloaded(msg FullLogDownloadedMsg) tea.Cmd {
 		p.terminalDrainMisses = 0
 	}
 
+	needsConsoleDrain := buildTerminal && !stillLive && !msg.Terminal && m.entered &&
+		p.stream != nil && p.stream.endpoint == streamEndpointConsoleText
+
 	p.live = stillLive
 	if stillLive {
 		p.fullLogTerminal = false
@@ -1151,7 +1165,7 @@ func (m *Model) handleFullLogDownloaded(msg FullLogDownloadedMsg) tea.Cmd {
 		}
 	} else {
 		p.following = false
-		if buildTerminal {
+		if buildTerminal && !needsConsoleDrain {
 			p.fullLogTerminal = true
 		}
 	}
@@ -1161,6 +1175,11 @@ func (m *Model) handleFullLogDownloaded(msg FullLogDownloadedMsg) tea.Cmd {
 	}
 
 	var cmds []tea.Cmd
+	if !needsConsoleDrain {
+		if cmd := m.refreshFullLogIndexWithStages(); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+	}
 	switch p.mode {
 	case logModeFull:
 		if p.viewer != nil && p.viewer.FilePath() == msg.FilePath {
@@ -1218,12 +1237,137 @@ func (m *Model) handleFullLogDownloaded(msg FullLogDownloadedMsg) tea.Cmd {
 	}
 
 	p.syncToolbar()
-	if p.live && m.entered {
+	if needsConsoleDrain {
+		if drain := m.fetchNextLiveLogChunk(); drain != nil {
+			cmds = append(cmds, drain)
+		}
+	} else if p.live && m.entered {
 		if tick := m.scheduleLiveLogTick(); tick != nil {
 			cmds = append(cmds, tick)
 		}
 	}
 	return tea.Batch(cmds...)
+}
+
+// syncLogPaneAfterBuildFetch starts the initial log download on normal build
+// opens, or reconciles an in-flight/completed direct-log fetch in place.
+func (m *Model) syncLogPaneAfterBuildFetch() tea.Cmd {
+	if m.logPane == nil {
+		return nil
+	}
+	p := m.logPane
+	m.syncLogSelectionMetadata()
+
+	if p.fullLogFetching {
+		return nil
+	}
+	if p.fullLogPath == "" {
+		if p.loadErr != nil {
+			return nil
+		}
+		return m.loadFullLog(false)
+	}
+
+	switch {
+	case m.isActive():
+		return m.syncActiveLogAfterBuildFetch()
+	case m.isTerminal() && p.stream != nil && (p.live || (!p.fullLogTerminal && p.stream.endpoint == streamEndpointConsoleText)):
+		// Drain remaining output in place when the build finished after an
+		// active progressive fetch or an unverified consoleText snapshot.
+		return m.fetchNextLiveLogChunk()
+	case m.isTerminal():
+		wasLive := p.live
+		p.live = false
+		p.following = false
+		p.fullLogTerminal = true
+		if wasLive {
+			p.syncToolbar()
+		}
+		return tea.Batch(m.refreshFullLogIndexWithStages(), m.applyPendingFullLogSelection())
+	default:
+		return m.refreshFullLogIndexWithStages()
+	}
+}
+
+func (m *Model) syncActiveLogAfterBuildFetch() tea.Cmd {
+	p := m.logPane
+	var jumpCmd tea.Cmd
+	if !p.live {
+		p.live = true
+		if !p.followUserOverridden && m.shouldAutoFollowInitial() {
+			p.following = true
+			if p.viewer != nil && p.viewer.TotalLines() > 0 {
+				jumpCmd = p.viewer.GoToBottom()
+			}
+		}
+		p.syncToolbar()
+	}
+	var streamCmd tea.Cmd
+	if p.stream == nil {
+		streamCmd = m.resumeLiveLog()
+	} else {
+		streamCmd = m.scheduleLiveLogTick()
+	}
+	return tea.Batch(m.refreshFullLogIndexWithStages(), jumpCmd, streamCmd)
+}
+
+func (m *Model) applyPendingFullLogSelection() tea.Cmd {
+	p := m.logPane
+	if p.mode == logModeFull {
+		if p.following {
+			return nil
+		}
+		return m.jumpFullLogToCurrentSelection()
+	}
+	if p.viewer == nil && !p.loading {
+		return m.applyCurrentLogScope(false)
+	}
+	return nil
+}
+
+// refreshFullLogIndexWithStages updates the full-log index once stage metadata
+// arrives for a URL-opened log, without making HTTP requests.
+func (m *Model) refreshFullLogIndexWithStages() tea.Cmd {
+	if m.logPane == nil || m.logPane.fullLogPath == "" {
+		return nil
+	}
+	p := m.logPane
+	sig := stageMetadataSignature(m.pipelineRun.Stages)
+	if sig == "" || p.fullLogStageSig == sig {
+		return nil
+	}
+	if p.stream != nil && p.stream.htmlParser != nil && p.stream.htmlParser.hasNodeTags {
+		p.fullLogIndex = p.stream.htmlParser.BuildIndex(collectStageIDSet(m.pipelineRun.Stages))
+		p.fullLogStageSig = sig
+		return nil
+	}
+	if p.live {
+		return nil
+	}
+	filePath := p.fullLogPath
+	stages := slices.Clone(m.pipelineRun.Stages)
+	gen := p.fullLogGen
+	return func() tea.Msg {
+		idx, err := indexPlainConsoleLog(filePath, stages)
+		if err != nil {
+			return nil
+		}
+		return FullLogReindexedMsg{
+			model:      m,
+			Generation: gen,
+			StageSig:   sig,
+			Index:      idx,
+		}
+	}
+}
+
+func (m *Model) handleFullLogReindexed(msg FullLogReindexedMsg) tea.Cmd {
+	if m.logPane == nil || msg.model != m || msg.Generation != m.logPane.fullLogGen || msg.Index == nil {
+		return nil
+	}
+	m.logPane.fullLogIndex = msg.Index
+	m.logPane.fullLogStageSig = msg.StageSig
+	return m.applyPendingFullLogSelection()
 }
 
 func (m *Model) handleScopedLogExtracted(msg ScopedLogExtractedMsg) tea.Cmd {
