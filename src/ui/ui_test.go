@@ -20,13 +20,16 @@ import (
 	"github.com/atm1020/jenktui/src/ui/components/folder"
 	"github.com/atm1020/jenktui/src/ui/components/footer"
 	"github.com/atm1020/jenktui/src/ui/components/header"
+	"github.com/atm1020/jenktui/src/ui/components/home"
 	"github.com/atm1020/jenktui/src/ui/router"
 	"github.com/atm1020/jenktui/src/ui/styles"
 	"github.com/atm1020/jenktui/src/ui/util"
 
 	"charm.land/bubbles/v2/help"
+	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 	"github.com/atm1020/gojenkins"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type recordingDesktopNotifier struct {
@@ -367,7 +370,7 @@ func TestHandleJenkinsInitStartsPollerLifecycle(t *testing.T) {
 	cfg := config.GetDefaultConfig()
 	app := &App{ctx: &context.ProgramContext{Config: cfg}}
 
-	cmd := app.handleJenkinsInitMsg()
+	cmd := app.handleJenkinsInitMsg(JenkinsInitMsg{})
 	defer app.ctx.PollManager.Stop()
 	if cmd == nil {
 		t.Fatal("jenkins init did not arm the aggregate receiver")
@@ -806,4 +809,159 @@ func TestGlobalNavigationWorksWhileAViewIsLoading(t *testing.T) {
 	if got := r.CurrentView().ID(); got != "test" {
 		t.Errorf("after Back the current view is %q, want the previous view — global navigation was swallowed by the loading page", got)
 	}
+}
+
+func TestHomeVersionLoaderStopsOnJenkinsInitOutcome(t *testing.T) {
+	newAppOnHome := func(t *testing.T) (*App, *home.Model, *context.ProgramContext) {
+		t.Helper()
+		cfg := config.GetDefaultConfig()
+		server := context.ServerConfig{
+			ID:         "local",
+			Name:       "Local",
+			JenkinsURL: "http://127.0.0.1:8080",
+		}
+		ctx := &context.ProgramContext{
+			Config:       cfg,
+			ServerConfig: &server,
+			Servers:      []context.ServerConfig{server},
+			Jenkins:      gojenkins.CreateJenkins(nil, server.JenkinsURL),
+			RunStore:     store.New(t.TempDir()),
+		}
+		h := home.NewModel(ctx)
+		r := router.NewRouter()
+		r.SetInitialView(h)
+		app := &App{
+			ctx:    ctx,
+			router: r,
+			footer: footer.NewModel(ctx, "admin"),
+			keyMap: util.UserKeyMap(cfg.KeyMapConfig),
+			wWidth: 100, wHeight: 30, maxHeight: 32,
+		}
+		_, _ = h.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+		return app, h, ctx
+	}
+
+	hasSpinnerTick := func(msgs []tea.Msg) bool {
+		for _, m := range msgs {
+			if _, ok := m.(spinner.TickMsg); ok {
+				return true
+			}
+		}
+		return false
+	}
+
+	t.Run("stops on init error and does not restart after dismissing error, navigating away, and returning via Back", func(t *testing.T) {
+		app, h, ctx := newAppOnHome(t)
+		_ = app.initJenkinsClient()
+		if !ctx.JenkinsInitPending {
+			t.Fatal("expected initJenkinsClient to mark JenkinsInitPending")
+		}
+
+		tickMsg, ok := h.Init()().(spinner.TickMsg)
+		if !ok {
+			t.Fatal("expected home.Init to start version loader spinner")
+		}
+		if !strings.Contains(ansi.Strip(h.View()), "Connecting...") {
+			t.Fatalf("expected Connecting... loader before init finishes:\n%s", ansi.Strip(h.View()))
+		}
+
+		// Jenkins initialization fails leaving Version empty.
+		_, cmd := app.Update(JenkinsInitErrMsg{Generation: app.jenkinsInitGen, Error: errors.New("connection refused")})
+		if ctx.JenkinsInitPending {
+			t.Fatal("expected JenkinsInitPending to clear after JenkinsInitErrMsg")
+		}
+		for _, msg := range collectCmdMsgs(cmd) {
+			if errMsg, ok := msg.(util.ErrorMsg); ok {
+				_, _ = app.Update(errMsg)
+			}
+		}
+		if app.dialog == nil {
+			t.Fatal("expected error dialog to open after JenkinsInitErrMsg")
+		}
+		if strings.Contains(ansi.Strip(h.View()), "Connecting...") {
+			t.Fatalf("expected loader to stop after JenkinsInitErrMsg:\n%s", ansi.Strip(h.View()))
+		}
+		if _, next := h.Update(tickMsg); next != nil {
+			t.Fatal("expected spinner tick to stop after JenkinsInitErrMsg")
+		}
+
+		// User dismisses the error dialog, navigates away, then returns to Home with Back.
+		_, _ = app.Update(util.CloseDialogMsg{Dialog: app.dialog})
+		if app.dialog != nil {
+			t.Fatal("expected error dialog to close")
+		}
+		_, _ = app.Update(router.NavigateMsg{Model: namedTestViewModel{id: "other"}})
+		if got := app.router.CurrentView().ID(); got != "other" {
+			t.Fatalf("expected current view 'other', got %q", got)
+		}
+
+		_, backCmd := app.Update(router.BackMsg{})
+		if got := app.router.CurrentView().ID(); got != "home" {
+			t.Fatalf("expected Back to return to 'home', got %q", got)
+		}
+		if hasSpinnerTick(collectCmdMsgs(backCmd)) {
+			t.Fatal("expected returning to Home via Back after failed init not to schedule spinner ticks")
+		}
+		if strings.Contains(ansi.Strip(h.View()), "Connecting...") {
+			t.Fatalf("expected Home not to restart Connecting... after returning via Back:\n%s", ansi.Strip(h.View()))
+		}
+	})
+
+	t.Run("failure while Home is offscreen does not restart loader on Back", func(t *testing.T) {
+		app, h, ctx := newAppOnHome(t)
+		_ = app.initJenkinsClient()
+		if cmd := h.Init(); cmd == nil {
+			t.Fatal("expected home.Init to start version loader spinner")
+		}
+
+		// User navigates away before initialization completes.
+		_, _ = app.Update(router.NavigateMsg{Model: namedTestViewModel{id: "other"}})
+		_, _ = app.Update(JenkinsInitErrMsg{Generation: app.jenkinsInitGen, Error: errors.New("connection refused")})
+		if ctx.JenkinsInitPending {
+			t.Fatal("expected JenkinsInitPending to clear even when Home is offscreen")
+		}
+
+		_, backCmd := app.Update(router.BackMsg{})
+		if hasSpinnerTick(collectCmdMsgs(backCmd)) {
+			t.Fatal("expected returning to Home after offscreen init failure not to schedule spinner ticks")
+		}
+		if strings.Contains(ansi.Strip(h.View()), "Connecting...") {
+			t.Fatalf("expected Home not to show Connecting... after offscreen init failure:\n%s", ansi.Strip(h.View()))
+		}
+	})
+
+	t.Run("stops on init success and ignores stale init generations", func(t *testing.T) {
+		app, h, ctx := newAppOnHome(t)
+		_ = app.initJenkinsClient()
+		staleGen := app.jenkinsInitGen
+		_ = app.initJenkinsClient()
+		activeGen := app.jenkinsInitGen
+
+		tickMsg := h.Init()().(spinner.TickMsg)
+
+		// A stale failure from an earlier server attempt must not clear the active pending init.
+		_, staleCmd := app.Update(JenkinsInitErrMsg{Generation: staleGen, Error: errors.New("stale error")})
+		if staleCmd != nil {
+			t.Fatal("expected stale JenkinsInitErrMsg to be ignored")
+		}
+		if !ctx.JenkinsInitPending {
+			t.Fatal("expected stale failure not to clear active JenkinsInitPending")
+		}
+
+		ctx.Jenkins.Version = "2.504.1"
+		_, _ = app.Update(JenkinsInitMsg{Generation: activeGen})
+		if app.ctx.PollManager != nil {
+			t.Cleanup(app.ctx.PollManager.Stop)
+		}
+		if ctx.JenkinsInitPending {
+			t.Fatal("expected JenkinsInitPending to clear after active JenkinsInitMsg")
+		}
+		plain := ansi.Strip(h.View())
+		if strings.Contains(plain, "Connecting...") || !strings.Contains(plain, "Jenkins   2.504.1") {
+			t.Fatalf("expected Jenkins version row after JenkinsInitMsg:\n%s", plain)
+		}
+		if _, next := h.Update(tickMsg); next != nil {
+			t.Fatal("expected spinner tick to stop after JenkinsInitMsg")
+		}
+	})
 }

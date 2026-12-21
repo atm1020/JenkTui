@@ -349,6 +349,16 @@ func TestScriptViewWorkloadRegistration(t *testing.T) {
 	}
 }
 
+func TestHomeWorkloadRegistration(t *testing.T) {
+	o := measureOpts{pageName: "home", rounds: 1, benchCount: 1, duration: 1e9}
+	if err := o.validate(); err != nil {
+		t.Fatal(err)
+	}
+	if o.page.pkg != "./src/ui/components/home" || o.page.benchmark != "BenchmarkHomeResizeFrame" || o.page.profileTest != "TestHomeResizeProfile" {
+		t.Fatalf("wrong home workload: %+v", o.page)
+	}
+}
+
 // TestRegisteredWorkloadsExist checks every --page entry against its
 // package's test sources. capture/ab refuse a package that lacks the replay
 // benchmark and silently skip a missing live profile, so a registration whose

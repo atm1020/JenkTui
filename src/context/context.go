@@ -72,14 +72,15 @@ const (
 )
 
 type ProgramContext struct {
-	Jenkins           *pocApi.Jenkins
-	ServerConfig      *ServerConfig               // Currently selected server
-	Servers           []ServerConfig              // All configured servers
-	Config            *Config                     // Application configuration
-	RunStore          *store.Store                // Persistent store for user-triggered builds
-	PollManager       *poll.Manager               // Active polling manager (set after Jenkins init)
-	GraphCapabilities *stagegraph.CapabilityCache // Per-server pipeline-graph-view capability cache
-	graphCapMu        sync.Mutex
+	Jenkins            *pocApi.Jenkins
+	JenkinsInitPending bool                        // True while the active server's Jenkins client init is in flight
+	ServerConfig       *ServerConfig               // Currently selected server
+	Servers            []ServerConfig              // All configured servers
+	Config             *Config                     // Application configuration
+	RunStore           *store.Store                // Persistent store for user-triggered builds
+	PollManager        *poll.Manager               // Active polling manager (set after Jenkins init)
+	GraphCapabilities  *stagegraph.CapabilityCache // Per-server pipeline-graph-view capability cache
+	graphCapMu         sync.Mutex
 
 	// Base directories
 	ConfigDir string

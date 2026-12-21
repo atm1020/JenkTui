@@ -6,12 +6,17 @@ is saved to config. `?` expands any page's footer into its full key list.
 
 ## Sub-features
 
-- `home-splash`: the JENKTUI logo above a box with `Server <url>`,
+- `home-splash`: the JENKTUI logo above a rounded border box with `Server <url>`,
   `Jenkins <version>`, and `JenkTui <version>`. The footer reads
-  `👤 admin  home`.
-- `home-version`: the `JenkTui` line displays `version.Version`; do not
-  require a `+dirty` suffix. The harness records its separate Git stamp
-  in `build.txt`. The `Jenkins` line appears after authentication succeeds.
+  `👤 admin  home`. Missing `Server` or `Jenkins` rows are omitted cleanly with
+  no blank gaps, and the Home surface stays transparent (OSC 11; zero `[48;`
+  background escapes above the footer).
+- `home-version`: while connecting to a configured server before Jenkins
+  authentication completes, the `Jenkins` row renders an inline spinner with
+  `Connecting...` (stopped cleanly on success, connection failure, or view
+  cleanup). Once authentication succeeds, it switches to the Jenkins version.
+  The `JenkTui` line displays `version.Version`; do not require a `+dirty`
+  suffix. The harness records its separate Git stamp in `build.txt`.
 - `theme-open`: `ctrl+t` opens `Select Theme`, a list of themes with `●`
   on the current one (default `GitHub Dark`).
 - `theme-apply`: `j`/`k` previews colors immediately. Enter commits and
@@ -43,8 +48,11 @@ Steps:
 
 - **Home splash.**
   - Run `$J screen RUN | grep -E 'Server|Jenkins |JenkTui '`. Expect three
-    lines, including the configured local URL and actual Jenkins version.
+    lines inside the rounded border box, including the configured local URL and
+    actual Jenkins version.
   - Run `$J crumb RUN 'admin.*home'`, then `$J snap RUN home`.
+  - Confirm `head -n -1 dist/verify/RUN/home.ansi | grep -c '\[48;'` prints `0`
+    (no per-cell base background leaks above the footer).
 - **Theme.**
   - Record the colors with
     `before=$(tmux -L jtv-RUN capture-pane -p -e -t jt | md5sum)`.
@@ -63,8 +71,8 @@ Steps:
   - Run `$J keys RUN C-g` and snap the global help tier, then run
     `$J keys RUN '?'` to collapse it.
 
-Verified 2026-10-03 (`dist/verify/proof-pages/`: `theme-picker`,
-`theme-after`, `home-help`).
+Verified 2026-12-21 (`dist/verify/home-loader/`: `home`, `theme-picker`,
+`theme-preview`, `theme-after`, `help-local`, `help-full`).
 
 ## Gotchas
 
