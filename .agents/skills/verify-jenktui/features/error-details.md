@@ -1,9 +1,10 @@
 # Error dialog HTML diagnostics
 
-JSON-response errors can offer the original HTML through an explicit clipboard action. The dialog renders only the error summary and a sensitive-data warning. Captured HTML stays in memory, is limited to 256 KiB, and is released when the dialog closes.
+JSON-response errors can offer the original HTML through an explicit clipboard action. The error overlay renders on the shared framed dialog shell (`╭─ <title> ─── error ─╮`, error-accent border without a raw emoji prefix, opaque dialog surface, wrapped details, and a divider-separated footer hint row). It renders only the error summary and a sensitive-data warning. Captured HTML stays in memory, is limited to 256 KiB, and is released when the dialog closes.
 
 ## Sub-features
 
+- `error-framed-shell`: error overlays use the rounded titled frame with error accent styling (no `❌` prefix), readable wrapped details, and a footer key-hint row (`esc close`, plus `y copy HTML` when HTML is captured) while dimming focus accents on the covered page.
 - `error-html-copy`: `y` (`key_map.dialogs.error.copy_html`) sends the captured HTML bytes, not the summary, through Bubble Tea's clipboard command.
 - `error-html-warning`: warn about sensitive data and identify incomplete captures.
 - `error-no-html`: ordinary errors have no copy action.

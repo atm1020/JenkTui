@@ -1,7 +1,11 @@
 package confirm
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/atm1020/jenktui/src/context"
+	"github.com/atm1020/jenktui/src/ui/dialogshell"
 	"github.com/atm1020/jenktui/src/ui/styles"
 	"github.com/atm1020/jenktui/src/ui/util"
 
@@ -13,8 +17,9 @@ import (
 
 // ConfirmDialog represents a confirmation dialog for yes/no questions.
 type ConfirmDialog struct {
-	width  int
-	height int
+	width        int
+	height       int
+	scrollOffset int
 
 	question   string  // The question to ask the user
 	selectedNo bool    // true if "No" button is selected
@@ -54,51 +59,56 @@ func (c *ConfirmDialog) Update(msg tea.Msg) (util.JenkTuiDialogModel, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		c.width = msg.Width
 		c.height = msg.Height
+		c.clampScrollOffset()
 	case tea.KeyPressMsg:
 		return c, c.handleKeyPress(msg)
 	}
 	return c, nil
 }
 
-// View renders the confirmation dialog with Yes/No buttons.
+// View renders the confirmation dialog inside the shared framed dialog shell.
 func (c *ConfirmDialog) View() string {
-	t := styles.GetTheme()
-	baseStyle := t.S().Base
-	yesStyle := t.S().Text
-	noStyle := yesStyle
+	buttonRow := c.renderButtonRow()
+	buttonRowWidth := lipgloss.Width(buttonRow)
+	outerWidth := c.outerWidth(buttonRowWidth)
+	contentWidth := dialogshell.ContentWidth(outerWidth)
 
-	if c.selectedNo {
-		noStyle = noStyle.Foreground(t.HighlightForeground).Background(t.Primary)
-		yesStyle = yesStyle.Background(t.SelectedBackground)
-	} else {
-		yesStyle = yesStyle.Foreground(t.HighlightForeground).Background(t.Primary)
-		noStyle = noStyle.Background(t.SelectedBackground)
+	questionLines := strings.Split(dialogshell.WrapText(c.question, contentWidth), "\n")
+	baseHints := c.footerHints(false)
+	budget := c.questionBudget(len(baseHints) > 0)
+
+	var (
+		questionBody string
+		bottomRight  string
+		hints        = baseHints
+	)
+	switch {
+	case budget > 0 && len(questionLines) > budget:
+		maxOff := len(questionLines) - budget
+		off := min(max(0, c.scrollOffset), maxOff)
+		questionBody = strings.Join(questionLines[off:off+budget], "\n")
+		bottomRight = fmt.Sprintf("%d-%d/%d", off+1, off+budget, len(questionLines))
+		hints = c.footerHints(true)
+	case budget == 0 || len(questionLines)+2 <= budget:
+		questionBody = "\n" + strings.Join(questionLines, "\n") + "\n"
+	case len(questionLines)+1 <= budget:
+		questionBody = strings.Join(questionLines, "\n") + "\n"
+	default:
+		questionBody = strings.Join(questionLines, "\n")
 	}
 
-	const horizontalPadding = 3
-	yesButton := yesStyle.PaddingLeft(horizontalPadding).Underline(true).Render("Y") +
-		yesStyle.PaddingRight(horizontalPadding).Render("es")
-	noButton := noStyle.PaddingLeft(horizontalPadding).Underline(true).Render("N") +
-		noStyle.PaddingRight(horizontalPadding).Render("o")
+	alignedButtons := strings.Repeat(" ", max(0, contentWidth-buttonRowWidth)) + buttonRow
 
-	buttonRow := lipgloss.JoinHorizontal(lipgloss.Center, yesButton, baseStyle.Render("  "), noButton)
-	border := t.S().DialogBorder
-
-	// The question and the buttons share one content width, so the buttons sit
-	// against the dialog's right edge instead of the question's. Clamping into
-	// the shared dialog floor/ceiling keeps a short question at the same popup
-	// size as the rest of the app and a long one inside the window.
-	contentWidth := styles.ClampDialogWidth(
-		max(lipgloss.Width(c.question), lipgloss.Width(buttonRow)), c.width)
-
-	// Paint every part to the content width so no unstyled cells leak the
-	// terminal's default background, then size the container to fit.
-	content, _ := util.JoinDialogParts(
-		baseStyle.Width(contentWidth).Render(c.question),
-		"",
-		baseStyle.Width(contentWidth).Align(lipgloss.Right).Render(buttonRow),
+	return dialogshell.Render(dialogshell.Options{
+		Title:        "Confirm",
+		BottomRight:  bottomRight,
+		Width:        outerWidth,
+		WindowHeight: c.height,
+		FooterHints:  hints,
+	},
+		dialogshell.Section{Body: questionBody},
+		dialogshell.Section{Body: alignedButtons, Pinned: true, OmitDivider: true},
 	)
-	return border.Width(contentWidth + border.GetHorizontalFrameSize()).Render(content)
 }
 
 // UpdateFooter updates the footer with keybindings.
@@ -124,6 +134,93 @@ func (c *ConfirmDialog) KeyMap() help.KeyMap {
 	return c.keymap
 }
 
+func (c *ConfirmDialog) renderButtonRow() string {
+	t := styles.GetTheme()
+	yesStyle := t.S().Text
+	noStyle := yesStyle
+
+	if c.selectedNo {
+		noStyle = noStyle.Foreground(t.HighlightForeground).Background(t.Primary).Bold(true)
+		yesStyle = yesStyle.Foreground(t.FgBase).Background(t.SelectedBackground)
+	} else {
+		yesStyle = yesStyle.Foreground(t.HighlightForeground).Background(t.Primary).Bold(true)
+		noStyle = noStyle.Foreground(t.FgBase).Background(t.SelectedBackground)
+	}
+
+	const horizontalPadding = 3
+	yesButton := yesStyle.PaddingLeft(horizontalPadding).Underline(true).Render("Y") +
+		yesStyle.PaddingRight(horizontalPadding).Render("es")
+	noButton := noStyle.PaddingLeft(horizontalPadding).Underline(true).Render("N") +
+		noStyle.PaddingRight(horizontalPadding).Render("o")
+
+	return yesButton + "  " + noButton
+}
+
+func (c *ConfirmDialog) outerWidth(buttonRowWidth int) int {
+	// Size the dialog from its question and button row so short prompts stay
+	// compact while long ones wrap cleanly inside the shared modal bounds.
+	naturalContentW := max(lipgloss.Width(c.question), buttonRowWidth)
+	return dialogshell.ClampWidth(naturalContentW+dialogshell.HorizontalFrame, c.width)
+}
+
+func (c *ConfirmDialog) questionBudget(hasFooter bool) int {
+	if c.height <= 0 {
+		return 0
+	}
+	maxInnerH := max(1, dialogshell.MaxOverlayHeight(c.height)-dialogshell.VerticalFrame)
+	reserved := 1 // pinned Yes/No button row
+	if hasFooter {
+		if maxInnerH >= 4 {
+			reserved += 2 // footer divider + hints
+		} else if maxInnerH == 3 {
+			reserved++ // footer hints without divider
+		}
+	}
+	return max(0, maxInnerH-reserved)
+}
+
+func (c *ConfirmDialog) maxScrollOffset() int {
+	budget := c.questionBudget(len(c.footerHints(false)) > 0)
+	if budget <= 0 {
+		return 0
+	}
+	outerW := c.outerWidth(lipgloss.Width(c.renderButtonRow()))
+	lines := strings.Split(dialogshell.WrapText(c.question, dialogshell.ContentWidth(outerW)), "\n")
+	return max(0, len(lines)-budget)
+}
+
+func (c *ConfirmDialog) clampScrollOffset() {
+	c.scrollOffset = min(max(0, c.scrollOffset), c.maxScrollOffset())
+}
+
+func (c *ConfirmDialog) footerHints(scrollable bool) []dialogshell.Hint {
+	entries := []struct {
+		binding key.Binding
+		desc    string
+	}{
+		{c.keymap.Yes, "yes"},
+		{c.keymap.No, "no"},
+		{c.keymap.EnterSpace, "confirm"},
+		{c.keymap.Close, "cancel"},
+		{c.keymap.LeftRight, "switch"},
+	}
+	hints := make([]dialogshell.Hint, 0, len(entries)+1)
+	for _, entry := range entries {
+		if !entry.binding.Enabled() {
+			continue
+		}
+		k := strings.TrimSpace(entry.binding.Help().Key)
+		if k == "" {
+			continue
+		}
+		hints = append(hints, dialogshell.Hint{Key: k, Desc: entry.desc})
+	}
+	if scrollable {
+		hints = append(hints, dialogshell.Hint{Key: "↑/↓", Desc: "scroll"})
+	}
+	return hints
+}
+
 func (c *ConfirmDialog) handleKeyPress(msg tea.KeyPressMsg) tea.Cmd {
 	switch {
 	case key.Matches(msg, c.keymap.LeftRight, c.keymap.Tab):
@@ -134,8 +231,32 @@ func (c *ConfirmDialog) handleKeyPress(msg tea.KeyPressMsg) tea.Cmd {
 		return c.submit(true)
 	case key.Matches(msg, c.keymap.No, c.keymap.Close):
 		return c.submit(false)
+	default:
+		c.handleScrollKey(msg)
 	}
 	return nil
+}
+
+func (c *ConfirmDialog) handleScrollKey(msg tea.KeyPressMsg) {
+	maxOff := c.maxScrollOffset()
+	if maxOff <= 0 {
+		return
+	}
+	page := max(1, c.questionBudget(len(c.footerHints(false)) > 0))
+	switch msg.String() {
+	case "down", "j":
+		c.scrollOffset = min(maxOff, c.scrollOffset+1)
+	case "up", "k":
+		c.scrollOffset = max(0, c.scrollOffset-1)
+	case "pgdown":
+		c.scrollOffset = min(maxOff, c.scrollOffset+page)
+	case "pgup":
+		c.scrollOffset = max(0, c.scrollOffset-page)
+	case "home", "g":
+		c.scrollOffset = 0
+	case "end", "G":
+		c.scrollOffset = maxOff
+	}
 }
 
 func (c *ConfirmDialog) submit(confirm bool) tea.Cmd {

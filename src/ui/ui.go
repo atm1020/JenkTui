@@ -498,7 +498,7 @@ func (a *App) View() tea.View {
 		dialogView := a.dialog.View()
 
 		// Center horizontally, position at top vertically
-		col := (a.wWidth - dialogWidth) / 2
+		col := max(0, (a.wWidth-dialogWidth)/2)
 		row := 2 // Position near top of window
 
 		layers = append(layers, lipgloss.NewLayer(dialogView).X(col).Y(row))

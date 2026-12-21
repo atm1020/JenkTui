@@ -23,9 +23,12 @@ replay, or delete them.
   to the text and does not stretch to the width used by lists and the parameter
   form. The same job confirms at the same width from a job, a build, and My
   Runs. A longer job name makes a wider box; the terminal width does not.
-- `confirm-buttons`: `Yes` and `No` sit together on one line against the
-  dialog's right edge, the same distance from it at every dialog width and
-  question length. This applies to every confirmation, not just triggers.
+- `confirm-buttons`: the confirmation renders on the shared framed dialog shell
+  (`╭─ Confirm ─╮`, opaque dialog surface, subtle divider, and configured footer
+  key-hint row). `Yes` and `No` sit together on one line against the dialog's
+  right edge, the same distance from it at every dialog width and question
+  length, defaulting safely to `No`. This applies to every confirmation, not
+  just triggers.
 - `trigger-confirm`: `ctrl+b` on a job page asks
   `Are you sure you want to trigger…`. `y` confirms, and `n`/`esc` cancel
   without side effects.

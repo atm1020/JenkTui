@@ -104,6 +104,7 @@ linters:
           files:
             - "**/src/ui/animation/**"
             - "**/src/ui/block/**"
+            - "**/src/ui/dialogshell/**"
             - "**/src/ui/highlight/**"
             - "**/src/ui/router/**"
             - "**/src/ui/stagetimeline/**"

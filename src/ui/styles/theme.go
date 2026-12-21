@@ -26,7 +26,8 @@ type Theme struct {
 	Secondary color.Color
 	FgBase    color.Color
 
-	BgBase color.Color
+	BgBase           color.Color
+	DialogBackground color.Color
 
 	HighlightForeground color.Color
 	HighlightBackground color.Color
