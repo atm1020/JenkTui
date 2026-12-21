@@ -69,9 +69,14 @@ type SidebarNodeDownloadedMsg struct {
 }
 
 // ReplayMsg requests replaying (re-running) the build via the script view.
+// Pass a known Job and PipelineRun from Build, or JobURL and BuildID from
+// My Runs; the destination fetches the replay script and metadata after
+// navigation.
 type ReplayMsg struct {
 	Job         *gojenkins.Job
 	PipelineRun gojenkins.PipelineRun
+	JobURL      string
+	BuildID     string
 }
 
 // BuildParamsFetchedMsg is sent when build parameters have been fetched.

@@ -25,13 +25,18 @@ cancel a running build. Every action has an observable Jenkins side effect.
 - `artifacts-saved`: the toast reads `Artifacts saved to <path>`. Files land
   under `<data>/artifacts/<server-id>/<job-path-with-underscores>/<build>/`
   with mode `0600`.
-- `replay-view`: `r` on a job page or build page opens the script view
-  with numbered pipeline source. The footer ends with `mainScript.groovy`.
+- `replay-view`: `r` on a job page, build page, or My Runs row opens the
+  framed `replay` script view (`╭─ replay ─ <job> #<N> · mainScript.groovy`,
+  `<M> lines` top-right, `first-last/M · pct%` scroll readout bottom-right)
+  with syntax-highlighted, numbered Groovy source (`1 │ ...`). The footer ends
+  with `mainScript.groovy`.
 - `replay-run`: in the script view, `r` replays. The toast reads
   `Build triggered, polling started: <job>`, Jenkins records the cause
   `Replayed #N`, and the run appears in My Runs.
-- `replay-edit`: `e` opens `$EDITOR` on the script. This is not verified
-  here, because it takes over the pane.
+- `replay-edit`: `e` opens `$EDITOR` on the script; returning with modified
+  contents updates the highlighted source, line count, and shows `edited`
+  beside the line count in the top-right border. (Interactive editors take over
+  the pane; a non-interactive `$EDITOR` script can verify the round-trip.)
 - `cancel`: `x` asks `Are you sure you want to cancel build #N?`, and `y`
   aborts it. The toast reads `Build #N cancelled successfully`, Jenkins
   reports `ABORTED`, and My Runs gets the `ABORTED` row.
@@ -87,8 +92,11 @@ Steps:
     Then copy the file into `dist/verify/RUN/artifacts/` **before** `down`.
 - **Replay.**
   - On the artifact-generator build page, run `$J keys RUN r && $J crumb RUN 'mainScript.groovy'`.
-    Wait for `$J wait RUN 'pipeline'` before replaying; the footer alone
-    can appear before source loads.
+    Wait for `$J wait RUN '╭─ replay ─ .*mainScript\.groovy'` and
+    `$J wait RUN '[0-9]+ lines?'` (or `pipeline`) before acting; the footer and
+    loading frame can appear before the Groovy source loads.
+  - Scroll down (`$J keys RUN j`) if the script exceeds the viewport and verify
+    the bottom-right scroll readout updates; snap `replay-view`.
   - Run `$J keys RUN r && $J crumb RUN 'Build triggered, polling started' 10`.
   - Substitute the replay's correlated build ID for `<NEW>`:
     `$J jenkins RUN '/job/DevTeam/job/Backend/job/artifact-generator/<NEW>/api/json?tree=result,actions%5Bcauses%5BshortDescription%5D%5D'`

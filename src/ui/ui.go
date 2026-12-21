@@ -420,6 +420,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case build.LoadFailedMsg:
 		return a, a.handleBuildLoadFailed(msg)
 	case build.ReplayMsg:
+		if msg.Job == nil {
+			return a, a.navigateTo(scriptview.NewModelFromURL(a.ctx, a.wWidth, a.wHeight, msg.JobURL, msg.BuildID))
+		}
 		return a, a.navigateTo(scriptview.NewModel(a.ctx, a.wWidth, a.wHeight, msg.Job, &msg.PipelineRun))
 	case pollDeliveryMsg:
 		return a, a.handlePollDeliveryMessage(msg)

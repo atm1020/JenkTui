@@ -8,7 +8,6 @@ import (
 
 	"github.com/atm1020/jenktui/src/buildstatus"
 	"github.com/atm1020/jenktui/src/context"
-	"github.com/atm1020/jenktui/src/jobref"
 	"github.com/atm1020/jenktui/src/store"
 	"github.com/atm1020/jenktui/src/ui/animation"
 	"github.com/atm1020/jenktui/src/ui/block"
@@ -775,33 +774,10 @@ func (m *Model) openJobInBrowser(record store.RunRecord) tea.Cmd {
 	return buildaction.OpenJobInBrowser(record.JobURL)
 }
 
-// replayRun opens the run's pipeline script in the script view, where it can
-// be edited and re-run.
+// replayRun navigates immediately to the script view for the selected run;
+// the destination fetches the replay script and job metadata from Init.
 func (m *Model) replayRun(record store.RunRecord) tea.Cmd {
-	return func() tea.Msg {
-		ctx, cancel := m.ctx.RequestContext()
-		defer cancel()
-		id, parentIds := jobref.ToIDAndParents(record.JobURL)
-
-		job, err := m.ctx.Jenkins.GetJob(ctx, id, parentIds...)
-		if err != nil {
-			return util.ErrorMsg{
-				Error: err,
-				Title: "Failed to get job",
-			}
-		}
-
-		pipelineRun, err := job.GetPipelineRun(ctx, record.BuildID)
-		if err != nil {
-			return util.ErrorMsg{
-				Error: err,
-				Title: fmt.Sprintf("Failed to get build #%s", record.BuildID),
-			}
-		}
-
-		pipelineRun.Job = job
-		return build.ReplayMsg{Job: job, PipelineRun: *pipelineRun}
-	}
+	return util.CmdHandler(build.ReplayMsg{JobURL: record.JobURL, BuildID: record.BuildID})
 }
 
 // openJobOfRun navigates to the job a run belongs to.

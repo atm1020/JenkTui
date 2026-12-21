@@ -1,6 +1,9 @@
 package ui
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -8,6 +11,7 @@ import (
 	"github.com/atm1020/jenktui/src/context"
 	"github.com/atm1020/jenktui/src/ui/buildaction"
 	"github.com/atm1020/jenktui/src/ui/components/build"
+	"github.com/atm1020/jenktui/src/ui/components/scriptview"
 	"github.com/atm1020/jenktui/src/ui/router"
 	"github.com/atm1020/jenktui/src/ui/util"
 
@@ -82,6 +86,123 @@ func TestOpenStoredLogNavigatesImmediatelyToLoadingPage(t *testing.T) {
 	current := app.router.CurrentView()
 	if current.ID() != "build:http://jenkins/job/demo/42" || !strings.Contains(current.View(), "Fetching full console log #42") {
 		t.Fatalf("destination = %s, view = %q; want unified Build page fetching full console log #42", current.ID(), current.View())
+	}
+}
+
+func TestReplayByURLNavigatesImmediatelyToLoadingPage(t *testing.T) {
+	app := buildNavigationApp(t)
+
+	_, cmd := app.Update(build.ReplayMsg{JobURL: "http://jenkins/job/demo/", BuildID: "42"})
+	nav, ok := cmd().(router.NavigateMsg)
+	if !ok {
+		t.Fatal("opening replay by URL did not immediately emit navigation")
+	}
+	// Enter the route without executing the fetch command.
+	_, _ = app.Update(nav)
+	current := app.router.CurrentView()
+	if current.ID() != "script:demo/42" || !strings.Contains(current.View(), "Loading replay script") {
+		t.Fatalf("destination = %s, view = %q; want loading Replay Script page", current.ID(), current.View())
+	}
+	_, _ = app.Update(tea.KeyPressMsg{Code: 'b', Text: "b"})
+	if app.router.CurrentView().ID() != "test" {
+		t.Fatal("Back was not usable while Replay Script was loading")
+	}
+}
+
+func TestLateReplayCompletionFromPreviousModelDoesNotOverwriteActiveReplay(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/job/job-a/1/replay/":
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte(`<html><textarea name="_.mainScript">pipeline { /* from A */ }</textarea></html>`))
+		case "/job/job-a/api/json":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"_class":          "org.jenkinsci.plugins.workflow.job.WorkflowJob",
+				"name":            "job-a",
+				"url":             "http://" + r.Host + "/job/job-a/",
+				"lastBuild":       map[string]any{"number": 1},
+				"nextBuildNumber": 2,
+			})
+		case "/job/job-b/2/replay/":
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte(`<html><textarea name="_.mainScript">pipeline { /* from B */ }</textarea></html>`))
+		case "/job/job-b/api/json":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"_class":          "org.jenkinsci.plugins.workflow.job.WorkflowJob",
+				"name":            "job-b",
+				"url":             "http://" + r.Host + "/job/job-b/",
+				"lastBuild":       map[string]any{"number": 2},
+				"nextBuildNumber": 3,
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	app := buildNavigationApp(t)
+	app.ctx.Jenkins = gojenkins.CreateJenkins(nil, server.URL)
+
+	extractFetched := func(cmd tea.Cmd) scriptview.ScriptFetchedMsg {
+		t.Helper()
+		var (
+			got   scriptview.ScriptFetchedMsg
+			found bool
+			walk  func(tea.Cmd)
+		)
+		walk = func(c tea.Cmd) {
+			if c == nil || found {
+				return
+			}
+			switch out := c().(type) {
+			case tea.BatchMsg:
+				for _, child := range out {
+					walk(child)
+				}
+			case scriptview.ScriptFetchedMsg:
+				got = out
+				found = true
+			}
+		}
+		walk(cmd)
+		if !found {
+			t.Fatal("Init did not produce ScriptFetchedMsg")
+		}
+		return got
+	}
+
+	// Open replay A and resolve its completion before navigating Back.
+	_, cmdA := app.Update(build.ReplayMsg{JobURL: server.URL + "/job/job-a/", BuildID: "1"})
+	navA := cmdA().(router.NavigateMsg)
+	_, initA := app.Update(navA)
+	msgA := extractFetched(initA)
+
+	// Go Back from replay A and open replay B before A's completion is delivered.
+	_, _ = app.Update(tea.KeyPressMsg{Code: 'b', Text: "b"})
+	_, cmdB := app.Update(build.ReplayMsg{JobURL: server.URL + "/job/job-b/", BuildID: "2"})
+	navB := cmdB().(router.NavigateMsg)
+	_, initB := app.Update(navB)
+
+	// Deliver A's late completion through the app/router while B is active.
+	_, _ = app.Update(msgA)
+	active := app.router.CurrentView()
+	if active.ID() != "script:job-b/2" {
+		t.Fatalf("active view = %q, want script:job-b/2", active.ID())
+	}
+	viewAfterA := active.View()
+	if !strings.Contains(viewAfterA, "Loading replay script") {
+		t.Fatalf("late completion from A stopped B's loading state:\n%s", viewAfterA)
+	}
+	if strings.Contains(viewAfterA, "from A") {
+		t.Fatalf("late completion from A overwrote B's script:\n%s", viewAfterA)
+	}
+
+	// Deliver B's own completion and verify B renders its own script.
+	msgB := extractFetched(initB)
+	_, _ = app.Update(msgB)
+	viewAfterB := app.router.CurrentView().View()
+	if !strings.Contains(viewAfterB, "from B") {
+		t.Fatalf("B did not render its own script:\n%s", viewAfterB)
 	}
 }
 
