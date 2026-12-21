@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -37,7 +38,7 @@ func drainLogViewerCmds(t *testing.T, m *Model, cmd tea.Cmd) (lastFooterURL stri
 			switch typed := msg.(type) {
 			case util.FooterUrlMsg:
 				lastFooterURL = typed.Url
-			case StepLogFetchedMsg, FullLogDownloadedMsg, ScopedLogExtractedMsg, ScopedLogAppendedMsg, logviewer.FileReadyMsg, logviewer.ChunkLoadedMsg, logviewer.SearchCompletedMsg:
+			case StepLogFetchedMsg, FullLogDownloadedMsg, FullLogReindexedMsg, ScopedLogExtractedMsg, ScopedLogAppendedMsg, logviewer.FileReadyMsg, logviewer.ChunkLoadedMsg, logviewer.SearchCompletedMsg:
 				_, next := m.Update(msg)
 				queue = append(queue, next)
 			}
@@ -303,6 +304,7 @@ func TestInlineLogFallsBackToConsoleTextAndStepAPIWhenProgressiveHTMLMissing(t *
 }
 
 func TestInlineLogFocusSwitchSearchCaptureAndNewModelForLog(t *testing.T) {
+	var consoleHits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/job/demo/api/json":
@@ -314,6 +316,7 @@ func TestInlineLogFocusSwitchSearchCaptureAndNewModelForLog(t *testing.T) {
 		case "/job/demo/7/execution/node/6/wfapi/describe/api/json":
 			_, _ = w.Write([]byte(`{"id":"6","name":"Test","status":"SUCCESS","stageFlowNodes":[{"id":"61","name":"go test","status":"SUCCESS"}]}`))
 		case "/job/demo/7/consoleText/":
+			consoleHits.Add(1)
 			_, _ = w.Write([]byte("line one\nERROR: boom here\nline three\n"))
 		default:
 			http.NotFound(w, r)
@@ -343,9 +346,17 @@ func TestInlineLogFocusSwitchSearchCaptureAndNewModelForLog(t *testing.T) {
 			drainLogViewerCmds(t, m, next)
 		}
 	}
+	initialViewer := m.logPane.viewer
 	if buildMsg != nil {
 		_, next := m.Update(buildMsg)
 		drainLogViewerCmds(t, m, next)
+	}
+
+	if consoleHits.Load() != 2 {
+		t.Fatalf("consoleText hits = %d, want 2 (initial snapshot + in-place terminal drain)", consoleHits.Load())
+	}
+	if m.logPane.viewer != initialViewer {
+		t.Fatal("BuildFetchedMsg replaced already-loaded log viewer")
 	}
 
 	if got := ansi.Strip(m.View()); !strings.Contains(got, "ERROR: boom here") {
@@ -1082,4 +1093,465 @@ func TestLiveLogCancelsOnCleanupAndRejectsStaleTicks(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("CleanUp did not cancel in-flight incremental live fetch")
 	}
+}
+
+func splitLogInitMsgs(t *testing.T, cmd tea.Cmd) (buildMsg, logMsg tea.Msg) {
+	t.Helper()
+	for _, msg := range messages(cmd) {
+		switch msg.(type) {
+		case BuildFetchedMsg:
+			buildMsg = msg
+		case FullLogDownloadedMsg:
+			logMsg = msg
+		}
+	}
+	if buildMsg == nil || logMsg == nil {
+		t.Fatalf("Init missing expected messages (build=%v log=%v)", buildMsg != nil, logMsg != nil)
+	}
+	return buildMsg, logMsg
+}
+
+func newStartRecorder() (record func(string), snapshot func() []string) {
+	var mu sync.Mutex
+	var starts []string
+	return func(start string) {
+			mu.Lock()
+			starts = append(starts, start)
+			mu.Unlock()
+		}, func() []string {
+			mu.Lock()
+			defer mu.Unlock()
+			return append([]string(nil), starts...)
+		}
+}
+
+func TestNewModelForLogFromURLLoadsFullLogOnce(t *testing.T) {
+	t.Run("terminal progressiveHtml log arrives before build metadata", func(t *testing.T) {
+		var htmlHits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/job/demo/12/wfapi/describe/api/json":
+				_, _ = w.Write([]byte(`{"id":"12","name":"#12","status":"SUCCESS","endTimeMillis":2000,"stages":[{"id":"10","name":"Build","status":"SUCCESS"}]}`))
+			case "/job/demo/12/api/json":
+				_, _ = w.Write([]byte(`{"number":12,"result":"SUCCESS"}`))
+			case "/job/demo/12/execution/node/10/wfapi/describe/api/json":
+				_, _ = w.Write([]byte(`{"id":"10","name":"Build","status":"SUCCESS","stageFlowNodes":[{"id":"11","name":"sh","status":"SUCCESS"}]}`))
+			case "/job/demo/12/logText/progressiveHtml":
+				htmlHits.Add(1)
+				body := "Started by user admin\n" +
+					`<span class="pipeline-new-node" nodeId="10" enclosingId="2">[Pipeline] { (Build)` + "\n</span>" +
+					`<span class="pipeline-new-node" nodeId="11" enclosingId="10">[Pipeline] sh` + "\n</span>" +
+					`<span class="pipeline-node-11">build output line` + "\n</span>" +
+					"Finished: SUCCESS\n"
+				w.Header().Set("X-Text-Size", strconv.Itoa(len(body)))
+				_, _ = w.Write([]byte(body))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+
+		ctx := buildLoadContext(srv)
+		ctx.CacheDir = t.TempDir()
+		ctx.DataLogsDir = t.TempDir()
+
+		m := NewModelForLogFromURL(ctx, srv.URL+"/job/demo/", "12", 140, 35)
+		defer func() { _ = m.CleanUp() }()
+
+		buildMsg, logMsg := splitLogInitMsgs(t, m.Init())
+		_, next := m.Update(logMsg)
+		drainLogViewerCmds(t, m, next)
+		initialViewer := m.logPane.viewer
+		if initialViewer == nil {
+			t.Fatal("initial log viewer did not open")
+		}
+
+		_, next = m.Update(buildMsg)
+		drainLogViewerCmds(t, m, next)
+
+		if htmlHits.Load() != 1 {
+			t.Fatalf("progressiveHtml hits = %d, want 1", htmlHits.Load())
+		}
+		if m.logPane.viewer != initialViewer {
+			t.Fatal("BuildFetchedMsg replaced already-loaded log viewer")
+		}
+		if !m.logPane.fullLogTerminal {
+			t.Fatal("fullLogTerminal = false after terminal BuildFetchedMsg")
+		}
+
+		_, cmd := m.Update(tea.KeyPressMsg{Code: 's', Text: "s"})
+		drainLogViewerCmds(t, m, cmd)
+		if htmlHits.Load() != 1 {
+			t.Fatalf("stage scope re-fetched progressiveHtml (%d hits)", htmlHits.Load())
+		}
+		if got := ansi.Strip(m.View()); !strings.Contains(got, "build output line") || strings.Contains(got, "Started by user admin") {
+			t.Fatalf("stage scope did not isolate stage 10:\n%s", got)
+		}
+	})
+
+	t.Run("terminal progressiveText log arrives before build metadata", func(t *testing.T) {
+		var textHits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/job/demo/13/wfapi/describe/api/json":
+				_, _ = w.Write([]byte(`{"id":"13","name":"#13","status":"SUCCESS","endTimeMillis":2000,"stages":[{"id":"10","name":"Build","status":"SUCCESS"}]}`))
+			case "/job/demo/13/api/json":
+				_, _ = w.Write([]byte(`{"number":13,"result":"SUCCESS"}`))
+			case "/job/demo/13/execution/node/10/wfapi/describe/api/json":
+				_, _ = w.Write([]byte(`{"id":"10","name":"Build","status":"SUCCESS","stageFlowNodes":[{"id":"11","name":"sh","status":"SUCCESS"}]}`))
+			case "/job/demo/13/logText/progressiveText":
+				textHits.Add(1)
+				body := "Started by user admin\n[Pipeline] { (Build)\ncompile ok\n[Pipeline] // stage\nFinished: SUCCESS\n"
+				w.Header().Set("X-Text-Size", strconv.Itoa(len(body)))
+				_, _ = w.Write([]byte(body))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+
+		ctx := buildLoadContext(srv)
+		ctx.CacheDir = t.TempDir()
+		ctx.DataLogsDir = t.TempDir()
+
+		m := NewModelForLogFromURL(ctx, srv.URL+"/job/demo/", "13", 140, 35)
+		defer func() { _ = m.CleanUp() }()
+
+		buildMsg, logMsg := splitLogInitMsgs(t, m.Init())
+		_, next := m.Update(logMsg)
+		drainLogViewerCmds(t, m, next)
+		initialViewer := m.logPane.viewer
+
+		_, next = m.Update(buildMsg)
+		drainLogViewerCmds(t, m, next)
+
+		if textHits.Load() != 1 {
+			t.Fatalf("progressiveText hits = %d, want 1", textHits.Load())
+		}
+		if m.logPane.viewer != initialViewer {
+			t.Fatal("BuildFetchedMsg replaced already-loaded progressiveText viewer")
+		}
+		if !m.logPane.fullLogTerminal {
+			t.Fatal("fullLogTerminal = false after terminal BuildFetchedMsg")
+		}
+
+		_, cmd := m.Update(tea.KeyPressMsg{Code: 's', Text: "s"})
+		drainLogViewerCmds(t, m, cmd)
+		if textHits.Load() != 1 {
+			t.Fatalf("stage scope re-fetched progressiveText (%d hits)", textHits.Load())
+		}
+		if got := ansi.Strip(m.View()); !strings.Contains(got, "compile ok") || strings.Contains(got, "Finished: SUCCESS") {
+			t.Fatalf("plain-text stage scope did not isolate stage Build:\n%s", got)
+		}
+	})
+
+	t.Run("consoleText snapshot drains final output in place once terminal metadata arrives", func(t *testing.T) {
+		for _, buildFirst := range []bool{false, true} {
+			name := "log_before_build"
+			if buildFirst {
+				name = "build_before_log"
+			}
+			t.Run(name, func(t *testing.T) {
+				var consoleHits atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch r.URL.Path {
+					case "/job/demo/18/wfapi/describe/api/json":
+						_, _ = w.Write([]byte(`{"id":"18","name":"#18","status":"SUCCESS","endTimeMillis":2000,"stages":[{"id":"10","name":"Build","status":"SUCCESS"}]}`))
+					case "/job/demo/18/api/json":
+						_, _ = w.Write([]byte(`{"number":18,"result":"SUCCESS"}`))
+					case "/job/demo/18/execution/node/10/wfapi/describe/api/json":
+						_, _ = w.Write([]byte(`{"id":"10","name":"Build","status":"SUCCESS","stageFlowNodes":[{"id":"11","name":"sh","status":"SUCCESS"}]}`))
+					case "/job/demo/18/consoleText/":
+						if consoleHits.Add(1) == 1 {
+							// Snapshot taken before build finished (no trailing newline on last partial line).
+							_, _ = w.Write([]byte("Started by user admin\n[Pipeline] { (Build)\ncompile"))
+							return
+						}
+						// Final output once build is terminal, including unterminated final line.
+						_, _ = w.Write([]byte("Started by user admin\n[Pipeline] { (Build)\ncompile ok\n[Pipeline] // stage\nFinished: SUCCESS"))
+					default:
+						http.NotFound(w, r)
+					}
+				}))
+				defer srv.Close()
+
+				ctx := buildLoadContext(srv)
+				ctx.CacheDir = t.TempDir()
+				ctx.DataLogsDir = t.TempDir()
+
+				m := NewModelForLogFromURL(ctx, srv.URL+"/job/demo/", "18", 140, 35)
+				defer func() { _ = m.CleanUp() }()
+
+				buildMsg, logMsg := splitLogInitMsgs(t, m.Init())
+				var initialViewer *logviewer.Model
+				if buildFirst {
+					_, next := m.Update(buildMsg)
+					drainLogViewerCmds(t, m, next)
+					_, next = m.Update(logMsg)
+					drainLogViewerCmds(t, m, next)
+					initialViewer = m.logPane.viewer
+				} else {
+					_, next := m.Update(logMsg)
+					drainLogViewerCmds(t, m, next)
+					initialViewer = m.logPane.viewer
+					if initialViewer == nil {
+						t.Fatal("initial consoleText viewer did not open")
+					}
+					_, next = m.Update(buildMsg)
+					drainLogViewerCmds(t, m, next)
+				}
+
+				if consoleHits.Load() != 2 {
+					t.Fatalf("consoleText hits = %d, want 2 (initial snapshot + terminal drain)", consoleHits.Load())
+				}
+				if m.logPane.viewer != initialViewer {
+					t.Fatal("terminal consoleText drain replaced already-loaded viewer")
+				}
+				if !m.logPane.fullLogTerminal {
+					t.Fatal("fullLogTerminal = false after consoleText drain")
+				}
+				if got := m.logPane.viewer.TotalLines(); got != 5 {
+					t.Fatalf("TotalLines() = %d, want 5", got)
+				}
+				if view := ansi.Strip(m.View()); !strings.Contains(view, "Finished: SUCCESS") {
+					t.Fatalf("drained consoleText missing final output:\n%s", view)
+				}
+
+				_, cmd := m.Update(tea.KeyPressMsg{Code: 's', Text: "s"})
+				drainLogViewerCmds(t, m, cmd)
+				if consoleHits.Load() != 2 {
+					t.Fatalf("stage scope re-fetched consoleText (%d hits)", consoleHits.Load())
+				}
+				if got := ansi.Strip(m.View()); !strings.Contains(got, "compile ok") || strings.Contains(got, "Finished: SUCCESS") {
+					t.Fatalf("drained consoleText stage scope did not isolate stage Build:\n%s", got)
+				}
+			})
+		}
+	})
+
+	t.Run("terminal build metadata arrives before log download completes", func(t *testing.T) {
+		var htmlHits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/job/demo/14/wfapi/describe/api/json":
+				_, _ = w.Write([]byte(`{"id":"14","name":"#14","status":"SUCCESS","endTimeMillis":2000,"stages":[{"id":"10","name":"Build","status":"SUCCESS"}]}`))
+			case "/job/demo/14/api/json":
+				_, _ = w.Write([]byte(`{"number":14,"result":"SUCCESS"}`))
+			case "/job/demo/14/execution/node/10/wfapi/describe/api/json":
+				_, _ = w.Write([]byte(`{"id":"10","name":"Build","status":"SUCCESS","stageFlowNodes":[{"id":"11","name":"sh","status":"SUCCESS"}]}`))
+			case "/job/demo/14/logText/progressiveHtml":
+				htmlHits.Add(1)
+				body := "Started by user admin\n" +
+					`<span class="pipeline-new-node" nodeId="10" enclosingId="2">[Pipeline] { (Build)` + "\n</span>" +
+					`<span class="pipeline-new-node" nodeId="11" enclosingId="10">[Pipeline] sh` + "\n</span>" +
+					`<span class="pipeline-node-11">build output line` + "\n</span>" +
+					"Finished: SUCCESS\n"
+				w.Header().Set("X-Text-Size", strconv.Itoa(len(body)))
+				_, _ = w.Write([]byte(body))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+
+		ctx := buildLoadContext(srv)
+		ctx.CacheDir = t.TempDir()
+		ctx.DataLogsDir = t.TempDir()
+
+		m := NewModelForLogFromURL(ctx, srv.URL+"/job/demo/", "14", 140, 35)
+		defer func() { _ = m.CleanUp() }()
+
+		buildMsg, logMsg := splitLogInitMsgs(t, m.Init())
+		_, next := m.Update(buildMsg)
+		drainLogViewerCmds(t, m, next)
+		_, next = m.Update(logMsg)
+		drainLogViewerCmds(t, m, next)
+
+		if htmlHits.Load() != 1 {
+			t.Fatalf("progressiveHtml hits = %d, want 1", htmlHits.Load())
+		}
+		if !m.logPane.fullLogTerminal {
+			t.Fatal("fullLogTerminal = false after BuildFetchedMsg + FullLogDownloadedMsg")
+		}
+		_, cmd := m.Update(tea.KeyPressMsg{Code: 's', Text: "s"})
+		drainLogViewerCmds(t, m, cmd)
+		if got := ansi.Strip(m.View()); !strings.Contains(got, "build output line") || strings.Contains(got, "Started by user admin") {
+			t.Fatalf("stage scope did not isolate stage 10:\n%s", got)
+		}
+	})
+
+	t.Run("active build log arrives before build metadata without restarting stream", func(t *testing.T) {
+		recordStart, getStarts := newStartRecorder()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/job/demo/15/wfapi/describe/api/json":
+				_, _ = w.Write([]byte(`{"id":"15","name":"#15","status":"IN_PROGRESS","stages":[{"id":"6","name":"Run","status":"IN_PROGRESS"}]}`))
+			case "/job/demo/15/api/json":
+				_, _ = w.Write([]byte(`{"number":15,"building":true}`))
+			case "/job/demo/15/execution/node/6/wfapi/describe/api/json":
+				_, _ = w.Write([]byte(`{"id":"6","name":"Run","status":"IN_PROGRESS","stageFlowNodes":[{"id":"61","name":"sh","status":"IN_PROGRESS"}]}`))
+			case "/job/demo/15/logText/progressiveHtml":
+				start := r.URL.Query().Get("start")
+				recordStart(start)
+				if start == "0" {
+					w.Header().Set("X-Text-Size", "50")
+					w.Header().Set("X-More-Data", "true")
+					_, _ = w.Write([]byte("booting\nstep 1\n"))
+					return
+				}
+				w.Header().Set("X-Text-Size", "80")
+				w.Header().Set("X-More-Data", "true")
+				_, _ = w.Write([]byte("step 2 live\n"))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+
+		ctx := buildLoadContext(srv)
+		ctx.CacheDir = t.TempDir()
+		ctx.DataLogsDir = t.TempDir()
+
+		m := NewModelForLogFromURL(ctx, srv.URL+"/job/demo/", "15", 140, 35)
+		m.logPane.liveInterval = time.Millisecond
+		defer func() { _ = m.CleanUp() }()
+
+		buildMsg, logMsg := splitLogInitMsgs(t, m.Init())
+		_, next := m.Update(logMsg)
+		drainLogViewerCmds(t, m, next)
+		initialViewer := m.logPane.viewer
+		if initialViewer == nil {
+			t.Fatal("initial live viewer did not open")
+		}
+
+		_, next = m.Update(buildMsg)
+		drainLogViewerCmds(t, m, next)
+
+		if got := getStarts(); len(got) != 1 || got[0] != "0" {
+			t.Fatalf("progressiveHtml starts after BuildFetchedMsg = %v, want [0] (no duplicate fetch)", got)
+		}
+		if m.logPane.viewer != initialViewer {
+			t.Fatal("BuildFetchedMsg replaced live viewer")
+		}
+		if !m.logPane.live || !m.logPane.following {
+			t.Fatalf("live=%v following=%v, want true/true", m.logPane.live, m.logPane.following)
+		}
+
+		_, next = m.Update(LiveLogTickMsg{model: m, Generation: m.logPane.fullLogGen})
+		drainLogViewerCmds(t, m, next)
+		if got := getStarts(); len(got) != 2 || got[1] != "50" {
+			t.Fatalf("progressiveHtml starts after live tick = %v, want [0 50]", got)
+		}
+		if m.logPane.viewer != initialViewer {
+			t.Fatal("incremental tick replaced live viewer")
+		}
+		if got := m.logPane.viewer.TotalLines(); got != 3 {
+			t.Fatalf("TotalLines() = %d, want 3", got)
+		}
+	})
+
+	t.Run("build finishes between initial live log and build metadata drains incrementally", func(t *testing.T) {
+		recordStart, getStarts := newStartRecorder()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/job/demo/16/wfapi/describe/api/json":
+				_, _ = w.Write([]byte(`{"id":"16","name":"#16","status":"SUCCESS","endTimeMillis":2000,"stages":[{"id":"6","name":"Run","status":"SUCCESS"}]}`))
+			case "/job/demo/16/api/json":
+				_, _ = w.Write([]byte(`{"number":16,"result":"SUCCESS"}`))
+			case "/job/demo/16/execution/node/6/wfapi/describe/api/json":
+				_, _ = w.Write([]byte(`{"id":"6","name":"Run","status":"SUCCESS","stageFlowNodes":[{"id":"61","name":"sh","status":"SUCCESS"}]}`))
+			case "/job/demo/16/logText/progressiveHtml":
+				start := r.URL.Query().Get("start")
+				recordStart(start)
+				if start == "0" {
+					w.Header().Set("X-Text-Size", "50")
+					w.Header().Set("X-More-Data", "true")
+					_, _ = w.Write([]byte("booting\nstep 1\n"))
+					return
+				}
+				w.Header().Set("X-Text-Size", "80")
+				_, _ = w.Write([]byte("Finished: SUCCESS\n"))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+
+		ctx := buildLoadContext(srv)
+		ctx.CacheDir = t.TempDir()
+		ctx.DataLogsDir = t.TempDir()
+
+		m := NewModelForLogFromURL(ctx, srv.URL+"/job/demo/", "16", 140, 35)
+		m.logPane.liveInterval = time.Millisecond
+		defer func() { _ = m.CleanUp() }()
+
+		buildMsg, logMsg := splitLogInitMsgs(t, m.Init())
+		_, next := m.Update(logMsg)
+		drainLogViewerCmds(t, m, next)
+		initialViewer := m.logPane.viewer
+
+		_, next = m.Update(buildMsg)
+		drainLogViewerCmds(t, m, next)
+
+		if got := getStarts(); len(got) != 2 || got[0] != "0" || got[1] != "50" {
+			t.Fatalf("progressiveHtml starts = %v, want [0 50] (incremental drain, not restart)", got)
+		}
+		if m.logPane.viewer != initialViewer {
+			t.Fatal("completion drain replaced log viewer")
+		}
+		if m.logPane.live || !m.logPane.fullLogTerminal {
+			t.Fatalf("after drain live=%v fullLogTerminal=%v, want false/true", m.logPane.live, m.logPane.fullLogTerminal)
+		}
+		if got := m.logPane.viewer.TotalLines(); got != 3 {
+			t.Fatalf("TotalLines() = %d, want 3", got)
+		}
+	})
+
+	t.Run("NewModelForLog active build does not restart stream on BuildFetchedMsg", func(t *testing.T) {
+		recordStart, getStarts := newStartRecorder()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/job/demo/17/api/json":
+				_, _ = w.Write([]byte(`{"number":17,"building":true}`))
+			case "/job/demo/17/execution/node/6/wfapi/describe/api/json":
+				_, _ = w.Write([]byte(`{"id":"6","name":"Run","status":"IN_PROGRESS","stageFlowNodes":[{"id":"61","name":"sh","status":"IN_PROGRESS"}]}`))
+			case "/job/demo/17/logText/progressiveHtml":
+				recordStart(r.URL.Query().Get("start"))
+				w.Header().Set("X-Text-Size", "50")
+				w.Header().Set("X-More-Data", "true")
+				_, _ = w.Write([]byte("booting\nstep 1\n"))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+
+		ctx := buildLoadContext(srv)
+		ctx.CacheDir = t.TempDir()
+		ctx.DataLogsDir = t.TempDir()
+		job := &gojenkins.Job{Jenkins: ctx.Jenkins, Base: "/job/demo", Raw: &gojenkins.JobResponse{Name: "demo", URL: srv.URL + "/job/demo/"}}
+		run := gojenkins.PipelineRun{
+			ID: "17", Name: "#17", Job: job, Base: "/job/demo/17", Status: "IN_PROGRESS",
+			Stages: []gojenkins.PipelineNode{{ID: "6", Name: "Run", Status: "IN_PROGRESS"}},
+		}
+
+		m := NewModelForLog(ctx, run, 140, 35)
+		m.logPane.liveInterval = time.Millisecond
+		defer func() { _ = m.CleanUp() }()
+
+		buildMsg, logMsg := splitLogInitMsgs(t, m.Init())
+		_, next := m.Update(logMsg)
+		drainLogViewerCmds(t, m, next)
+		initialViewer := m.logPane.viewer
+
+		_, next = m.Update(buildMsg)
+		drainLogViewerCmds(t, m, next)
+
+		if got := getStarts(); len(got) != 1 || got[0] != "0" {
+			t.Fatalf("progressiveHtml starts = %v, want [0]", got)
+		}
+		if m.logPane.viewer != initialViewer {
+			t.Fatal("BuildFetchedMsg replaced already-loaded live viewer")
+		}
+	})
 }
