@@ -1,6 +1,7 @@
 package commandpalette
 
 import (
+	"fmt"
 	"strings"
 
 	"charm.land/bubbles/v2/help"
@@ -10,9 +11,15 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/atm1020/jenktui/src/context"
+	"github.com/atm1020/jenktui/src/ui/dialogshell"
 	"github.com/atm1020/jenktui/src/ui/styles"
 	"github.com/atm1020/jenktui/src/ui/util"
 	"github.com/charmbracelet/x/ansi"
+)
+
+const (
+	preferredOuterWidth = 60
+	shortcutGap         = 2
 )
 
 type Action int
@@ -41,16 +48,26 @@ type SelectedMsg struct {
 	Action Action
 }
 
+type rowMetrics struct {
+	outerW   int
+	innerW   int
+	padX     int
+	contentW int
+}
+
 type Dialog struct {
-	title           string
-	input           textinput.Model
-	keys            keyMap
-	entries         []Entry
-	targets         []string
-	matches         []int
-	cursor          int
-	width, rowLimit int
-	showDividers    bool
+	title            string
+	input            textinput.Model
+	keys             keyMap
+	entries          []Entry
+	targets          []string
+	matches          []int
+	cursor           int
+	windowHeight     int
+	layout           rowMetrics
+	rowLimit         int
+	showInput        bool
+	showInputDivider bool
 }
 
 func New(entries []Entry, width, height int, conf context.CommandPaletteDialogKeyMapConfig) *Dialog {
@@ -80,29 +97,29 @@ func (d *Dialog) Update(msg tea.Msg) (util.JenkTuiDialogModel, tea.Cmd) {
 }
 
 func (d *Dialog) View() string {
-	t := styles.GetTheme()
-	h := help.New()
-	h.SetWidth(max(1, d.width-2))
-	inset := t.S().Base.Padding(0, 1)
-	textWidth := max(1, d.width-2)
-	title := inset.Bold(true).Foreground(t.Primary).Render(ansi.Truncate(d.title, textWidth, "…"))
-	input := inset.Render(ansi.Truncate(d.input.View(), textWidth, "…"))
-	helpView := inset.Foreground(t.Grey).Render(h.ShortHelpView(d.keys.ShortHelp()))
-	parts := []string{title}
-	if d.showDividers {
-		parts = append(parts, util.HorizontalLine(d.width, t.Border))
+	rowsView, bottomRight := d.rows()
+	sections := make([]dialogshell.Section, 0, 2)
+	if d.showInput {
+		sections = append(sections, dialogshell.Section{
+			Body:   d.renderInput(),
+			Pinned: true,
+		})
 	}
-	parts = append(parts, input)
-	if d.showDividers {
-		parts = append(parts, util.HorizontalLine(d.width, t.Border))
-	}
-	parts = append(parts, d.rows())
-	if d.showDividers {
-		parts = append(parts, util.HorizontalLine(d.width, t.Border))
-	}
-	parts = append(parts, helpView)
-	content, _ := util.JoinDialogParts(parts...)
-	return t.S().DialogBorder.Render(content)
+	sections = append(sections, dialogshell.Section{
+		Body:        rowsView,
+		FullWidth:   true,
+		Pinned:      true,
+		OmitDivider: !d.showInputDivider,
+	})
+
+	return dialogshell.Render(dialogshell.Options{
+		Title:              d.title,
+		BottomRight:        bottomRight,
+		Width:              d.layout.outerW,
+		WindowHeight:       d.windowHeight,
+		TransparentSurface: true,
+		FooterHints:        dialogshell.HintsFromBindings(d.keys.ShortHelp()),
+	}, sections...)
 }
 
 func (d *Dialog) UpdateFooter() tea.Cmd { return nil }
@@ -117,15 +134,43 @@ func (d *Dialog) Dimensions() (int, int) { return lipgloss.Size(d.View()) }
 func (d *Dialog) KeyMap() help.KeyMap { return d.keys }
 
 func (d *Dialog) resize(width, height int) {
-	border := styles.GetTheme().S().DialogBorder
-	d.width = max(1, styles.ClampDialogWidth(60, width)-border.GetHorizontalFrameSize())
-	availableRows := height - border.GetVerticalFrameSize() - 6 // Overlay offset, title, input, help, footer.
-	d.showDividers = availableRows >= 4
-	if d.showDividers {
-		availableRows -= 3
+	d.windowHeight = height
+	outerW := dialogshell.ClampWidth(preferredOuterWidth, width)
+	innerW := dialogshell.InnerWidth(outerW)
+	padX := dialogshell.EffectivePadX(innerW)
+	d.layout = rowMetrics{
+		outerW:   outerW,
+		innerW:   innerW,
+		padX:     padX,
+		contentW: max(1, innerW-padX*2),
 	}
-	d.rowLimit = max(1, availableRows)
-	d.input.SetWidth(max(1, d.width-2-lipgloss.Width(d.input.Prompt)-1))
+	d.input.SetWidth(max(1, d.layout.contentW-lipgloss.Width(d.input.Prompt)-1))
+
+	if height <= 0 {
+		d.showInput = true
+		d.showInputDivider = true
+		d.rowLimit = max(1, len(d.entries))
+		return
+	}
+
+	maxInnerH := max(1, dialogshell.MaxOverlayHeight(height)-dialogshell.VerticalFrame)
+	switch {
+	case maxInnerH >= 5:
+		// input (1) + divider (1) + rows + footer divider (1) + footer (1)
+		d.showInput = true
+		d.showInputDivider = true
+		d.rowLimit = maxInnerH - 4
+	case maxInnerH >= 2:
+		// input (1) + active row (1); dialogshell keeps footer/divider only if space allows.
+		d.showInput = true
+		d.showInputDivider = false
+		d.rowLimit = 1
+	default:
+		// Tiny viewport: keep the active row visible.
+		d.showInput = false
+		d.showInputDivider = false
+		d.rowLimit = 1
+	}
 }
 
 func (d *Dialog) filter() {
@@ -142,29 +187,69 @@ func (d *Dialog) filter() {
 	}
 }
 
-func (d *Dialog) rows() string {
+func (d *Dialog) renderInput() string {
+	t := styles.GetTheme()
+	base := t.S().Base
+	in := d.input
+	st := in.Styles()
+	st.Focused.Prompt = base.Foreground(t.Primary)
+	st.Focused.Text = base.Foreground(t.FgBase)
+	st.Focused.Placeholder = base.Foreground(t.SubtleText)
+	st.Blurred.Prompt = base.Foreground(t.SubtleText)
+	st.Blurred.Text = base.Foreground(t.FgBase)
+	st.Blurred.Placeholder = base.Foreground(t.SubtleText)
+	in.SetStyles(st)
+	return ansi.Truncate(in.View(), d.layout.contentW, "…")
+}
+
+func (d *Dialog) rows() (string, string) {
 	t := styles.GetTheme()
 	if len(d.matches) == 0 {
-		return t.S().Base.Foreground(t.Grey).Padding(0, 1).Render(ansi.Truncate("No matching commands", max(1, d.width-2), "…"))
+		pad := strings.Repeat(" ", d.layout.padX)
+		return pad + t.S().Base.Foreground(t.SubtleText).Render(ansi.Truncate("No matching commands", d.layout.contentW, "…")), ""
 	}
 	start := max(0, d.cursor-d.rowLimit+1)
 	end := min(len(d.matches), start+d.rowLimit)
 	rows := make([]string, 0, end-start)
 	for i := start; i < end; i++ {
 		entry := d.entries[d.matches[i]]
-		textWidth := max(1, d.width-2)
-		style := t.S().Base.Width(d.width).Padding(0, 1).Foreground(t.FgBase)
-		if i == d.cursor {
-			style = style.Background(t.SelectedBackground)
-		}
-		text := entry.Title
-		if entry.Shortcut != "" && lipgloss.Width(entry.Title)+lipgloss.Width(entry.Shortcut)+2 <= textWidth {
-			labelWidth := textWidth - lipgloss.Width(entry.Shortcut) - 2
-			text = lipgloss.NewStyle().Width(labelWidth).Render(ansi.Truncate(text, labelWidth, "…")) + "  " + entry.Shortcut
-		}
-		rows = append(rows, style.Render(ansi.Truncate(text, textWidth, "…")))
+		rows = append(rows, renderEntryRow(entry, i == d.cursor, d.layout, t))
 	}
-	return strings.Join(rows, "\n")
+	var bottomRight string
+	if len(d.matches) > d.rowLimit {
+		bottomRight = fmt.Sprintf("%d-%d/%d", start+1, end, len(d.matches))
+	}
+	return strings.Join(rows, "\n"), bottomRight
+}
+
+func renderEntryRow(entry Entry, selected bool, m rowMetrics, t *styles.Theme) string {
+	rowBase := t.S().Base
+	titleStyle := rowBase.Foreground(t.FgBase)
+	if selected {
+		rowBase = rowBase.Background(t.SelectedBackground)
+		titleStyle = rowBase.Foreground(t.FgBase).Bold(true)
+	}
+	shortcutStyle := rowBase.Foreground(t.SubtleText)
+
+	titleW := ansi.StringWidth(entry.Title)
+	shortcutW := ansi.StringWidth(entry.Shortcut)
+
+	var body string
+	if entry.Shortcut != "" && titleW+shortcutGap+shortcutW <= m.contentW {
+		gap := m.contentW - titleW - shortcutW
+		body = titleStyle.Render(entry.Title) +
+			rowBase.Render(strings.Repeat(" ", gap)) +
+			shortcutStyle.Render(entry.Shortcut)
+	} else {
+		truncated := ansi.Truncate(entry.Title, m.contentW, "…")
+		trail := max(0, m.contentW-ansi.StringWidth(truncated))
+		body = titleStyle.Render(truncated) + rowBase.Render(strings.Repeat(" ", trail))
+	}
+
+	leftPad := rowBase.Render(strings.Repeat(" ", m.padX))
+	rightPadW := max(0, m.innerW-m.padX-ansi.StringWidth(body))
+	rightPad := rowBase.Render(strings.Repeat(" ", rightPadW))
+	return leftPad + body + rightPad
 }
 
 func (d *Dialog) handleKey(msg tea.KeyPressMsg) tea.Cmd {

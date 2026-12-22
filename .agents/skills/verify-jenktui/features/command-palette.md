@@ -4,12 +4,17 @@ From a healthy isolated home view (`jt up`, `jt doctor`):
 
 1. Snap home. Press `?` and wait for `P +commands` in help; press `?`
    again. Press uppercase `P`, wait for `Command Palette`, and snap the initial list.
-   Compare with `C-s` → `Select Jenkins server`: both have an accent-colored
-   inset heading, padded full-width selection, section dividers, and muted help.
-   The palette has a divider between its heading and filter input, another
-   between input and commands, and a third above help. At 30×11,
-   dividers are omitted to keep the selected command and help visible; command
-   titles take priority over shortcuts when space is tight.
+   Verify it renders inside the shared framed dialog shell (transparent canvas
+   matching the terminal background, with only the selected row painting a
+   highlight background): title embedded in the top rounded border
+   (`╭─ Command Palette ─...─╮`), filter input, full-width selected row with
+   right-aligned shortcuts, two edge-to-edge horizontal dividers (below the
+   filter input and above the `·`-separated key-hint footer), and rounded bottom
+   border. On short terminals (e.g. `30×11`, `30×8`), the list windows to keep
+   the active row visible inside overlay bounds (showing a `start-end/total`
+   indicator in the bottom border when scrolled, and omitting dividers/footer
+   only when vertical space runs out); on narrow terminals, command titles take
+   priority over shortcuts and truncate with `…`.
 2. Type `zzzzz`; wait for `No matching commands`. Press Enter; the empty state
    should remain. Snap it, press Escape, and wait until `Command Palette`
    disappears from `$J screen RUN` before sending the next key (underlying Home
@@ -41,8 +46,9 @@ focused stage's executor. On Home, `Copy Node` is omitted. While any view is
 capturing text input (`IsCapturingInput()`), `P` types into the view instead of
 opening the palette.
 
-In Notification Style, check that the current option is selected and marked
-`current`. Filter `silent` and press Enter: wait for the async save toast
+In Notification Style, verify the framed `╭─ Notification Style ─...─╮` shell
+and check that the current option is selected and marked `current` on the right.
+Filter `silent` and press Enter: wait for the async save toast
 `$J crumb RUN 'Notification style saved'` before inspecting `config.json` (the
 save runs in a `tea.Cmd`); confirm the isolated `config.json` has
 `desktop_enabled: true`, `sound_enabled: false`. Reopen via `P` → `notification`,

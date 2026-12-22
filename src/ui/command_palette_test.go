@@ -10,6 +10,8 @@ import (
 	"github.com/atm1020/jenktui/src/ui/components/build"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/commandpalette"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/globalsearch"
+	"github.com/atm1020/jenktui/src/ui/components/footer"
+	"github.com/atm1020/jenktui/src/ui/components/header"
 	"github.com/atm1020/jenktui/src/ui/components/job"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -107,6 +109,46 @@ func TestCommandPaletteCopyNodeContextualOnBuildAndJobPages(t *testing.T) {
 	_, actionCmd = jobApp.Update(cmd())
 	if !commandContainsClipboard(actionCmd, "linux-agent-9") {
 		t.Fatalf("Job palette Copy Node did not emit clipboard copy for linux-agent-9")
+	}
+}
+
+func TestCommandPaletteAndNotificationStyleRenderInFramedOverlay(t *testing.T) {
+	a := buildNavigationApp(t)
+	a.header = header.NewModel()
+	a.footer = footer.NewModel(a.ctx, "user")
+	_, _ = a.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	_, _ = a.Update(tea.KeyPressMsg{Code: 'P', Text: "P"})
+
+	plain := ansi.Strip(a.View().Content)
+	if !strings.Contains(plain, "╭─ Command Palette ") {
+		t.Fatalf("expected framed Command Palette in App.View():\n%s", plain)
+	}
+	if lines := strings.Split(plain, "\n"); len(lines) > 24 {
+		t.Fatalf("App.View() exceeded window height: %d > 24", len(lines))
+	}
+
+	// Short terminal resize keeps the framed overlay inside bounds.
+	_, _ = a.Update(tea.WindowSizeMsg{Width: 40, Height: 11})
+	shortPlain := ansi.Strip(a.View().Content)
+	if !strings.Contains(shortPlain, "╭─ Command Palette ") {
+		t.Fatalf("expected framed Command Palette on short terminal:\n%s", shortPlain)
+	}
+	if lines := strings.Split(shortPlain, "\n"); len(lines) > 11 {
+		t.Fatalf("short App.View() exceeded window height: %d > 11", len(lines))
+	}
+
+	// Open Notification Style from palette and verify framed overlay.
+	_, _ = a.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	_, _ = a.Update(tea.PasteMsg{Content: "notification"})
+	_, cmd := a.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if cmd == nil {
+		t.Fatal("expected command to open Notification Style")
+	}
+	_, _ = a.Update(cmd())
+
+	notiPlain := ansi.Strip(a.View().Content)
+	if !strings.Contains(notiPlain, "╭─ Notification Style ") || !strings.Contains(notiPlain, "current") {
+		t.Fatalf("expected framed Notification Style chooser in App.View():\n%s", notiPlain)
 	}
 }
 
