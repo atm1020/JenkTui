@@ -9,6 +9,8 @@ import (
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/confirm"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/errorpage"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/globalsearch"
+	"github.com/atm1020/jenktui/src/ui/components/dialogs/nodeselector"
+	"github.com/atm1020/jenktui/src/ui/components/dialogs/themeselector"
 	"github.com/atm1020/jenktui/src/ui/components/footer"
 	"github.com/atm1020/jenktui/src/ui/components/header"
 	"github.com/atm1020/jenktui/src/ui/router"
@@ -209,6 +211,23 @@ func TestFramedConfirmAndErrorDialogsCenterOverDimmedPage(t *testing.T) {
 			wantTitle: "╭─ Favorites",
 			build: func(a *App) util.JenkTuiDialogModel {
 				return globalsearch.NewFavoritesDialog(a.ctx, a.wWidth, a.wHeight)
+			},
+		},
+		{
+			name:      "theme_selector",
+			wantTitle: "╭─ Select Theme",
+			build: func(a *App) util.JenkTuiDialogModel {
+				return themeselector.NewThemeSelectorDialog(a.ctx, a.wWidth, a.wHeight, styles.Github)
+			},
+		},
+		{
+			name:      "node_selector",
+			wantTitle: "╭─ Select node to copy",
+			build: func(a *App) util.JenkTuiDialogModel {
+				return nodeselector.New(a.ctx, []nodeselector.NodeItem{
+					nodeselector.NewNodeItem("linux-agent-01", []string{"Build"}),
+					nodeselector.NewNodeItem("", []string{"Deploy"}),
+				}, a.wWidth, a.wHeight)
 			},
 		},
 	}

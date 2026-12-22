@@ -2,38 +2,49 @@ package nodeselector
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/atm1020/jenktui/src/context"
+	"github.com/atm1020/jenktui/src/ui/dialogshell"
 	"github.com/atm1020/jenktui/src/ui/styles"
 	"github.com/atm1020/jenktui/src/ui/util"
 
 	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
-	"charm.land/bubbles/v2/list"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
+const (
+	preferredMinOuterWidth = 56
+	maxCopiedNodeNotiWidth = 48
+)
+
 // Dialog lets the user choose which build executor name to copy.
 type Dialog struct {
-	wWidth, wHeight     int
-	list                *list.Model
-	keyMap              NodeSelectorKeyMap
-	help                help.Model
-	horizontalLineWidth int
+	nodes        []NodeItem
+	cursor       int
+	scrollOffset int
+	wWidth       int
+	wHeight      int
+	keyMap       NodeSelectorKeyMap
+	layout       rowMetrics
+	itemLimit    int
+	compactRows  bool
 }
 
 func New(ctx *context.ProgramContext, nodes []NodeItem, width, height int) *Dialog {
-	items := make([]list.Item, len(nodes))
+	copied := make([]NodeItem, len(nodes))
 	for i := range nodes {
-		items[i] = nodes[i]
+		copied[i] = NewNodeItem(nodes[i].Name, nodes[i].Stages)
 	}
 
 	keyMap := UserKeyMap(ctx.Config.KeyMapConfig.Dialog.NodeSelector)
-	h := help.New()
-	dialog := &Dialog{keyMap: keyMap, help: h}
-	dialog.list = initList(items, 1, 2)
+	dialog := &Dialog{
+		nodes:  copied,
+		keyMap: keyMap,
+	}
 	dialog.resize(width, height)
 	return dialog
 }
@@ -49,28 +60,23 @@ func (m *Dialog) Update(msg tea.Msg) (util.JenkTuiDialogModel, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.resize(msg.Width, msg.Height)
 	}
-
-	updated, cmd := m.list.Update(msg)
-	m.list = &updated
-	return m, cmd
+	return m, nil
 }
 
 func (m *Dialog) View() string {
-	t := styles.GetTheme()
-	title := lipgloss.NewStyle().
-		Bold(true).
-		Foreground(t.Primary).
-		Padding(0, 1).
-		Render("Select node to copy")
-	helpView := lipgloss.NewStyle().
-		Foreground(t.Grey).
-		Padding(0, 1).
-		Render(m.help.ShortHelpView(m.keyMap.ShortHelp()))
-	line := util.HorizontalLine(m.horizontalLineWidth, t.Border)
-	content, width := util.JoinDialogParts(title, line, m.list.View(), line, helpView)
-
-	border := t.S().DialogBorder
-	return border.Width(width + border.GetHorizontalFrameSize()).Render(content)
+	rowsView, bottomRight := m.rows()
+	return dialogshell.Render(dialogshell.Options{
+		Title:        "Select node to copy",
+		Subtitle:     nodeCountLabel(len(m.nodes)),
+		BottomRight:  bottomRight,
+		Width:        m.layout.outerW,
+		WindowHeight: m.wHeight,
+		FooterHints:  dialogshell.HintsFromBindings(m.keyMap.ShortHelp()),
+	}, dialogshell.Section{
+		Body:      rowsView,
+		FullWidth: true,
+		Pinned:    true,
+	})
 }
 
 func (m *Dialog) UpdateFooter() tea.Cmd {
@@ -82,42 +88,119 @@ func (m *Dialog) CleanUp() tea.Cmd {
 }
 
 func (m *Dialog) Dimensions() (int, int) {
-	view := m.View()
-	return lipgloss.Width(view), lipgloss.Height(view)
+	return lipgloss.Size(m.View())
 }
 
 func (m *Dialog) KeyMap() help.KeyMap {
 	return m.keyMap
 }
 
+func (m *Dialog) resize(width, height int) {
+	m.wWidth, m.wHeight = width, height
+
+	outerW := dialogshell.ClampWidth(m.naturalOuterWidth(), width)
+	innerW := dialogshell.InnerWidth(outerW)
+	padX := dialogshell.EffectivePadX(innerW)
+	m.layout = rowMetrics{
+		outerW:   outerW,
+		innerW:   innerW,
+		padX:     padX,
+		contentW: max(1, innerW-padX*2),
+	}
+
+	if height <= 0 {
+		m.compactRows = false
+		m.itemLimit = max(1, len(m.nodes))
+	} else {
+		bodyBudget := dialogshell.BodyHeightBudget(height, 0, true)
+		if bodyBudget < 2 {
+			m.compactRows = true
+			m.itemLimit = 1
+		} else {
+			m.compactRows = false
+			m.itemLimit = max(1, bodyBudget/2)
+		}
+	}
+	m.clampScroll()
+}
+
+func (m *Dialog) naturalOuterWidth() int {
+	maxContentW := 0
+	for _, node := range m.nodes {
+		nameW := pointerWidth + ansi.StringWidth(node.safeDisplayName())
+		stagesW := len(stageIndent) + ansi.StringWidth(node.stagesLineText())
+		maxContentW = max(maxContentW, nameW, stagesW)
+	}
+	return max(preferredMinOuterWidth, maxContentW+dialogshell.HorizontalFrame)
+}
+
+func (m *Dialog) clampScroll() {
+	if len(m.nodes) == 0 {
+		m.cursor = 0
+		m.scrollOffset = 0
+		return
+	}
+	m.cursor = min(max(0, m.cursor), len(m.nodes)-1)
+	if m.itemLimit <= 0 {
+		m.itemLimit = 1
+	}
+	if m.cursor < m.scrollOffset {
+		m.scrollOffset = m.cursor
+	}
+	if m.cursor >= m.scrollOffset+m.itemLimit {
+		m.scrollOffset = m.cursor - m.itemLimit + 1
+	}
+	maxOffset := max(0, len(m.nodes)-m.itemLimit)
+	m.scrollOffset = min(max(0, m.scrollOffset), maxOffset)
+}
+
+func (m *Dialog) rows() (string, string) {
+	t := styles.GetTheme()
+	if len(m.nodes) == 0 {
+		pad := strings.Repeat(" ", m.layout.padX)
+		empty := ansi.Truncate("No nodes available", m.layout.contentW, "…")
+		return pad + t.S().Base.Foreground(t.SubtleText).Render(empty), ""
+	}
+
+	start := m.scrollOffset
+	end := min(len(m.nodes), start+m.itemLimit)
+	rows := make([]string, 0, end-start)
+	for i := start; i < end; i++ {
+		rows = append(rows, renderNodeRow(m.nodes[i], i == m.cursor, m.compactRows, m.layout, t))
+	}
+
+	var bottomRight string
+	if len(m.nodes) > m.itemLimit {
+		bottomRight = fmt.Sprintf("%d-%d/%d", start+1, end, len(m.nodes))
+	}
+	return strings.Join(rows, "\n"), bottomRight
+}
+
 func (m *Dialog) handleKeyPress(msg tea.KeyPressMsg) tea.Cmd {
 	if key.Matches(msg, m.keyMap.Close) {
 		return util.CmdHandler(util.CloseDialogMsg{})
 	}
-	if key.Matches(msg, m.keyMap.Up) {
-		m.list.CursorUp()
+	if key.Matches(msg, m.keyMap.Up) && m.cursor > 0 {
+		m.cursor--
+		m.clampScroll()
 		return nil
 	}
-	if key.Matches(msg, m.keyMap.Down) {
-		m.list.CursorDown()
+	if key.Matches(msg, m.keyMap.Down) && m.cursor < len(m.nodes)-1 {
+		m.cursor++
+		m.clampScroll()
 		return nil
 	}
-	if !key.Matches(msg, m.keyMap.Select) {
+	if !key.Matches(msg, m.keyMap.Select) || len(m.nodes) == 0 {
 		return nil
 	}
 
-	selected, ok := m.list.SelectedItem().(NodeItem)
-	if !ok {
-		return nil
-	}
+	selected := m.nodes[m.cursor]
 	return tea.Batch(
 		tea.SetClipboard(selected.Name),
 		util.CmdHandler(CopyNotification(selected.Name)),
 		util.CmdHandler(util.CloseDialogMsg{}),
 	)
 }
-
-const maxCopiedNodeNotiWidth = 48
 
 // CopyNotification builds the success footer notification shown after copying a
 // stage/build executor name to the clipboard.
@@ -136,48 +219,18 @@ func CopyNotification(name string) util.FooterNotiMsg {
 		}
 	}
 	return util.FooterNotiMsg{
-		Message: fmt.Sprintf("Copied node: %s", middleTruncateNode(safe, maxCopiedNodeNotiWidth)),
+		Message: fmt.Sprintf("Copied node: %s", truncateMiddle(safe, maxCopiedNodeNotiWidth)),
 		Type:    util.NotiSuccess,
 	}
 }
 
-func middleTruncateNode(s string, maxWidth int) string {
-	width := ansi.StringWidth(s)
-	if maxWidth <= 0 || width <= maxWidth {
-		return s
+func nodeCountLabel(n int) string {
+	switch n {
+	case 0:
+		return ""
+	case 1:
+		return "1 node"
+	default:
+		return fmt.Sprintf("%d nodes", n)
 	}
-	if maxWidth == 1 {
-		return "…"
-	}
-	rem := maxWidth - 1
-	headW := (rem + 1) / 2
-	tailW := rem - headW
-	return ansi.Truncate(s, headW, "") + "…" + ansi.Cut(s, width-tailW, width)
-}
-
-func (m *Dialog) resize(width, height int) {
-	m.wWidth = max(1, width)
-	m.wHeight = max(1, height)
-
-	borderFrame := styles.GetTheme().S().DialogBorder.GetHorizontalFrameSize()
-	maxContentWidth := max(1, m.wWidth-2*borderFrame)
-	contentWidth := min(styles.ClampDialogWidth(m.wWidth*2/3, m.wWidth), maxContentWidth)
-	m.horizontalLineWidth = contentWidth
-
-	listHeight := max(2, len(m.list.Items())*2)
-	listHeight = min(listHeight, max(2, m.wHeight-8))
-	m.list.SetSize(contentWidth, listHeight)
-	m.list.SetDelegate(NodeDelegate{width: contentWidth, horizontalLineWidth: contentWidth})
-	m.help.SetWidth(contentWidth)
-}
-
-func initList(items []list.Item, width, height int) *list.Model {
-	model := list.New(items, NodeDelegate{width: width, horizontalLineWidth: width}, width, height)
-	model.SetShowHelp(false)
-	model.SetShowTitle(false)
-	model.SetShowStatusBar(false)
-	model.SetShowPagination(false)
-	model.SetFilteringEnabled(false)
-	model.DisableQuitKeybindings()
-	return &model
 }

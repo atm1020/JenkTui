@@ -23,12 +23,18 @@ is saved to config. `?` toggles a two-tier help panel rendered below the footer.
   suffix. The harness records its separate Git stamp in `build.txt`.
 - `theme-open`: `ctrl+t` (or `P` → `Change Theme`) asynchronously reloads the
   11 built-in themes plus any valid custom JSON themes in
-  `<configDir>/themes/*.json`, opening `Select Theme` sorted alphabetically
-  with `●` on the current one (default `GitHub Dark`).
+  `<configDir>/themes/*.json`, opening `Select Theme` inside the shared framed
+  dialog shell (`╭─ Select Theme ─...─ N themes ─╮`, transparent canvas via
+  `Theme.DialogBackground` where only the selected row paints a highlight
+  background) sorted alphabetically with `▸ ● <theme>` + `current` on the active
+  one (default `GitHub Dark`) and `○` on non-current themes. On short terminals,
+  rows scroll cleanly with a bottom-right `start-end/total` border readout.
 - `theme-apply`: `j`/`k`/`up`/`down` preview colors immediately, and `/`
-  filters the theme list inline (typed letters go to the filter input while
-  `ctrl+c` still cancels). Enter commits and closes; `ctrl+c` cancels the
-  preview and restores the original theme.
+  opens an inline filter input row (`enter apply · esc clear · ctrl+c close`)
+  where typed letters go to the filter input with live preview while `ctrl+c`
+  still cancels. `Enter` while typing applies the filter (or clears if blank)
+  and a second `Enter` commits and closes; `esc` clears the filter; `ctrl+c`
+  cancels the preview and restores the original theme.
 - `theme-persist`: the choice is written to `config.json` `theme` (display name;
   on load, both display names and filename slugs are accepted).
 - `help-toggle`: `?` toggles a help panel rendered *below* the footer with the
@@ -70,7 +76,10 @@ Steps:
   - Record the colors with
     `before=$(tmux -L jtv-RUN capture-pane -p -e -t jt | md5sum)`.
   - Run `$J keys RUN C-t && $J wait RUN 'Select Theme'`, then
-    `$J snap RUN theme-picker`. `● GitHub Dark` is marked.
+    `$J snap RUN theme-picker`. Expect the framed `╭─ Select Theme ─...─ 11 themes ─╮`
+    dialog with `▸ ● GitHub Dark` and `current`, and confirm
+    `head -n -1 dist/verify/RUN/theme-picker.ansi | grep -cE '\[48;|;48;'`
+    prints `1` (only the selected theme row paints a background above the footer).
   - Run `$J keys RUN j`, then `$J snap RUN theme-preview`. Cancel with
     `C-c`, wait until `Select Theme` disappears from `$J screen RUN`, and
     confirm `config.json` stays unchanged (`json.load(open('$CFG')).get('theme')`
@@ -90,11 +99,13 @@ Steps:
   - Run `$J keys RUN C-g` and snap the global help tier, then run
     `$J keys RUN '?'` to collapse it.
 
-Verified 2026-12-21 (`dist/verify/home-loader/`: `home`, `theme-picker`,
-`theme-preview`, `theme-after`, `help-local`, `help-full`; and
-`dist/verify/footer-redesign/` + `dist/verify/footer-narrow/` for themed
-single-line footer chrome across wide `160×45` and narrow `52×24` terminals,
-theme switching, help toggle, and transient toast expiry).
+Verified 2026-12-22 (`dist/verify/theme-node-wide/` and
+`dist/verify/theme-node-short/`: framed `Select Theme` open via `ctrl+t` and
+`P` → `apprnce`, transparent canvas check `bg_lines=1`, live `j` preview +
+`ctrl+c` bit-identical ANSI revert, inline `/` filter + `Enter`/`Enter` persist
+for built-in `Gruvbox` and custom `ocean-test.json`, plus narrow/short `48×20`
+and `48×13` scroll clamping `1-8/11` / `2-4/11` / `9-11/11`; plus 2026-12-21
+`dist/verify/home-loader/`, `footer-redesign/`, and `footer-narrow/`).
 
 ## Gotchas
 

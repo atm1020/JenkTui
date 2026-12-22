@@ -1,17 +1,31 @@
 package themeselector
 
 import (
-	"fmt"
-	"io"
 	"strings"
 
 	"github.com/atm1020/jenktui/src/ui/styles"
 
-	"charm.land/bubbles/v2/list"
-	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
+const (
+	pointerWidth   = 2
+	markerWidth    = 2
+	currentTagGap  = 2
+	currentLabel   = "current"
+	minNameForTag  = 6
+	currentGlyph   = "●"
+	availableGlyph = "○"
+)
+
+type rowMetrics struct {
+	outerW   int
+	innerW   int
+	padX     int
+	contentW int
+}
+
+// ThemeItem represents one selectable entry in the theme catalog.
 type ThemeItem struct {
 	name      string
 	themeType styles.ThemeType
@@ -26,69 +40,52 @@ func NewThemeItem(themeType styles.ThemeType, isCurrent bool) ThemeItem {
 	}
 }
 
-func (i ThemeItem) Title() string {
-	indicator := "○"
-	if i.isCurrent {
-		indicator = "●"
-	}
-	return fmt.Sprintf("%s %s", indicator, i.name)
-}
-
-func (i ThemeItem) Description() string {
-	return ""
-}
-
-// FilterValue returns the theme name for filtering
-func (i ThemeItem) FilterValue() string {
-	return i.name
-}
-
-// ThemeDelegate is the custom delegate for rendering theme items
-type ThemeDelegate struct {
-	width               int
-	horizontalLineWidth int
-}
-
-func (d ThemeDelegate) Height() int  { return 1 }
-func (d ThemeDelegate) Spacing() int { return 0 }
-
-func (d ThemeDelegate) Update(msg tea.Msg, m *list.Model) tea.Cmd {
-	return nil
-}
-
-func (d ThemeDelegate) Render(w io.Writer, m list.Model, index int, ii list.Item) {
-	i, ok := ii.(ThemeItem)
-	if !ok {
-		return
+func renderThemeRow(item ThemeItem, selected bool, m rowMetrics, t *styles.Theme) string {
+	rowBase := t.S().Base
+	nameStyle := rowBase.Foreground(t.FgBase)
+	pointer := rowBase.Render("  ")
+	if selected {
+		rowBase = rowBase.Background(t.SelectedBackground)
+		nameStyle = rowBase.Foreground(t.FgBase).Bold(true)
+		pointer = rowBase.Foreground(t.StageFocusedBorder).Bold(true).Render("▸ ")
 	}
 
-	isSelected := index == m.Index()
-	t := styles.GetTheme()
-
-	// Build the display text
-	indicator := "○"
-	if i.isCurrent {
-		indicator = "●"
+	markerStyle := rowBase.Foreground(t.SubtleText)
+	glyph := availableGlyph
+	if item.isCurrent {
+		glyph = currentGlyph
+		markerStyle = rowBase.Foreground(t.Success)
 	}
-	text := fmt.Sprintf("  %s %s", indicator, i.name)
-	text += strings.Repeat(" ", max(0, d.horizontalLineWidth-lipgloss.Width(text)))
+	currentStyle := rowBase.Foreground(t.Success)
 
-	// Apply styling based on selection state
-	var content string
-	if isSelected {
-		content = lipgloss.NewStyle().
-			Background(t.SelectedBackground).
-			Foreground(t.FgBase).
-			Width(d.width).
-			Padding(0, 1).
-			Render(text)
-	} else {
-		content = lipgloss.NewStyle().
-			Foreground(t.FgBase).
-			Width(d.width).
-			Padding(0, 1).
-			Render(text)
+	pad := func(body string) string {
+		left := rowBase.Render(strings.Repeat(" ", m.padX))
+		rightW := max(0, m.innerW-m.padX-ansi.StringWidth(body))
+		return left + body + rowBase.Render(strings.Repeat(" ", rightW))
 	}
 
-	fmt.Fprint(w, content)
+	if m.contentW <= pointerWidth+markerWidth {
+		truncName := ansi.Truncate(item.name, m.contentW, "…")
+		trail := max(0, m.contentW-ansi.StringWidth(truncName))
+		return pad(nameStyle.Render(truncName) + rowBase.Render(strings.Repeat(" ", trail)))
+	}
+
+	prefix := pointer + markerStyle.Render(glyph+" ")
+	availW := m.contentW - pointerWidth - markerWidth
+
+	tagW := ansi.StringWidth(currentLabel)
+	showTag := item.isCurrent && availW >= minNameForTag+currentTagGap+tagW
+	nameBudget := availW
+	if showTag {
+		nameBudget = availW - currentTagGap - tagW
+	}
+
+	truncName := ansi.Truncate(item.name, nameBudget, "…")
+	nameW := ansi.StringWidth(truncName)
+	if showTag {
+		gap := max(currentTagGap, availW-nameW-tagW)
+		return pad(prefix + nameStyle.Render(truncName) + rowBase.Render(strings.Repeat(" ", gap)) + currentStyle.Render(currentLabel))
+	}
+	trail := max(0, availW-nameW)
+	return pad(prefix + nameStyle.Render(truncName) + rowBase.Render(strings.Repeat(" ", trail)))
 }
