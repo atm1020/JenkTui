@@ -24,7 +24,7 @@ replay, or delete them.
   form. The same job confirms at the same width from a job, a build, and My
   Runs. A longer job name makes a wider box; the terminal width does not.
 - `confirm-buttons`: the confirmation renders on the shared framed dialog shell
-  (`╭─ Confirm ─╮`, opaque dialog surface, subtle divider, and configured footer
+  (`╭─ Confirm ─╮`, shared transparent dialog surface, subtle divider, and configured footer
   key-hint row). `Yes` and `No` sit together on one line against the dialog's
   right edge, the same distance from it at every dialog width and question
   length, defaulting safely to `No`. This applies to every confirmation, not

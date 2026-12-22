@@ -1,6 +1,6 @@
 # Error dialog HTML diagnostics
 
-JSON-response errors can offer the original HTML through an explicit clipboard action. The error overlay renders on the shared framed dialog shell (`╭─ <title> ─── error ─╮`, error-accent border without a raw emoji prefix, opaque dialog surface, wrapped details, and a divider-separated footer hint row). It renders only the error summary and a sensitive-data warning. Captured HTML stays in memory, is limited to 256 KiB, and is released when the dialog closes.
+JSON-response errors can offer the original HTML through an explicit clipboard action. The error overlay renders on the shared framed dialog shell (`╭─ <title> ─── error ─╮`, error-accent border without a raw emoji prefix, shared transparent dialog surface, wrapped details, and a divider-separated footer hint row). It renders only the error summary and a sensitive-data warning. Captured HTML stays in memory, is limited to 256 KiB, and is released when the dialog closes.
 
 ## Sub-features
 

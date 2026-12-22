@@ -26,7 +26,10 @@ type Theme struct {
 	Secondary color.Color
 	FgBase    color.Color
 
-	BgBase           color.Color
+	BgBase color.Color
+	// DialogBackground is the general surface background applied across all
+	// modal popups. When nil (the default), popups stay transparent so the
+	// terminal's OSC 11 BgBase canvas shines through uniformly.
 	DialogBackground color.Color
 
 	HighlightForeground color.Color
@@ -299,6 +302,13 @@ func (t *Theme) buildStyles() *Styles {
 		selectedBorderColor = t.Border
 	}
 
+	dialogBorder := base.Border(lipgloss.RoundedBorder()).
+		BorderForeground(t.Primary).
+		Padding(1, 2)
+	if t.DialogBackground != nil {
+		dialogBorder = dialogBorder.Background(t.DialogBackground)
+	}
+
 	return &Styles{
 		Base: base,
 
@@ -306,9 +316,7 @@ func (t *Theme) buildStyles() *Styles {
 
 		SelectedBorder: baseBorder.BorderForeground(selectedBorderColor),
 		DefaultBorder:  baseBorder.BorderForeground(t.Border),
-		DialogBorder: base.Border(lipgloss.RoundedBorder()).
-			BorderForeground(t.Primary).
-			Padding(1, 2),
+		DialogBorder:   dialogBorder,
 
 		// BaseList: base,
 		BaseList: base.Border(lipgloss.RoundedBorder()).Padding(1, 1),

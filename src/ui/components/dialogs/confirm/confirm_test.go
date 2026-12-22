@@ -7,6 +7,7 @@ import (
 
 	"github.com/atm1020/jenktui/src/config"
 	"github.com/atm1020/jenktui/src/context"
+	"github.com/atm1020/jenktui/src/ui/styles"
 	"github.com/atm1020/jenktui/src/ui/util"
 
 	tea "charm.land/bubbletea/v2"
@@ -155,8 +156,8 @@ func TestConfirmDefaultsToNoAndTogglesVisualFocus(t *testing.T) {
 	if !batchContains[cancelledMsg](cmd) || batchContains[confirmedMsg](cmd) {
 		t.Fatal("default Enter must cancel, not confirm")
 	}
-	if !batchContains[util.CloseDialogMsg](cmd) {
-		t.Fatal("Enter must close the dialog")
+	if !batchContainsCloseFor(cmd, dialog) {
+		t.Fatal("Enter must close this specific confirm dialog")
 	}
 
 	// Toggling focus to Yes must visually change the rendered buttons and submit onConfirm.
@@ -247,6 +248,48 @@ func TestConfirmPreservesButtonsAndScrollsLongQuestionAfterResize(t *testing.T) 
 		t.Fatalf("scrolling did not reveal overflow tail of question:\n%s", scrolledPlain)
 	}
 	_, _ = buttonRowGaps(t, scrolledView)
+}
+
+func TestConfirmDialogKeepsTransparentCanvasExceptButtons(t *testing.T) {
+	prevTheme := styles.GetCurrentThemeType()
+	styles.SwitchTheme(styles.Github)
+	t.Cleanup(func() { styles.SwitchTheme(prevTheme) })
+
+	conf := config.GetDefaultConfig().KeyMapConfig.Dialog.Confirm
+	dialog := NewConfirmDialog("Are you sure you want to trigger a new build for mobile-app?", nil, nil, conf)
+	dialog.SetWindowWidth(120)
+
+	bgLines := 0
+	for _, line := range strings.Split(dialog.View(), "\n") {
+		if strings.Contains(line, "[48;") || strings.Contains(line, ";48;") {
+			bgLines++
+			plain := ansi.ReplaceAllString(line, "")
+			if !strings.Contains(plain, "Yes") || !strings.Contains(plain, "No") {
+				t.Fatalf("non-button confirm row painted a background SGR: %q", line)
+			}
+		}
+	}
+	if bgLines != 1 {
+		t.Fatalf("expected only the 1 button row to paint a background SGR, got %d:\n%q", bgLines, dialog.View())
+	}
+}
+
+func batchContainsCloseFor(cmd tea.Cmd, want util.JenkTuiDialogModel) bool {
+	if cmd == nil {
+		return false
+	}
+	msg := cmd()
+	if closeMsg, ok := msg.(util.CloseDialogMsg); ok {
+		return closeMsg.Dialog == want
+	}
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		for _, sub := range batch {
+			if batchContainsCloseFor(sub, want) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func batchContains[T any](cmd tea.Cmd) bool {

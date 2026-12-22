@@ -35,6 +35,18 @@ CA certificate and a read-only test before saving.
   or `ctrl+c` cancels (including an in-flight test, though keys are ignored
   while saving), returning to the picker when servers exist or quitting cleanly
   without creating `server.json` on 0-server first-run.
+- `server-delete`: `d` (configurable via `key_map.dialogs.server_selector.delete`)
+  opens the framed `Confirm` dialog (defaulting to `No`, showing only the server
+  name and never exposing credentials). Cancelling (`n`/`esc`) returns to the
+  picker with the cursor and config unchanged. Confirming (`y`) removes the
+  server from `server.json` atomically, clears `last_server_id` when it matched
+  the deleted server, shows a `Deleted server "<name>"` toast, and:
+  - for a non-current server, reopens the picker with the cursor clamped and the
+    active server intact;
+  - for the active server when others remain, disconnects and reopens the picker
+    (dismissing with `ctrl+c` switches safely to the first remaining server);
+  - for the last configured server, clears all connection state and opens
+    first-run `Set up Jenkins server` (where `esc`/`ctrl+c` quits cleanly).
 - `server-token`: editing never loads the stored token into the form;
   leaving its placeholder (`**..`) unchanged keeps the credential behind the
   setup boundary, with inline guidance directly beneath the `API token` field.
@@ -47,7 +59,8 @@ CA certificate and a read-only test before saving.
 - Start the app with several servers in `server.json`.
 - Press `ctrl+s` (or open Command Palette `P` → `Switch Server`) from a normal,
   non-modal page.
-- In the picker, `a` opens new setup and `e` edits the selected row.
+- In the picker, `a` opens new setup, `e` edits the selected row, and `d`
+  prompts to delete the selected row (gated behind confirmation).
 - With no configured servers, startup opens setup directly. Ordinary
   `jt up` always provisions a server; that first-run route needs a separate
   isolated no-server launch, not deletion of a developer's configuration.
@@ -108,6 +121,18 @@ Steps:
     Enter must show `unknown authority`, not save. Snap the error.
   - Type the absolute CA path into that still-focused field, press Enter,
     and wait for the home breadcrumb and Jenkins version. Snap recovery.
+- **Delete server (cancel, non-current, and last-server guard).**
+  - With `JT_SECOND_SERVER=1`, open the picker (`C-s`), move to `Local B` (`j`),
+    and press `d`. Wait for `Confirm` and verify the prompt names `Local B`
+    without exposing credentials and defaults to `No`. Snap.
+  - Press `Escape` to cancel and confirm the picker reopens with both servers
+    still present and `Local B` still selected.
+  - Press `d`, wait for `Confirm`, then press `y`. Wait for
+    `╭─ Select Jenkins server` and `1 server`, confirm `Local B` is gone and
+    `Local` remains `current` with toast `Deleted server "Local B"`. Snap.
+  - Deleting the active server when another remains warns that you will
+    disconnect and return to the selector; deleting the last server warns that
+    you will return to Server Setup and clears `last_server_id`.
 - **Remembered startup.**
   - `jt` has no built-in `restart` command; to test remembered startup directly,
     select Local B, confirm `last_server_id == "local-b"` in the isolated

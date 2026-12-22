@@ -21,20 +21,24 @@ import (
 )
 
 const (
-	// preferredOuterWidth keeps form fields compact and readable well short of
-	// the shared dialog ceiling while leaving room for primary footer hints.
 	preferredOuterWidth = 72
 	fieldIndent         = "  "
 	fieldIndentWidth    = 2
+	nameFieldIndex      = 0
+	urlFieldIndex       = 1
+	usernameFieldIndex  = 2
 	tokenFieldIndex     = 3
+	caFieldIndex        = 4
+	basicFieldCount     = caFieldIndex
+	totalFieldCount     = caFieldIndex + 1
 )
 
-var fieldLabels = [5]string{
-	"Name",
-	"URL",
-	"Username",
-	"API token",
-	"CA certificate (PEM)",
+var fieldLabels = [totalFieldCount]string{
+	nameFieldIndex:     "Name",
+	urlFieldIndex:      "URL",
+	usernameFieldIndex: "Username",
+	tokenFieldIndex:    "API token",
+	caFieldIndex:       "CA certificate (PEM)",
 }
 
 // Settings is deliberately credential-free. The form cannot load a stored token.
@@ -134,11 +138,6 @@ func (d *Dialog) Update(msg tea.Msg) (util.JenkTuiDialogModel, tea.Cmd) {
 
 func (d *Dialog) View() string {
 	t := styles.GetTheme()
-	accent := t.StageFocusedBorder
-	if accent == nil {
-		accent = t.Primary
-	}
-
 	outerW := d.outerWidth()
 	contentW := dialogshell.ContentWidth(outerW)
 
@@ -160,7 +159,7 @@ func (d *Dialog) View() string {
 	footerHints := d.footerHints()
 	bodyBudget := d.fieldBodyBudget(statusLines, len(footerHints) > 0)
 
-	blocks := d.buildFieldBlocks(t, accent, contentW)
+	blocks := d.buildFieldBlocks(t, contentW)
 	formBody, bottomRight := assembleFieldBlocks(blocks, d.focus, bodyBudget)
 
 	sections := make([]dialogshell.Section, 0, 2)
@@ -173,13 +172,12 @@ func (d *Dialog) View() string {
 	}
 
 	return dialogshell.Render(dialogshell.Options{
-		Title:              title,
-		Subtitle:           subtitle,
-		BottomRight:        bottomRight,
-		Width:              outerW,
-		WindowHeight:       d.height,
-		TransparentSurface: true,
-		FooterHints:        footerHints,
+		Title:        title,
+		Subtitle:     subtitle,
+		BottomRight:  bottomRight,
+		Width:        outerW,
+		WindowHeight: d.height,
+		FooterHints:  footerHints,
 	}, sections...)
 }
 
@@ -221,19 +219,18 @@ func (d *Dialog) resize(width, height int) {
 
 func (d *Dialog) fieldCount() int {
 	if d.advanced {
-		return 5
+		return totalFieldCount
 	}
-	return 4
+	return basicFieldCount
 }
 
-func (d *Dialog) buildFieldBlocks(t *styles.Theme, accent color.Color, contentW int) [][]string {
+func (d *Dialog) buildFieldBlocks(t *styles.Theme, contentW int) [][]string {
 	base := t.S().Base
-	activeLabelStyle := base.Foreground(accent).Bold(true)
+	activeLabelStyle := base.Foreground(t.StageFocusedBorder).Bold(true)
 	inactiveLabelStyle := base.Foreground(t.SubtleText)
 	guidanceStyle := base.Foreground(t.SubtleText).Italic(true)
 
-	labelMaxW := max(1, contentW-fieldIndentWidth)
-	inputMaxW := max(1, contentW-fieldIndentWidth)
+	fieldW := max(1, contentW-fieldIndentWidth)
 
 	count := d.fieldCount()
 	blocks := make([][]string, 0, count)
@@ -241,7 +238,7 @@ func (d *Dialog) buildFieldBlocks(t *styles.Theme, accent color.Color, contentW 
 
 	for i := range count {
 		focused := i == d.focus && !locked
-		labelText := ansi.Truncate(fieldLabels[i], labelMaxW, "…")
+		labelText := ansi.Truncate(fieldLabels[i], fieldW, "…")
 		var labelLine string
 		if focused {
 			labelLine = activeLabelStyle.Render("▸ " + labelText)
@@ -249,11 +246,11 @@ func (d *Dialog) buildFieldBlocks(t *styles.Theme, accent color.Color, contentW 
 			labelLine = inactiveLabelStyle.Render(fieldIndent + labelText)
 		}
 
-		inputLine := fieldIndent + renderFieldInput(d.inputs[i], focused, t, accent, inputMaxW)
+		inputLine := fieldIndent + renderFieldInput(d.inputs[i], focused, t, fieldW)
 		lines := []string{labelLine, inputLine}
 
 		if i == tokenFieldIndex && d.editing {
-			wrapped := dialogshell.WrapText("Leave token unchanged to keep the stored credential.", inputMaxW)
+			wrapped := dialogshell.WrapText("Leave token unchanged to keep the stored credential.", fieldW)
 			for _, gLine := range strings.Split(wrapped, "\n") {
 				lines = append(lines, fieldIndent+guidanceStyle.Render(gLine))
 			}
@@ -263,11 +260,11 @@ func (d *Dialog) buildFieldBlocks(t *styles.Theme, accent color.Color, contentW 
 	return blocks
 }
 
-func renderFieldInput(in textinput.Model, focused bool, t *styles.Theme, accent color.Color, maxW int) string {
+func renderFieldInput(in textinput.Model, focused bool, t *styles.Theme, maxW int) string {
 	base := t.S().Base
 	st := in.Styles()
 	if focused {
-		st.Focused.Prompt = base.Foreground(accent).Bold(true)
+		st.Focused.Prompt = base.Foreground(t.StageFocusedBorder).Bold(true)
 		st.Focused.Text = base.Foreground(t.FgBase)
 		st.Focused.Placeholder = base.Foreground(t.SubtleText)
 	} else {
@@ -333,26 +330,11 @@ func (d *Dialog) footerHints() []dialogshell.Hint {
 }
 
 func (d *Dialog) fieldBodyBudget(statusLines int, hasFooter bool) int {
-	if d.height <= 0 {
-		return 0
-	}
-	maxInnerH := max(1, dialogshell.MaxOverlayHeight(d.height)-dialogshell.VerticalFrame)
 	reserved := 0
-	if hasFooter {
-		if maxInnerH >= 4 {
-			reserved += 2 // footer divider + hint line
-		} else if maxInnerH == 3 {
-			reserved++
-		}
-	}
 	if statusLines > 0 {
-		reserved += statusLines + 1 // divider + status lines
+		reserved = statusLines + 1 // divider + status lines
 	}
-	// Reserve top/bottom breathing padding when the viewport is roomy enough.
-	if maxInnerH-reserved >= 6 {
-		reserved += 2
-	}
-	return max(1, maxInnerH-reserved)
+	return dialogshell.BodyHeightBudget(d.height, reserved, hasFooter)
 }
 
 func assembleFieldBlocks(blocks [][]string, focus, budget int) (string, string) {
@@ -363,7 +345,7 @@ func assembleFieldBlocks(blocks [][]string, focus, budget int) (string, string) 
 	for _, b := range blocks {
 		compactTotal += len(b)
 	}
-	spacedTotal := compactTotal + max(0, len(blocks)-1)
+	spacedTotal := compactTotal + len(blocks) - 1
 
 	if budget == 0 || spacedTotal <= budget {
 		var out []string
@@ -460,11 +442,11 @@ func (d *Dialog) test() tea.Cmd {
 	d.errorText = ""
 	draft := setup.Draft{
 		ID:               d.id,
-		Name:             d.inputs[0].Value(),
-		URL:              d.inputs[1].Value(),
-		Username:         d.inputs[2].Value(),
+		Name:             d.inputs[nameFieldIndex].Value(),
+		URL:              d.inputs[urlFieldIndex].Value(),
+		Username:         d.inputs[usernameFieldIndex].Value(),
 		ReplacementToken: d.inputs[tokenFieldIndex].Value(),
-		CAPath:           d.inputs[4].Value(),
+		CAPath:           d.inputs[caFieldIndex].Value(),
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	d.cancel = cancel

@@ -8,10 +8,12 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/atm1020/jenktui/src/config"
 	"github.com/atm1020/jenktui/src/context"
+	"github.com/atm1020/jenktui/src/ui/components/dialogs/confirm"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/serverselector"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/serversetup"
 	"github.com/atm1020/jenktui/src/ui/components/footer"
 	"github.com/atm1020/jenktui/src/ui/components/header"
+	"github.com/atm1020/jenktui/src/ui/util"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -132,4 +134,241 @@ func TestServerSelectorAndSetupRenderInFramedOverlay(t *testing.T) {
 	if _, ok := a.dialog.(*serverselector.Dialog); !ok {
 		t.Fatalf("expected return to server selector, got %T", a.dialog)
 	}
+}
+
+func runAllCmds(t *testing.T, a *App, cmd tea.Cmd) []tea.Msg {
+	t.Helper()
+	if cmd == nil {
+		return nil
+	}
+	var seen []tea.Msg
+	var walk func(tea.Cmd)
+	walk = func(c tea.Cmd) {
+		if c == nil {
+			return
+		}
+		msg := c()
+		switch m := msg.(type) {
+		case nil:
+		case tea.BatchMsg:
+			for _, sub := range m {
+				walk(sub)
+			}
+		case serverselector.DeleteMsg,
+			cancelDeleteServerMsg,
+			serverDeletedMsg,
+			util.CloseDialogMsg:
+			seen = append(seen, m)
+			_, next := a.Update(m)
+			walk(next)
+		default:
+			// Record notifications and ignore cursor-blink, footer-tick, and unrelated background commands.
+			seen = append(seen, m)
+		}
+	}
+	walk(cmd)
+	return seen
+}
+
+func newDeleteTestApp(t *testing.T, servers []context.ServerConfig, activeID string) *App {
+	t.Helper()
+	a := buildNavigationApp(t)
+	a.ctx.ConfigDir = t.TempDir()
+	a.ctx.DataDir = t.TempDir()
+	if err := config.SaveServerConfigs(a.ctx.ConfigDir, servers); err != nil {
+		t.Fatal(err)
+	}
+	a.ctx.Config.LastServerID = activeID
+	if err := config.SaveConfig(a.ctx.ConfigDir, a.ctx.Config); err != nil {
+		t.Fatal(err)
+	}
+	a.ctx.Servers = servers
+	a.ctx.ServerConfig = findServerByID(a.ctx.Servers, activeID)
+	a.needsServerSelection = false
+	a.header = header.NewModel()
+	username := ""
+	if a.ctx.ServerConfig != nil {
+		username = a.ctx.ServerConfig.Username
+	}
+	a.footer = footer.NewModel(a.ctx, username)
+	_, _ = a.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	return a
+}
+
+func TestDeleteServerFlows(t *testing.T) {
+	t.Run("cancel leaves config and selection unchanged", func(t *testing.T) {
+		servers := []context.ServerConfig{
+			{ID: "local", Name: "Local", JenkinsURL: "http://localhost:8080", Username: "admin", APIToken: "secret-local"},
+			{ID: "staging", Name: "Staging", JenkinsURL: "https://staging.example.com", Username: "ops", APIToken: "secret-staging"},
+		}
+		a := newDeleteTestApp(t, servers, "local")
+		_, _ = a.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+		_, _ = a.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+		_, cmd := a.Update(tea.KeyPressMsg{Code: 'd', Text: "d"})
+		runAllCmds(t, a, cmd)
+
+		if _, ok := a.dialog.(*confirm.ConfirmDialog); !ok {
+			t.Fatalf("expected confirm dialog after pressing d, got %T", a.dialog)
+		}
+		prompt := ansi.Strip(a.dialog.View())
+		if !strings.Contains(prompt, "Staging") || strings.Contains(prompt, "secret-staging") || strings.Contains(prompt, "ops") {
+			t.Fatalf("confirm prompt should name server without credentials:\n%s", prompt)
+		}
+
+		// Escape cancels and returns to server selector with cursor on Staging,
+		// even when the confirm dialog's CloseDialogMsg arrives after cancel.
+		_, cancelCmd := a.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+		batch, ok := cancelCmd().(tea.BatchMsg)
+		if !ok || len(batch) < 2 {
+			t.Fatalf("expected batched close + cancel commands, got %T", cancelCmd())
+		}
+		for i := len(batch) - 1; i >= 0; i-- {
+			runAllCmds(t, a, batch[i])
+		}
+		sel, ok := a.dialog.(*serverselector.Dialog)
+		if !ok {
+			t.Fatalf("expected server selector after cancel, got %T", a.dialog)
+		}
+		if !strings.Contains(findLine(ansi.Strip(sel.View()), "Staging"), "▸") {
+			t.Fatalf("expected cursor preserved on Staging after cancel:\n%s", ansi.Strip(sel.View()))
+		}
+		loaded, err := config.LoadServerConfigs(a.ctx.ConfigDir)
+		if err != nil || len(loaded) != 2 {
+			t.Fatalf("expected both servers preserved after cancel, got %d, err=%v", len(loaded), err)
+		}
+	})
+
+	t.Run("deleting non-current server updates list, clamps cursor, and keeps active server", func(t *testing.T) {
+		servers := []context.ServerConfig{
+			{ID: "local", Name: "Local", JenkinsURL: "http://localhost:8080", Username: "admin", APIToken: "secret-local"},
+			{ID: "staging", Name: "Staging", JenkinsURL: "https://staging.example.com", Username: "ops", APIToken: "secret-staging"},
+		}
+		a := newDeleteTestApp(t, servers, "local")
+		_, _ = a.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+		_, _ = a.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+		_, delCmd := a.Update(tea.KeyPressMsg{Code: 'd', Text: "d"})
+		runAllCmds(t, a, delCmd)
+
+		_, confirmCmd := a.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
+		msgs := runAllCmds(t, a, confirmCmd)
+
+		if _, ok := a.dialog.(*serverselector.Dialog); !ok {
+			t.Fatalf("expected selector reopened after deleting non-current server, got %T", a.dialog)
+		}
+		if a.ctx.ServerConfig == nil || a.ctx.ServerConfig.ID != "local" || a.ctx.Config.LastServerID != "local" {
+			t.Fatalf("active server should remain local, got %+v, last=%q", a.ctx.ServerConfig, a.ctx.Config.LastServerID)
+		}
+		if len(a.ctx.Servers) != 1 || &a.ctx.Servers[0] != a.ctx.ServerConfig {
+			t.Fatalf("expected ServerConfig re-pointed into updated Servers slice")
+		}
+		plain := ansi.Strip(a.dialog.View())
+		if strings.Contains(plain, "Staging") || !strings.Contains(findLine(plain, "Local"), "▸") {
+			t.Fatalf("expected Staging removed and cursor clamped to Local:\n%s", plain)
+		}
+		if !containsDeletedToast(msgs, "Staging") {
+			t.Fatalf("expected delete confirmation toast in %#v", msgs)
+		}
+		loaded, err := config.LoadServerConfigs(a.ctx.ConfigDir)
+		if err != nil || len(loaded) != 1 || loaded[0].ID != "local" {
+			t.Fatalf("unexpected persisted servers: %+v, err=%v", loaded, err)
+		}
+	})
+
+	t.Run("deleting active server with remaining servers disconnects and reopens selector", func(t *testing.T) {
+		servers := []context.ServerConfig{
+			{ID: "local", Name: "Local", JenkinsURL: "http://localhost:8080", Username: "admin", APIToken: "secret-local"},
+			{ID: "staging", Name: "Staging", JenkinsURL: "https://staging.example.com", Username: "ops", APIToken: "secret-staging"},
+		}
+		a := newDeleteTestApp(t, servers, "local")
+		_, _ = a.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+		_, delCmd := a.Update(tea.KeyPressMsg{Code: 'd', Text: "d"})
+		runAllCmds(t, a, delCmd)
+
+		prompt := ansi.Strip(a.dialog.View())
+		if !strings.Contains(prompt, "active server") {
+			t.Fatalf("expected active-server warning in confirm prompt:\n%s", prompt)
+		}
+		_, confirmCmd := a.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
+		runAllCmds(t, a, confirmCmd)
+
+		if a.ctx.ServerConfig != nil || a.ctx.Jenkins != nil || a.ctx.RunStore != nil || !a.needsServerSelection {
+			t.Fatalf("expected active server state cleared after deletion, got cfg=%v jenkins=%v store=%v needs=%v", a.ctx.ServerConfig, a.ctx.Jenkins, a.ctx.RunStore, a.needsServerSelection)
+		}
+		cfg, err := config.LoadConfig(a.ctx.ConfigDir)
+		if err != nil || cfg.LastServerID != "" {
+			t.Fatalf("expected last_server_id cleared on disk, got %q, err=%v", cfg.LastServerID, err)
+		}
+		if _, ok := a.dialog.(*serverselector.Dialog); !ok {
+			t.Fatalf("expected server selector reopened, got %T", a.dialog)
+		}
+		plain := ansi.Strip(a.dialog.View())
+		if strings.Contains(plain, "Local") || !strings.Contains(plain, "Staging") || strings.Contains(plain, "current") {
+			t.Fatalf("expected only Staging without current badge:\n%s", plain)
+		}
+
+		// Dismissing the selector via ctrl+c switches safely to the remaining
+		// server instead of calling initJenkinsClient on a nil client.
+		closeCmd := a.handleCloseDialog(util.CloseDialogMsg{})
+		if closeCmd == nil || a.ctx.ServerConfig == nil || a.ctx.ServerConfig.ID != "staging" || a.ctx.Jenkins == nil {
+			t.Fatalf("dismissing selector after active delete did not switch to remaining server: server=%v jenkins=%v", a.ctx.ServerConfig, a.ctx.Jenkins)
+		}
+	})
+
+	t.Run("deleting last server clears config and opens first-run setup", func(t *testing.T) {
+		servers := []context.ServerConfig{
+			{ID: "only", Name: "Only", JenkinsURL: "http://localhost:8080", Username: "admin", APIToken: "secret-only"},
+		}
+		a := newDeleteTestApp(t, servers, "only")
+		_, _ = a.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+		_, delCmd := a.Update(tea.KeyPressMsg{Code: 'd', Text: "d"})
+		runAllCmds(t, a, delCmd)
+
+		prompt := ansi.Strip(a.dialog.View())
+		if !strings.Contains(prompt, "last configured server") {
+			t.Fatalf("expected last-server warning in confirm prompt:\n%s", prompt)
+		}
+		_, confirmCmd := a.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
+		runAllCmds(t, a, confirmCmd)
+
+		if len(a.ctx.Servers) != 0 || a.ctx.ServerConfig != nil || a.ctx.Jenkins != nil || a.ctx.RunStore != nil {
+			t.Fatalf("expected all server state cleared after deleting last server")
+		}
+		loaded, err := config.LoadServerConfigs(a.ctx.ConfigDir)
+		if err != nil || len(loaded) != 0 {
+			t.Fatalf("expected empty server.json, got %d, err=%v", len(loaded), err)
+		}
+		cfg, err := config.LoadConfig(a.ctx.ConfigDir)
+		if err != nil || cfg.LastServerID != "" {
+			t.Fatalf("expected last_server_id cleared, got %q, err=%v", cfg.LastServerID, err)
+		}
+		setupDlg, ok := a.dialog.(*serversetup.Dialog)
+		if !ok {
+			t.Fatalf("expected first-run server setup dialog, got %T", a.dialog)
+		}
+		cancelCmd := a.cancelServerSetup(serversetup.CancelMsg{Dialog: setupDlg})
+		if cancelCmd == nil {
+			t.Fatal("expected quit command when cancelling setup with 0 servers")
+		}
+		if _, ok := cancelCmd().(tea.QuitMsg); !ok {
+			t.Fatalf("expected tea.QuitMsg, got %T", cancelCmd())
+		}
+	})
+}
+
+func containsDeletedToast(msgs []tea.Msg, name string) bool {
+	for _, msg := range msgs {
+		if noti, ok := msg.(util.FooterNotiMsg); ok && strings.Contains(noti.Message, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func findLine(s, substr string) string {
+	for _, line := range strings.Split(s, "\n") {
+		if strings.Contains(line, substr) {
+			return line
+		}
+	}
+	return ""
 }

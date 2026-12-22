@@ -2,6 +2,7 @@ package dialogshell
 
 import (
 	"fmt"
+	"image/color"
 	"strings"
 	"testing"
 
@@ -191,8 +192,15 @@ func TestRenderFixedHeightPadsToExactHeight(t *testing.T) {
 }
 
 func TestOpaqueDialogSurfaceRestoresBackgroundAfterResets(t *testing.T) {
+	prevTheme := styles.GetCurrentThemeType()
 	styles.SwitchTheme(styles.Github)
 	theme := styles.GetTheme()
+	prevDialogBg := theme.DialogBackground
+	theme.DialogBackground = color.RGBA{R: 25, G: 29, B: 36, A: 255}
+	t.Cleanup(func() {
+		theme.DialogBackground = prevDialogBg
+		styles.SwitchTheme(prevTheme)
+	})
 	bgCode := strings.TrimPrefix(sgrBg(theme.DialogBackground), "\x1b[")
 
 	pill := lipgloss.NewStyle().
@@ -316,24 +324,33 @@ func TestCompositorOverlayCoversUnderlyingPage(t *testing.T) {
 	}
 }
 
-func TestTransparentSurfaceOmitsBackgroundSGR(t *testing.T) {
+func TestDefaultSurfaceUsesGeneralTransparentConfig(t *testing.T) {
 	prevTheme := styles.GetCurrentThemeType()
 	styles.SwitchTheme(styles.Github)
 	t.Cleanup(func() { styles.SwitchTheme(prevTheme) })
 	out := Render(Options{
-		Title:              "Command Palette",
-		Subtitle:           "3 items",
-		BottomRight:        "1-2/3",
-		Width:              50,
-		TransparentSurface: true,
-		FooterHints:        []Hint{{Key: "enter", Desc: "run"}, {Key: "esc", Desc: "cancel"}},
+		Title:       "Command Palette",
+		Subtitle:    "3 items",
+		BottomRight: "1-2/3",
+		Width:       50,
+		FooterHints: []Hint{{Key: "enter", Desc: "run"}, {Key: "esc", Desc: "cancel"}},
 	},
 		Section{Body: "> filter"},
 		Section{Body: "Search Jenkins\nMy Runs", FullWidth: true},
 	)
 
 	if strings.Contains(out, "[48;") || strings.Contains(out, ";48;") {
-		t.Fatalf("TransparentSurface painted a background SGR:\n%q", out)
+		t.Fatalf("default transparent dialog surface painted a background SGR:\n%q", out)
+	}
+	for name, sample := range map[string]string{
+		"Surface":     Surface().Render("text"),
+		"Muted":       Muted().Render("muted"),
+		"Divider":     Divider(20),
+		"FormatHints": FormatHints([]Hint{{Key: "esc", Desc: "close"}}, 30),
+	} {
+		if strings.Contains(sample, "[48;") || strings.Contains(sample, ";48;") {
+			t.Fatalf("%s painted a background SGR with default transparent config: %q", name, sample)
+		}
 	}
 	plain := ansi.Strip(out)
 	lines := strings.Split(plain, "\n")
@@ -379,5 +396,47 @@ func TestVerticalBreathingPaddingAndCompactShedding(t *testing.T) {
 	}
 	if got := len(strings.Split(tight, "\n")); got != MaxOverlayHeight(9) {
 		t.Fatalf("tight height = %d, want %d:\n%s", got, MaxOverlayHeight(9), tight)
+	}
+}
+
+func TestBodyHeightBudget(t *testing.T) {
+	cases := []struct {
+		name         string
+		windowHeight int
+		reservedRows int
+		hasFooter    bool
+		want         int
+	}{
+		{name: "unmeasured zero", windowHeight: 0, reservedRows: 2, hasFooter: true, want: 0},
+		{name: "unmeasured negative", windowHeight: -5, reservedRows: 0, hasFooter: false, want: 0},
+		// windowHeight=6 -> MaxOverlayHeight=3 -> maxInnerH=1
+		{name: "tiny maxInnerH=1", windowHeight: 6, reservedRows: 0, hasFooter: true, want: 1},
+		// windowHeight=7 -> MaxOverlayHeight=4 -> maxInnerH=2
+		{name: "compact maxInnerH=2", windowHeight: 7, reservedRows: 0, hasFooter: true, want: 2},
+		// windowHeight=8 -> MaxOverlayHeight=5 -> maxInnerH=3 (footer drops divider: reserved=1)
+		{name: "compact maxInnerH=3 footer", windowHeight: 8, reservedRows: 0, hasFooter: true, want: 2},
+		// windowHeight=9 -> MaxOverlayHeight=6 -> maxInnerH=4 (footer keeps divider: reserved=2)
+		{name: "compact maxInnerH=4 footer", windowHeight: 9, reservedRows: 0, hasFooter: true, want: 2},
+		// windowHeight=12 -> MaxOverlayHeight=9 -> maxInnerH=7 (remaining=5 < 6, no breathing pad)
+		{name: "just below breathing threshold", windowHeight: 12, reservedRows: 0, hasFooter: true, want: 5},
+		// windowHeight=13 -> MaxOverlayHeight=10 -> maxInnerH=8 (remaining=6 >= 6, reserve 2 breathing rows)
+		{name: "at breathing threshold", windowHeight: 13, reservedRows: 0, hasFooter: true, want: 4},
+		// command palette with input + divider (reserved=2) on windowHeight=11 (maxInnerH=6)
+		{name: "palette compact", windowHeight: 11, reservedRows: 2, hasFooter: true, want: 2},
+		// command palette with input + divider (reserved=2) on windowHeight=15 (maxInnerH=10, remaining=6)
+		{name: "palette breathing", windowHeight: 15, reservedRows: 2, hasFooter: true, want: 4},
+		// server setup without footer and with status section (reserved=3) on windowHeight=14 (maxInnerH=9)
+		{name: "no footer with reserved status", windowHeight: 14, reservedRows: 3, hasFooter: false, want: 4},
+		// negative reserved treated as 0
+		{name: "negative reserved clamped", windowHeight: 13, reservedRows: -3, hasFooter: true, want: 4},
+		// excessive reserved clamps to 1
+		{name: "reserved exceeds inner height", windowHeight: 10, reservedRows: 20, hasFooter: true, want: 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := BodyHeightBudget(tc.windowHeight, tc.reservedRows, tc.hasFooter); got != tc.want {
+				t.Fatalf("BodyHeightBudget(%d, %d, %v) = %d, want %d", tc.windowHeight, tc.reservedRows, tc.hasFooter, got, tc.want)
+			}
+		})
 	}
 }

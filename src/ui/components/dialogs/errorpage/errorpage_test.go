@@ -221,3 +221,39 @@ func TestErrorDialogCustomBindingWinsOverScrollKeys(t *testing.T) {
 		t.Fatal("expected CloseDialogMsg from configured 'j' binding")
 	}
 }
+
+func TestErrorDialogKeepsTransparentCanvas(t *testing.T) {
+	prevTheme := styles.GetCurrentThemeType()
+	styles.SwitchTheme(styles.Github)
+	t.Cleanup(func() { styles.SwitchTheme(prevTheme) })
+
+	conf := config.GetDefaultConfig().KeyMapConfig.Dialog.Error
+	cases := []struct {
+		name  string
+		model *Model
+	}{
+		{
+			name:  "plain error",
+			model: NewModel(errors.New("connection refused"), "Jenkins connection failed", 160, 45, conf),
+		},
+		{
+			name:  "html response warning",
+			model: NewModel(responseError{body: "<html>401</html>", truncated: true}, "Jenkins connection failed", 160, 45, conf),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			view := tc.model.View()
+			if strings.Contains(view, "[48;") || strings.Contains(view, ";48;") {
+				t.Fatalf("%s painted a background SGR instead of using the shared transparent canvas:\n%q", tc.name, view)
+			}
+		})
+	}
+
+	htmlModel := NewModel(responseError{body: "<html>401</html>"}, "Jenkins connection failed", 160, 45, conf)
+	_, _ = htmlModel.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
+	if view := htmlModel.View(); strings.Contains(view, "[48;") || strings.Contains(view, ";48;") {
+		t.Fatalf("copied HTML state painted a background SGR instead of staying transparent:\n%q", view)
+	}
+}

@@ -218,7 +218,7 @@ func paletteFromDefinition(definition colortheme.Definition) (palette, error) {
 		yellow:  warning,
 		grey:    mutedFG,
 
-		dialogBg:        mixColor(bg, brightFG, 0.05),
+		dialogBg:        nil,
 		highlightBg:     warning,
 		searchCurrentBg: mixColor(bg, warning, 0.45),
 		footerBg:        mixColor(bg, brightFG, 0.04),

@@ -70,6 +70,9 @@ func TestServerSelectorRendersInFramedDialogShell(t *testing.T) {
 	if !strings.Contains(plain, " · ") {
 		t.Fatalf("expected dialogshell footer hints:\n%s", plain)
 	}
+	if !strings.Contains(plain, "d delete") || !strings.Contains(plain, "ctrl+c close") {
+		t.Fatalf("expected delete and close hints in footer:\n%s", plain)
+	}
 	if strings.Contains(plain, "secret-local-token") || strings.Contains(plain, "secret-prod-token") {
 		t.Fatalf("server selector leaked API token:\n%s", plain)
 	}
@@ -219,6 +222,45 @@ func TestServerSelectorKeepsTransparentCanvasExceptSelectedRow(t *testing.T) {
 	empty := New(nil, 100, 30, conf)
 	if view := empty.View(); strings.Contains(view, "[48;") || strings.Contains(view, ";48;") {
 		t.Fatalf("empty server selector painted a background SGR instead of staying transparent:\n%q", view)
+	}
+}
+
+func TestServerSelectorDeleteActionAndCursorClamping(t *testing.T) {
+	conf := config.GetDefaultConfig().KeyMapConfig.Dialog.ServerSelector
+	conf.Delete = context.KeyBinding{"x"}
+	d := New(testServers(), 100, 30, conf)
+
+	// Help lists include delete.
+	if len(d.keys.ShortHelp()) < 4 || d.keys.ShortHelp()[3].Help().Desc != "delete" {
+		t.Fatalf("expected delete in ShortHelp, got %+v", d.keys.ShortHelp())
+	}
+	if len(d.keys.FullHelp()) == 0 || len(d.keys.FullHelp()[0]) != len(d.keys.ShortHelp()) {
+		t.Fatalf("expected FullHelp to include delete binding, got %+v", d.keys.FullHelp())
+	}
+
+	// SetCursor clamps out-of-bounds indices cleanly.
+	d.SetCursor(99)
+	if d.cursor != 1 {
+		t.Fatalf("cursor = %d, want clamped 1", d.cursor)
+	}
+	_, cmd := d.Update(tea.KeyPressMsg{Code: 'x'})
+	if cmd == nil {
+		t.Fatal("configured delete key not handled")
+	}
+	msg, ok := cmd().(DeleteMsg)
+	if !ok || msg.ID != "prod" || msg.Name != "Production EU" || msg.Cursor != 1 {
+		t.Fatalf("unexpected DeleteMsg: %+v", msg)
+	}
+
+	d.SetCursor(-5)
+	if d.cursor != 0 {
+		t.Fatalf("cursor = %d, want clamped 0", d.cursor)
+	}
+
+	// Deleting on an empty list is a no-op.
+	empty := New(nil, 100, 30, conf)
+	if _, emptyCmd := empty.Update(tea.KeyPressMsg{Code: 'x'}); emptyCmd != nil {
+		t.Fatal("delete on empty list should return nil cmd")
 	}
 }
 
