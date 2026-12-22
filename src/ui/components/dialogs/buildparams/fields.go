@@ -5,23 +5,26 @@ import (
 	"strings"
 
 	"github.com/atm1020/jenktui/src/context"
+	"github.com/atm1020/jenktui/src/ui/dialogshell"
+	"github.com/atm1020/jenktui/src/ui/styles"
 
-	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/log/v2"
 	"github.com/atm1020/gojenkins"
+	"github.com/charmbracelet/x/ansi"
 )
 
-// paramField abstracts over textinput and textarea.
+// paramField abstracts over textinput, textarea, and choice controls.
 type paramField interface {
 	Focus() tea.Cmd
 	Blur()
 	View() string
 	Value() string
 	SetValue(s string)
+	SetWidth(w int)
 	Update(msg tea.Msg) (paramField, tea.Cmd)
 }
 
@@ -35,11 +38,33 @@ func (f *textInputField) Blur()             { f.model.Blur() }
 func (f *textInputField) View() string      { return f.model.View() }
 func (f *textInputField) Value() string     { return f.model.Value() }
 func (f *textInputField) SetValue(s string) { f.model.SetValue(s) }
+func (f *textInputField) SetWidth(w int)    { f.model.SetWidth(max(1, w)) }
 
 func (f *textInputField) Update(msg tea.Msg) (paramField, tea.Cmd) {
 	var cmd tea.Cmd
 	f.model, cmd = f.model.Update(msg)
 	return f, cmd
+}
+
+func (f *textInputField) render(t *styles.Theme, focused bool, maxW int) string {
+	surface := dialogshell.Surface()
+	in := f.model
+	in.SetWidth(max(1, maxW-ansi.StringWidth(in.Prompt)-1))
+	st := in.Styles()
+	if focused {
+		st.Focused.Prompt = surface.Foreground(t.StageFocusedBorder).Bold(true)
+		st.Focused.Text = surface.Foreground(t.FgBase)
+		st.Focused.Placeholder = surface.Foreground(t.SubtleText)
+	} else {
+		st.Focused.Prompt = surface.Foreground(t.FaintBorder)
+		st.Focused.Text = surface.Foreground(t.SubtleText)
+		st.Focused.Placeholder = surface.Foreground(t.SubtleText)
+	}
+	st.Blurred.Prompt = surface.Foreground(t.FaintBorder)
+	st.Blurred.Text = surface.Foreground(t.FgBase)
+	st.Blurred.Placeholder = surface.Foreground(t.SubtleText)
+	in.SetStyles(st)
+	return ansi.Truncate(in.View(), maxW, "…")
 }
 
 // textAreaField wraps textarea.Model.
@@ -49,14 +74,50 @@ type textAreaField struct {
 
 func (f *textAreaField) Focus() tea.Cmd    { return f.model.Focus() }
 func (f *textAreaField) Blur()             { f.model.Blur() }
-func (f *textAreaField) View() string      { return "\n" + f.model.View() }
+func (f *textAreaField) View() string      { return f.model.View() }
 func (f *textAreaField) Value() string     { return f.model.Value() }
 func (f *textAreaField) SetValue(s string) { f.model.SetValue(s) }
+func (f *textAreaField) SetWidth(w int)    { f.model.SetWidth(max(1, w)) }
 
 func (f *textAreaField) Update(msg tea.Msg) (paramField, tea.Cmd) {
 	var cmd tea.Cmd
 	f.model, cmd = f.model.Update(msg)
 	return f, cmd
+}
+
+func (f *textAreaField) renderLines(t *styles.Theme, focused bool, maxW int) []string {
+	surface := dialogshell.Surface()
+	ta := f.model
+	ta.SetWidth(max(1, maxW))
+	st := ta.Styles()
+	st.Focused.Base = surface
+	st.Focused.Text = surface.Foreground(t.FgBase)
+	st.Focused.CursorLine = surface
+	st.Focused.CursorLineNumber = surface.Foreground(t.StageFocusedBorder)
+	st.Focused.LineNumber = surface.Foreground(t.SubtleText)
+	st.Focused.EndOfBuffer = surface.Foreground(t.FaintBorder)
+	st.Focused.Placeholder = surface.Foreground(t.SubtleText)
+	st.Focused.Prompt = surface.Foreground(t.StageFocusedBorder)
+	if !focused {
+		st.Focused.Prompt = surface.Foreground(t.FaintBorder)
+		st.Focused.CursorLineNumber = surface.Foreground(t.SubtleText)
+	}
+	st.Blurred.Base = surface
+	st.Blurred.Text = surface.Foreground(t.FgBase)
+	st.Blurred.CursorLine = surface
+	st.Blurred.CursorLineNumber = surface.Foreground(t.SubtleText)
+	st.Blurred.LineNumber = surface.Foreground(t.SubtleText)
+	st.Blurred.EndOfBuffer = surface.Foreground(t.FaintBorder)
+	st.Blurred.Placeholder = surface.Foreground(t.SubtleText)
+	st.Blurred.Prompt = surface.Foreground(t.FaintBorder)
+	ta.SetStyles(st)
+
+	rawLines := strings.Split(ta.View(), "\n")
+	out := make([]string, len(rawLines))
+	for i, line := range rawLines {
+		out[i] = ansi.Truncate(line, maxW, "…")
+	}
+	return out
 }
 
 // choiceField stores display labels separately from submitted values.
@@ -79,6 +140,7 @@ func newChoiceField(choices []gojenkins.Choice, multiple bool) *choiceField {
 
 func (f *choiceField) Focus() tea.Cmd { f.focused = true; return nil }
 func (f *choiceField) Blur()          { f.focused = false }
+func (f *choiceField) SetWidth(int)   {}
 func (f *choiceField) Value() string {
 	var values []string
 	for i, choice := range f.choices {
@@ -238,7 +300,7 @@ type BuildParamsDialog struct {
 	params           []*paramState
 	focused          int
 	keymap           KeyMap
-	help             help.Model
+	showFullHelp     bool
 	onBuild          func(params map[string]string) tea.Cmd
 	onCancel         tea.Cmd
 	jobName          string

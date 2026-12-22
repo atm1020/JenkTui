@@ -11,13 +11,16 @@ import (
 
 	"github.com/atm1020/jenktui/src/config"
 	appcontext "github.com/atm1020/jenktui/src/context"
+	"github.com/atm1020/jenktui/src/ui/dialogshell"
+	"github.com/atm1020/jenktui/src/ui/styles"
 	"github.com/atm1020/jenktui/src/ui/util"
 
-	"charm.land/bubbles/v2/list"
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"charm.land/log/v2"
 	"github.com/atm1020/gojenkins"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type fakeResolver struct {
@@ -176,17 +179,17 @@ func TestChoicePickerIsCompactAndShowsAllSmallListItems(t *testing.T) {
 	field := newChoiceField(choices("dev", "staging", "production"), false)
 	picker := newChoicePicker(0, "ENV", field, 60, 20, false, testKeyMap(nil))
 
-	if !picker.list.ShowPagination() || !picker.list.ShowStatusBar() {
-		t.Fatal("picker hides its pagination or item count")
+	plain := ansi.Strip(picker.View())
+	for _, want := range []string{"╭─ ENV", "3 choices", "dev", "staging", "production"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("compact picker missing %q:\n%s", want, plain)
+		}
 	}
-	if got := len(picker.list.VisibleItems()); got != 3 {
-		t.Fatalf("visible items = %d, want 3", got)
+	if len(picker.matches) != 3 {
+		t.Fatalf("visible matches = %d, want 3", len(picker.matches))
 	}
-	if got := picker.list.Paginator.TotalPages; got != 1 {
-		t.Fatalf("total pages = %d, want every item on one page", got)
-	}
-	if got := picker.list.Height(); got > 7 {
-		t.Fatalf("list height = %d, want a compact picker", got)
+	if got := lipgloss.Height(picker.View()); got > 10 {
+		t.Fatalf("picker height = %d, want a compact picker", got)
 	}
 }
 
@@ -198,27 +201,33 @@ func TestChoicePickerShowsCountAndPageForLongLists(t *testing.T) {
 	field := newChoiceField(choices(values...), false)
 	picker := newChoicePicker(0, "NODE", field, 60, 14, false, testKeyMap(nil))
 
-	if picker.list.Paginator.TotalPages < 2 {
-		t.Fatalf("total pages = %d, want more than one", picker.list.Paginator.TotalPages)
+	plain := ansi.Strip(picker.View())
+	if !strings.Contains(plain, "30 choices") {
+		t.Fatalf("picker missing total choice count:\n%s", plain)
 	}
-	if !picker.list.ShowPagination() || !picker.list.ShowStatusBar() {
-		t.Fatal("picker hides its page indicator or item count")
+	wantRange := fmt.Sprintf("1-%d/30", picker.rowLimit)
+	if !strings.Contains(plain, wantRange) {
+		t.Fatalf("picker missing scroll range %q:\n%s", wantRange, plain)
 	}
-	if got, page := len(picker.list.Items()), picker.list.Paginator.Page; got != 30 || page != 0 {
-		t.Fatalf("items = %d on page %d, want 30 starting on the first page", got, page)
+	if got, offset := len(picker.items), picker.scrollOffset; got != 30 || offset != 0 {
+		t.Fatalf("items = %d at offset %d, want 30 starting at 0", got, offset)
 	}
 }
 
 func TestPickerFilterMatchesLabelsBySubstring(t *testing.T) {
 	field := newChoiceField([]gojenkins.Choice{{Value: "prod-eu", Label: "EU Production"}, {Value: "stage", Label: "Staging"}}, false)
-	picker := newChoicePicker(0, "TARGET", field, 60, 20, false, testKeyMap(nil))
-	targets := []string{picker.list.Items()[0].FilterValue(), picker.list.Items()[1].FilterValue()}
+	picker := newChoicePicker(0, "TARGET", field, 60, 20, true, testKeyMap(nil))
 
-	if got := substringFilter("production", targets); len(got) != 1 || got[0].Index != 0 {
-		t.Fatalf("label filter result = %#v, want EU Production", got)
+	picker.filterInput.SetValue("production")
+	picker.recomputeMatches()
+	if len(picker.matches) != 1 || picker.matches[0] != 0 {
+		t.Fatalf("label filter matches = %#v, want [0] (EU Production)", picker.matches)
 	}
-	if got := substringFilter("prod-eu", targets); len(got) != 0 {
-		t.Fatalf("hidden value unexpectedly matched: %#v", got)
+
+	picker.filterInput.SetValue("prod-eu")
+	picker.recomputeMatches()
+	if len(picker.matches) != 0 {
+		t.Fatalf("hidden value unexpectedly matched: %#v", picker.matches)
 	}
 }
 
@@ -227,11 +236,11 @@ func TestFilterablePickerOpensWithFilterFocused(t *testing.T) {
 	focused := newChoicePicker(0, "ENV", field, 60, 20, true, testKeyMap(nil))
 	browsing := newChoicePicker(0, "ENV", field, 60, 20, false, testKeyMap(nil))
 
-	if focused.list.FilterState() != list.Filtering {
-		t.Fatalf("filterable state = %v, want filtering", focused.list.FilterState())
+	if !focused.filtering || !focused.showInput {
+		t.Fatalf("filterable picker state = (filtering=%v, showInput=%v), want true/true", focused.filtering, focused.showInput)
 	}
-	if browsing.list.FilterState() != list.Unfiltered {
-		t.Fatalf("ordinary state = %v, want unfiltered", browsing.list.FilterState())
+	if browsing.filtering || browsing.showInput {
+		t.Fatalf("ordinary picker state = (filtering=%v, showInput=%v), want false/false", browsing.filtering, browsing.showInput)
 	}
 }
 
@@ -243,7 +252,7 @@ func TestPickerSpaceAndEscapeRespectFilterPrecedence(t *testing.T) {
 	original := field.Value()
 
 	dialog.handlePickerKey(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
-	if got := dialog.picker.list.FilterValue(); got != " " {
+	if got := dialog.picker.filterValue(); got != " " {
 		t.Fatalf("filter value = %q, want a space", got)
 	}
 	if got := field.Value(); got != original {
@@ -254,7 +263,7 @@ func TestPickerSpaceAndEscapeRespectFilterPrecedence(t *testing.T) {
 	if dialog.picker == nil {
 		t.Fatal("first escape closed picker instead of clearing filter")
 	}
-	if got := dialog.picker.list.FilterValue(); got != "" {
+	if got := dialog.picker.filterValue(); got != "" {
 		t.Fatalf("filter value after escape = %q, want empty", got)
 	}
 	dialog.handlePickerKey(tea.KeyPressMsg{Code: tea.KeyEscape})
@@ -310,7 +319,7 @@ func TestPickerSelectionsSurviveFilterChange(t *testing.T) {
 	if got := field.Value(); got != "api,billing,db" {
 		t.Fatalf("value = %q, want api,billing,db", got)
 	}
-	if dialog.picker == nil || dialog.picker.list.IsFiltered() {
+	if dialog.picker == nil || dialog.picker.isFiltered() {
 		t.Fatal("escape should clear the filter and keep the picker open")
 	}
 }
@@ -669,13 +678,13 @@ func TestFilterableFormParameterOpensPickerFiltering(t *testing.T) {
 	}}})
 
 	dialog.handleOpenPicker()
-	if dialog.picker == nil || dialog.picker.list.FilterState() != list.Filtering {
+	if dialog.picker == nil || !dialog.picker.filtering {
 		t.Fatal("filterable DATACENTER did not open with the filter focused")
 	}
 	dialog.picker = nil
 	dialog.focusNext()
 	dialog.handleOpenPicker()
-	if dialog.picker == nil || dialog.picker.list.FilterState() != list.Unfiltered {
+	if dialog.picker == nil || dialog.picker.filtering {
 		t.Fatal("ENVIRONMENT opened filtering although it is not filterable")
 	}
 }
@@ -710,13 +719,13 @@ func TestPickerWhileFilteringUsesConfiguredKeys(t *testing.T) {
 	dialog := reboundPickerDialog(t, true)
 
 	dialog.handleKeyPress(tea.KeyPressMsg{Code: tea.KeyDown})
-	if got := dialog.picker.list.Index(); got != 0 {
+	if got := dialog.picker.cursor; got != 0 {
 		t.Fatalf("unbound down moved the cursor to %d", got)
 	}
 	dialog.handleKeyPress(tea.KeyPressMsg{Code: 'n', Mod: tea.ModCtrl})
 	dialog.handleKeyPress(tea.KeyPressMsg{Code: 'n', Mod: tea.ModCtrl})
 	dialog.handleKeyPress(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
-	if got := dialog.picker.list.Index(); got != 1 {
+	if got := dialog.picker.cursor; got != 1 {
 		t.Fatalf("cursor = %d, want 1 after ctrl+n, ctrl+n, ctrl+p", got)
 	}
 
@@ -757,15 +766,15 @@ func TestPickerPagingKeysComeFromConfig(t *testing.T) {
 	dialog.picker = newChoicePicker(0, "NODE", field, 60, 14, false, dialog.keymap)
 
 	dialog.handleKeyPress(tea.KeyPressMsg{Code: tea.KeyPgDown})
-	if got := dialog.picker.list.Paginator.Page; got != 0 {
-		t.Fatalf("unbound pgdown changed the page to %d", got)
+	if got := dialog.picker.cursor; got != 0 {
+		t.Fatalf("unbound pgdown moved cursor to %d", got)
 	}
 	dialog.handleKeyPress(tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl})
-	if got := dialog.picker.list.Paginator.Page; got != 1 {
-		t.Fatalf("page = %d after configured ctrl+f, want 1", got)
+	if got := dialog.picker.cursor; got != dialog.picker.rowLimit {
+		t.Fatalf("cursor = %d after configured ctrl+f, want %d", got, dialog.picker.rowLimit)
 	}
 	dialog.handleKeyPress(tea.KeyPressMsg{Code: tea.KeyEnd})
-	if got, last := dialog.picker.list.Index(), len(values)-1; got != last {
+	if got, last := dialog.picker.cursor, len(values)-1; got != last {
 		t.Fatalf("cursor = %d after default end, want %d", got, last)
 	}
 }
@@ -777,7 +786,7 @@ func TestPickerHintComesFromConfiguredBindings(t *testing.T) {
 		c.Close = appcontext.KeyBinding{"ctrl+q"}
 		c.Filter = appcontext.KeyBinding{"f"}
 	})
-	hint := pickerHint(true, keymap)
+	hint := ansi.Strip(dialogshell.FormatHints(pickerHints(true, keymap), 120))
 	for _, want := range []string{"x toggle", "ctrl+o select", "ctrl+q close", "f filter"} {
 		if !strings.Contains(hint, want) {
 			t.Errorf("hint %q lacks %q", hint, want)
@@ -788,7 +797,7 @@ func TestPickerHintComesFromConfiguredBindings(t *testing.T) {
 	}
 
 	unbound := testKeyMap(func(c *appcontext.BuildParamsDialogKeyMapConfig) { c.Filter = nil })
-	if hint := pickerHint(false, unbound); strings.Contains(hint, "filter") {
+	if hint := ansi.Strip(dialogshell.FormatHints(pickerHints(false, unbound), 120)); strings.Contains(hint, "filter") {
 		t.Errorf("hint %q offers a filter key that is not bound", hint)
 	}
 }
@@ -917,20 +926,154 @@ func choices(values ...string) []gojenkins.Choice {
 	return result
 }
 
-// updateUntilIdle feeds msg and every message its commands produce back into
-// the dialog, as the Bubble Tea runtime would. Bubbles' list filters through
-// a command, so filtered results only exist after this round trip.
+// updateUntilIdle feeds msg into the dialog. Filtering is synchronous on our
+// framed choice picker, so a single Update settles it.
 func updateUntilIdle(dialog *BuildParamsDialog, msg tea.Msg) {
-	queue := []tea.Msg{msg}
-	for len(queue) > 0 {
-		next := queue[0]
-		queue = queue[1:]
-		_, cmd := dialog.Update(next)
-		for _, produced := range executeCommands(cmd) {
-			if _, ok := produced.(list.FilterMatchesMsg); ok {
-				queue = append(queue, produced)
+	_, _ = dialog.Update(msg)
+}
+
+func TestBuildParamsFormRendersInFramedDialogShell(t *testing.T) {
+	defs := []gojenkins.ParameterDefinition{
+		{Name: "ENVIRONMENT", Type: classChoice, Choices: []string{"staging", "prod"}, Description: "Target deployment environment"},
+		{Name: "NOTIFY", Type: classBoolean, Description: "Post build status to chat"},
+		{Name: "RELEASE_NOTES", Type: classText, Description: "Multiline release changelog"},
+	}
+	d := testDialog(defs)
+	d.SetWindowHeight(36)
+
+	plain := ansi.Strip(d.View())
+	for _, want := range []string{
+		"╭─ Build demo",
+		"3 params",
+		"▸ ENVIRONMENT",
+		"choice",
+		"Target deployment environment",
+		"▾ staging",
+		"NOTIFY",
+		"bool",
+		"RELEASE_NOTES",
+		"text",
+		"ctrl+s build",
+	} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("framed build params form missing %q:\n%s", want, plain)
+		}
+	}
+
+	// Tab focuses NOTIFY and displays the configured Toggle key hint.
+	_, _ = d.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	moved := ansi.Strip(d.View())
+	if !strings.Contains(moved, "▸ NOTIFY") || !strings.Contains(moved, "to toggle") {
+		t.Fatalf("expected NOTIFY focus pointer and toggle hint:\n%s", moved)
+	}
+
+	// '?' toggles the pinned full-help section.
+	_, _ = d.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	expanded := ansi.Strip(d.View())
+	if !strings.Contains(expanded, "hide help") {
+		t.Fatalf("expected hide help hint when full help is expanded:\n%s", expanded)
+	}
+}
+
+func TestBuildParamsFormWindowsAndClampsAcrossNarrowAndShortViewports(t *testing.T) {
+	defs := make([]gojenkins.ParameterDefinition, 8)
+	for i := range defs {
+		defs[i] = gojenkins.ParameterDefinition{
+			Name:        fmt.Sprintf("PARAM_%02d", i+1),
+			Type:        "StringParameterDefinition",
+			Description: "Long description text that should wrap cleanly inside narrow modal frames.",
+		}
+	}
+	d := testDialog(defs)
+
+	for _, tc := range []struct {
+		width  int
+		height int
+	}{
+		{32, 14},
+		{48, 16},
+		{90, 18},
+	} {
+		_, _ = d.Update(tea.WindowSizeMsg{Width: tc.width, Height: tc.height})
+		w, h := d.Dimensions()
+		if w > tc.width || h > dialogshell.MaxOverlayHeight(tc.height) {
+			t.Fatalf("%dx%d: dimensions = %dx%d exceed bounds %dx%d",
+				tc.width, tc.height, w, h, tc.width, dialogshell.MaxOverlayHeight(tc.height))
+		}
+		plain := ansi.Strip(d.View())
+		lines := strings.Split(plain, "\n")
+		for i, line := range lines {
+			if got := ansi.StringWidth(line); got != w {
+				t.Fatalf("%dx%d: line %d width=%d, want %d:\n%s", tc.width, tc.height, i, got, w, plain)
 			}
 		}
+	}
+
+	// Move focus to last parameter and confirm windowing tracks focus.
+	_, _ = d.Update(tea.WindowSizeMsg{Width: 80, Height: 16})
+	for range 7 {
+		_, _ = d.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	}
+	plain := ansi.Strip(d.View())
+	if !strings.Contains(plain, "▸ PARAM_08") || !strings.Contains(plain, "/8") {
+		t.Fatalf("short viewport did not window to focused PARAM_08:\n%s", plain)
+	}
+}
+
+func TestNestedChoicePickerRendersInFramedShellAndResizes(t *testing.T) {
+	d := testDialog([]gojenkins.ParameterDefinition{
+		{Name: "ENV", Type: classChoice, Choices: []string{"dev", "staging", "prod"}},
+		{Name: "TAG", Type: "StringParameterDefinition"},
+	})
+	_, _ = d.Update(tea.WindowSizeMsg{Width: 90, Height: 24})
+	_, _ = d.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if d.picker == nil {
+		t.Fatal("enter did not open nested choice picker")
+	}
+
+	plain := ansi.Strip(d.View())
+	for _, want := range []string{"╭─ Build demo", "╭─ ENV", "3 choices", "▸ ✓ dev"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("composited nested picker missing %q:\n%s", want, plain)
+		}
+	}
+
+	// Resizing while picker is open keeps both form and picker within bounds.
+	_, _ = d.Update(tea.WindowSizeMsg{Width: 44, Height: 14})
+	w, h := d.Dimensions()
+	if w > 44 || h > dialogshell.MaxOverlayHeight(14) {
+		t.Fatalf("resized picker overlay %dx%d exceeds bounds 44x%d", w, h, dialogshell.MaxOverlayHeight(14))
+	}
+}
+
+func TestBuildParamsFormAndPickerKeepTransparentCanvas(t *testing.T) {
+	prevTheme := styles.GetCurrentThemeType()
+	styles.SwitchTheme(styles.Github)
+	t.Cleanup(func() { styles.SwitchTheme(prevTheme) })
+
+	// Form with string, password, textarea, and choice fields has zero background SGRs.
+	d := testDialog([]gojenkins.ParameterDefinition{
+		{Name: "APP", Type: "StringParameterDefinition"},
+		{Name: "SECRET", Type: classPassword},
+		{Name: "NOTES", Type: classText},
+		{Name: "ENV", Type: classChoice, Choices: []string{"dev", "staging", "prod"}},
+	})
+	d.SetWindowHeight(36)
+	if view := d.View(); strings.Contains(view, "[48;") || strings.Contains(view, ";48;") {
+		t.Fatalf("build params form painted background SGR instead of staying transparent:\n%q", view)
+	}
+
+	// Standalone nested choice picker paints background SGR only on the 1 cursor row.
+	field := d.params[3].field.(*choiceField)
+	picker := newChoicePicker(3, "ENV", field, 56, 16, false, d.keymap)
+	bgLines := 0
+	for _, line := range strings.Split(picker.View(), "\n") {
+		if strings.Contains(line, "[48;") || strings.Contains(line, ";48;") {
+			bgLines++
+		}
+	}
+	if bgLines != 1 {
+		t.Fatalf("expected only the 1 cursor row in choice picker to paint background SGR, got %d:\n%q", bgLines, picker.View())
 	}
 }
 
