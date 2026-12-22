@@ -15,7 +15,7 @@ import (
 
 const (
 	runsFileName         = "runs.db"
-	currentSchemaVersion = 1
+	currentSchemaVersion = 3
 )
 
 // Store manages run records persisted in a SQLite database at
@@ -35,7 +35,7 @@ func NewForServer(dataDir, serverID string) *Store {
 	path := filepath.Join(dataDir, runsFileName)
 	// _pragma applies to every connection the pool opens; a one-shot
 	// db.Exec("PRAGMA ...") would only affect the connection that ran it.
-	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_txlock=immediate", path)
+	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)&_txlock=immediate", path)
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		// sql.Open only validates the DSN; surface open errors lazily via
@@ -50,7 +50,13 @@ func NewForServer(dataDir, serverID string) *Store {
 	s := &Store{db: db, serverID: serverID}
 	if err := s.migrate(); err != nil {
 		s.openErr = err
+		return s
 	}
+	// WAL mode is stored in the file, so it is set only once the schema is
+	// accepted: a refused database keeps its exact contents. Another process
+	// opening the file can make the switch fail; the store works in any journal
+	// mode, and the next open tries again.
+	_, _ = db.ExecContext(context.Background(), `PRAGMA journal_mode=WAL`)
 	return s
 }
 
@@ -63,8 +69,10 @@ func (s *Store) Close() error {
 	return s.db.Close()
 }
 
-// migrate installs the current schema atomically. An empty schema_version table
-// is version 0; this unreleased schema has no historical migrations to retain.
+// migrate brings the database to the current schema in one transaction. An
+// empty schema_version table is version 0. Version 2 is not a step on the way:
+// v1.0.0-beta.3 to beta.5 used it for another layout. No release wrote version
+// 3 before this one, but development builds did, with other columns.
 func (s *Store) migrate() error {
 	ctx := context.Background()
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -82,15 +90,43 @@ func (s *Store) migrate() error {
 	if err != nil && err != sql.ErrNoRows {
 		return err
 	}
-	if version > currentSchemaVersion {
-		return fmt.Errorf("database schema version %d is newer than supported version %d", version, currentSchemaVersion)
-	}
-	if version == currentSchemaVersion {
+	switch version {
+	case 0, 1:
+		// The first beta's version 1 had only the runs table, so an existing
+		// version 1 database gets whichever tables it is missing too.
+	case 2:
+		return errBetaSchema(version)
+	case currentSchemaVersion:
+		var actorColumns int
+		if err := tx.QueryRowContext(ctx, `SELECT
+			(SELECT COUNT(*) FROM pragma_table_info('runs') WHERE name = 'actor') +
+			(SELECT COUNT(*) FROM pragma_table_info('trigger_intents') WHERE name = 'actor')`,
+		).Scan(&actorColumns); err != nil {
+			return err
+		}
+		if actorColumns != 2 {
+			return errBetaSchema(version)
+		}
 		return tx.Commit()
+	default:
+		return fmt.Errorf("database schema version %d is not supported; this JenkTui supports up to version %d", version, currentSchemaVersion)
 	}
 
-	stmts := []string{
-		`CREATE TABLE IF NOT EXISTS runs (
+	for _, q := range schemaUpgrade {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func errBetaSchema(version int) error {
+	return fmt.Errorf("%s uses beta schema version %d; move the file away to start a new history", runsFileName, version)
+}
+
+// schemaUpgrade turns an empty or version 1 database into version 3.
+var schemaUpgrade = []string{
+	`CREATE TABLE IF NOT EXISTS runs (
 			id          TEXT NOT NULL,
 			server_id   TEXT NOT NULL DEFAULT '',
 			job_name    TEXT NOT NULL,
@@ -103,10 +139,10 @@ func (s *Store) migrate() error {
 			created_at  INTEGER NOT NULL,
 			PRIMARY KEY (id, server_id)
 		)`,
-		`CREATE INDEX IF NOT EXISTS idx_runs_server_created ON runs(server_id, created_at DESC)`,
-		`CREATE INDEX IF NOT EXISTS idx_runs_job_url ON runs(server_id, job_url)`,
-		`CREATE INDEX IF NOT EXISTS idx_runs_status ON runs(server_id, status)`,
-		`CREATE TABLE IF NOT EXISTS favorites (
+	`CREATE INDEX IF NOT EXISTS idx_runs_server_created ON runs(server_id, created_at DESC)`,
+	`CREATE INDEX IF NOT EXISTS idx_runs_job_url ON runs(server_id, job_url)`,
+	`CREATE INDEX IF NOT EXISTS idx_runs_status ON runs(server_id, status)`,
+	`CREATE TABLE IF NOT EXISTS favorites (
 			url         TEXT NOT NULL,
 			server_id   TEXT NOT NULL DEFAULT '',
 			name        TEXT NOT NULL,
@@ -114,8 +150,8 @@ func (s *Store) migrate() error {
 			created_at  INTEGER NOT NULL,
 			PRIMARY KEY (url, server_id)
 		)`,
-		`CREATE INDEX IF NOT EXISTS idx_favorites_server_created ON favorites(server_id, created_at DESC)`,
-		`CREATE TABLE IF NOT EXISTS completion_outbox (
+	`CREATE INDEX IF NOT EXISTS idx_favorites_server_created ON favorites(server_id, created_at DESC)`,
+	`CREATE TABLE IF NOT EXISTS completion_outbox (
 			server_id    TEXT NOT NULL DEFAULT '',
 			job_url      TEXT NOT NULL,
 			build_id     TEXT NOT NULL,
@@ -129,8 +165,8 @@ func (s *Store) migrate() error {
 			delivered_at INTEGER,
 			PRIMARY KEY (server_id, job_url, build_id, kind)
 		)`,
-		`CREATE INDEX IF NOT EXISTS idx_completion_pending ON completion_outbox(server_id, delivered_at, created_at)`,
-		`CREATE TABLE IF NOT EXISTS trigger_intents (
+	`CREATE INDEX IF NOT EXISTS idx_completion_pending ON completion_outbox(server_id, delivered_at, created_at)`,
+	`CREATE TABLE IF NOT EXISTS trigger_intents (
 			intent_id       TEXT NOT NULL,
 			server_id       TEXT NOT NULL DEFAULT '',
 			job_url         TEXT NOT NULL,
@@ -144,17 +180,12 @@ func (s *Store) migrate() error {
 			resolved_at     INTEGER NOT NULL DEFAULT 0,
 			PRIMARY KEY (intent_id, server_id)
 		)`,
-		`CREATE INDEX IF NOT EXISTS idx_trigger_unresolved ON trigger_intents(server_id, state, expires_at)`,
-		`CREATE INDEX IF NOT EXISTS idx_trigger_job ON trigger_intents(server_id, job_url, state)`,
-		`DELETE FROM schema_version`,
-		`INSERT INTO schema_version (version) VALUES (1)`,
-	}
-	for _, q := range stmts {
-		if _, err := tx.ExecContext(ctx, q); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
+	`CREATE INDEX IF NOT EXISTS idx_trigger_unresolved ON trigger_intents(server_id, state, expires_at)`,
+	`CREATE INDEX IF NOT EXISTS idx_trigger_job ON trigger_intents(server_id, job_url, state)`,
+	`ALTER TABLE runs ADD COLUMN actor TEXT NOT NULL DEFAULT 'human'`,
+	`ALTER TABLE trigger_intents ADD COLUMN actor TEXT NOT NULL DEFAULT 'human'`,
+	`DELETE FROM schema_version`,
+	`INSERT INTO schema_version (version) VALUES (3)`,
 }
 
 // errIfBroken surfaces a deferred open/migrate error on first use.
@@ -176,18 +207,29 @@ func (s *Store) withServer(rec RunRecord) RunRecord {
 	return rec
 }
 
+// newRun completes a record for insertion and rejects an unknown actor.
+func (s *Store) newRun(rec RunRecord) (RunRecord, error) {
+	if rec.Actor == "" {
+		rec.Actor = ActorHuman
+	}
+	return s.withServer(rec), rec.Actor.Validate()
+}
+
 // AddRun adds a new run record to the store. Returns an error if a record
 // with the same (id, server_id) already exists.
 func (s *Store) AddRun(record RunRecord) error {
 	if err := s.errIfBroken(); err != nil {
 		return err
 	}
-	record = s.withServer(record)
-	_, err := s.db.ExecContext(context.Background(),
-		`INSERT INTO runs (id, server_id, job_name, job_url, build_id, status, start_time, end_time, duration, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	record, err := s.newRun(record)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(context.Background(),
+		`INSERT INTO runs (id, server_id, job_name, job_url, build_id, status, start_time, end_time, duration, created_at, actor)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		record.ID, record.ServerID, record.JobName, record.JobURL, record.BuildID,
-		record.Status, record.StartTime, record.EndTime, record.Duration, record.CreatedAt,
+		record.Status, record.StartTime, record.EndTime, record.Duration, record.CreatedAt, record.Actor,
 	)
 	return err
 }
@@ -198,13 +240,16 @@ func (s *Store) AddRunIfNotExists(record RunRecord) (bool, error) {
 	if err := s.errIfBroken(); err != nil {
 		return false, err
 	}
-	record = s.withServer(record)
+	record, err := s.newRun(record)
+	if err != nil {
+		return false, err
+	}
 	res, err := s.db.ExecContext(context.Background(),
-		`INSERT INTO runs (id, server_id, job_name, job_url, build_id, status, start_time, end_time, duration, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO runs (id, server_id, job_name, job_url, build_id, status, start_time, end_time, duration, created_at, actor)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id, server_id) DO NOTHING`,
 		record.ID, record.ServerID, record.JobName, record.JobURL, record.BuildID,
-		record.Status, record.StartTime, record.EndTime, record.Duration, record.CreatedAt,
+		record.Status, record.StartTime, record.EndTime, record.Duration, record.CreatedAt, record.Actor,
 	)
 	if err != nil {
 		return false, err
@@ -238,7 +283,7 @@ func (s *Store) UpdateRun(id string, status buildstatus.PipelineStatus, endTime 
 
 // UpdateRunFull updates a pending run with its real build ID and all fields.
 // If a row with newID already exists (poll persisted the real build first),
-// the stale pending row is deleted instead.
+// the stale pending row is deleted instead, after passing on its agent label.
 func (s *Store) UpdateRunFull(oldID string, newID string, buildID string, status buildstatus.PipelineStatus, startTime int64, endTime int64, duration int64) error {
 	if err := s.errIfBroken(); err != nil {
 		return err
@@ -259,6 +304,14 @@ func (s *Store) UpdateRunFull(oldID string, newID string, buildID string, status
 	if err != nil {
 		if isUniqueViolation(err) {
 			// Real row already exists: the pending row is stale, drop it.
+			if _, uerr := tx.ExecContext(context.Background(),
+				`UPDATE runs SET actor = 'agent' WHERE id = ?`+filter+`
+				 AND EXISTS (SELECT 1 FROM runs AS pending
+					WHERE pending.id = ? AND pending.server_id = runs.server_id AND pending.actor = 'agent')`,
+				append(s.appendServerArg([]any{newID}), oldID)...,
+			); uerr != nil {
+				return uerr
+			}
 			if _, derr := tx.ExecContext(context.Background(), `DELETE FROM runs WHERE id = ?`+filter, s.appendServerArg([]any{oldID})...); derr != nil {
 				return derr
 			}
@@ -294,7 +347,7 @@ func (s *Store) QueryRuns(q RunQuery) ([]RunRecord, error) {
 		return nil, err
 	}
 
-	query := `SELECT id, server_id, job_name, job_url, build_id, status, start_time, end_time, duration, created_at
+	query := `SELECT id, server_id, job_name, job_url, build_id, status, start_time, end_time, duration, created_at, actor
 		FROM runs WHERE 1=1`
 	var args []any
 
@@ -338,7 +391,7 @@ func (s *Store) GetInProgressRunsContext(ctx context.Context) ([]RunRecord, erro
 	if err := s.errIfBroken(); err != nil {
 		return nil, err
 	}
-	query := `SELECT id, server_id, job_name, job_url, build_id, status, start_time, end_time, duration, created_at
+	query := `SELECT id, server_id, job_name, job_url, build_id, status, start_time, end_time, duration, created_at, actor
 		FROM runs WHERE NOT (
 			UPPER(status) IN ('SUCCESS', 'FAILED', 'FAILURE', 'UNSTABLE', 'ABORTED')
 			OR (UPPER(status) = 'NOT_EXECUTED' AND end_time > 0)
@@ -361,7 +414,7 @@ func (s *Store) GetRunsByJobURL(jobURL string) (map[string]*RunRecord, error) {
 	if err := s.errIfBroken(); err != nil {
 		return nil, err
 	}
-	q := `SELECT id, server_id, job_name, job_url, build_id, status, start_time, end_time, duration, created_at
+	q := `SELECT id, server_id, job_name, job_url, build_id, status, start_time, end_time, duration, created_at, actor
 		 FROM runs WHERE job_url = ?`
 	args := []any{jobURL}
 	if w := s.serverWhere(); w != "" {
@@ -503,7 +556,7 @@ func scanRuns(rows *sql.Rows) ([]RunRecord, error) {
 	for rows.Next() {
 		var r RunRecord
 		if err := rows.Scan(&r.ID, &r.ServerID, &r.JobName, &r.JobURL, &r.BuildID,
-			&r.Status, &r.StartTime, &r.EndTime, &r.Duration, &r.CreatedAt); err != nil {
+			&r.Status, &r.StartTime, &r.EndTime, &r.Duration, &r.CreatedAt, &r.Actor); err != nil {
 			return nil, err
 		}
 		// Rows written before jobref.ToDisplayName learned to decode Jenkins'

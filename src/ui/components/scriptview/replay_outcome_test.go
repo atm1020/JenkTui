@@ -79,8 +79,8 @@ func TestReplaySendsScriptAndSavesQueuelessIntent(t *testing.T) {
 		t.Fatalf("unresolved intents = %#v, want one", intents)
 	}
 	saved := intents[0]
-	if saved.IntentID != triggered.IntentID || saved.State != store.TriggerAccepted || saved.QueueID != nil || saved.BaselineBuild != 42 {
-		t.Fatalf("saved intent = %#v, want accepted, no queue ID, baseline 42", saved)
+	if saved.IntentID != triggered.IntentID || saved.State != store.TriggerAccepted || saved.QueueID != nil || saved.BaselineBuild != 42 || saved.Actor != store.ActorHuman {
+		t.Fatalf("saved intent = %#v, want a human's, accepted, no queue ID, baseline 42", saved)
 	}
 }
 

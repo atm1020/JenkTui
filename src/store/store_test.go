@@ -93,7 +93,7 @@ func TestTriggerIntentPersistsPreparedAndAcceptedQueueReceiptAcrossRestart(t *te
 	dir := t.TempDir()
 	s := NewForServer(dir, "server-a")
 	intent := TriggerIntentRecord{
-		IntentID: "intent-1", JobURL: "http://jenkins/job/demo/", BaselineBuild: 41,
+		IntentID: "intent-1", Actor: ActorHuman, JobURL: "http://jenkins/job/demo/", BaselineBuild: 41,
 		State: TriggerPrepared, CreatedAt: 1000, ExpiresAt: 61000,
 	}
 	if err := s.TrackTriggerIntent(context.Background(), intent); err != nil {
@@ -134,8 +134,8 @@ func TestQueueReceiptsResolveConcurrentIntentsToIndependentExactRuns(t *testing.
 	s := newTestStore(t)
 	jobURL := "http://jenkins/job/demo/"
 	for _, intent := range []TriggerIntentRecord{
-		{IntentID: "intent-a", JobURL: jobURL, QueueID: QueueID(9001), State: TriggerAccepted, CreatedAt: 1000, ExpiresAt: 61000},
-		{IntentID: "intent-b", JobURL: jobURL, QueueID: QueueID(9002), State: TriggerAccepted, CreatedAt: 1001, ExpiresAt: 61000},
+		{IntentID: "intent-a", Actor: ActorHuman, JobURL: jobURL, QueueID: QueueID(9001), State: TriggerAccepted, CreatedAt: 1000, ExpiresAt: 61000},
+		{IntentID: "intent-b", Actor: ActorHuman, JobURL: jobURL, QueueID: QueueID(9002), State: TriggerAccepted, CreatedAt: 1001, ExpiresAt: 61000},
 	} {
 		if err := s.TrackTriggerIntent(context.Background(), intent); err != nil {
 			t.Fatal(err)
@@ -166,7 +166,7 @@ func TestQueueReceiptsResolveConcurrentIntentsToIndependentExactRuns(t *testing.
 func TestQueueLessReplayIntentStoresNullQueueID(t *testing.T) {
 	s := newTestStore(t)
 	if err := s.TrackTriggerIntent(context.Background(), TriggerIntentRecord{
-		IntentID: "replay-1", JobURL: "http://jenkins/job/demo/", BaselineBuild: 41,
+		IntentID: "replay-1", Actor: ActorHuman, JobURL: "http://jenkins/job/demo/", BaselineBuild: 41,
 		State: TriggerAccepted, CreatedAt: 1000, AcceptedAt: 1100, ExpiresAt: 61000,
 	}); err != nil {
 		t.Fatal(err)
@@ -193,7 +193,7 @@ func TestPreparedTriggerFallbackCorrelatesTerminalRunWithoutInventingCompletion(
 	s := newTestStore(t)
 	jobURL := "http://jenkins/job/demo/"
 	if err := s.TrackTriggerIntent(context.Background(), TriggerIntentRecord{
-		IntentID: "intent-1", JobURL: jobURL, BaselineBuild: 41,
+		IntentID: "intent-1", Actor: ActorHuman, JobURL: jobURL, BaselineBuild: 41,
 		State: TriggerPrepared, CreatedAt: 1000, ExpiresAt: 61000,
 	}); err != nil {
 		t.Fatal(err)
@@ -226,7 +226,7 @@ func TestTriggerFallbackRejectsRunThatPredatesIntent(t *testing.T) {
 	jobURL := "http://jenkins/job/demo/"
 	createdAt := int64(1_000_000)
 	if err := s.TrackTriggerIntent(context.Background(), TriggerIntentRecord{
-		IntentID: "intent-1", JobURL: jobURL, BaselineBuild: 41,
+		IntentID: "intent-1", Actor: ActorHuman, JobURL: jobURL, BaselineBuild: 41,
 		State: TriggerPrepared, CreatedAt: createdAt, ExpiresAt: createdAt + 60_000,
 	}); err != nil {
 		t.Fatal(err)
@@ -255,8 +255,8 @@ func TestQueueLessReplayBurstShowsNewBuildsInQueryRuns(t *testing.T) {
 	s := newTestStore(t)
 	jobURL := "http://jenkins/job/DevTeam/job/Frontend/job/mobile-app/"
 	for i, intent := range []TriggerIntentRecord{
-		{IntentID: "replay-1", JobURL: jobURL, BaselineBuild: 206, State: TriggerAccepted, CreatedAt: 1000, AcceptedAt: 1100, ExpiresAt: 61000},
-		{IntentID: "replay-2", JobURL: jobURL, BaselineBuild: 207, State: TriggerAccepted, CreatedAt: 1200, AcceptedAt: 1300, ExpiresAt: 61000},
+		{IntentID: "replay-1", Actor: ActorHuman, JobURL: jobURL, BaselineBuild: 206, State: TriggerAccepted, CreatedAt: 1000, AcceptedAt: 1100, ExpiresAt: 61000},
+		{IntentID: "replay-2", Actor: ActorHuman, JobURL: jobURL, BaselineBuild: 207, State: TriggerAccepted, CreatedAt: 1200, AcceptedAt: 1300, ExpiresAt: 61000},
 	} {
 		if err := s.TrackTriggerIntent(context.Background(), intent); err != nil {
 			t.Fatalf("track replay %d: %v", i+1, err)
@@ -292,8 +292,8 @@ func TestTriggerFallbackClaimsOneBuildAndLeavesLeftoverIntent(t *testing.T) {
 	s := newTestStore(t)
 	jobURL := "http://jenkins/job/demo/"
 	for _, intent := range []TriggerIntentRecord{
-		{IntentID: "intent-a", JobURL: jobURL, BaselineBuild: 41, State: TriggerPrepared, CreatedAt: 1000, ExpiresAt: 61000},
-		{IntentID: "intent-b", JobURL: jobURL, BaselineBuild: 41, State: TriggerPrepared, CreatedAt: 1100, ExpiresAt: 61000},
+		{IntentID: "intent-a", Actor: ActorHuman, JobURL: jobURL, BaselineBuild: 41, State: TriggerPrepared, CreatedAt: 1000, ExpiresAt: 61000},
+		{IntentID: "intent-b", Actor: ActorHuman, JobURL: jobURL, BaselineBuild: 41, State: TriggerPrepared, CreatedAt: 1100, ExpiresAt: 61000},
 	} {
 		if err := s.TrackTriggerIntent(context.Background(), intent); err != nil {
 			t.Fatal(err)
@@ -824,8 +824,8 @@ func TestNew_ConfiguresSingleConnectionAndMigratesSchema(t *testing.T) {
 	if err := s.db.QueryRowContext(t.Context(), `SELECT version FROM schema_version`).Scan(&version); err != nil {
 		t.Fatalf("read schema version: %v", err)
 	}
-	if version != 1 {
-		t.Errorf("schema version = %d, want 1", version)
+	if version != 3 {
+		t.Errorf("schema version = %d, want 3", version)
 	}
 }
 
@@ -1005,8 +1005,8 @@ func TestMigrate_CurrentSchemaIsIdempotent(t *testing.T) {
 	if err := s2.db.QueryRowContext(t.Context(), `SELECT version FROM schema_version`).Scan(&version); err != nil {
 		t.Fatalf("read schema version: %v", err)
 	}
-	if version != 1 {
-		t.Errorf("schema version = %d, want 1", version)
+	if version != 3 {
+		t.Errorf("schema version = %d, want 3", version)
 	}
 	if _, err := s2.GetAllFavorites(); err != nil {
 		t.Errorf("GetAllFavorites after reopen: %v", err)

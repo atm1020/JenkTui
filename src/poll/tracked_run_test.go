@@ -19,6 +19,7 @@ func TestQueueLessCorrelationCreatesBackgroundExactRunDemand(t *testing.T) {
 	jobURL := "http://jenkins/job/demo/"
 	intent := TriggerIntent{
 		IntentID:      "replay-1",
+		Actor:         store.ActorHuman,
 		JobURL:        jobURL,
 		State:         TriggerPrepared,
 		CreatedAt:     time.Now(),

@@ -167,8 +167,8 @@ func TestTriggerSendsParametersAndSavesQueueID(t *testing.T) {
 		t.Fatalf("unresolved intents = %#v, want one", intents)
 	}
 	saved := intents[0]
-	if saved.IntentID != triggered.IntentID || saved.State != store.TriggerAccepted || saved.QueueID == nil || *saved.QueueID != 123 {
-		t.Fatalf("saved intent = %#v, want accepted queue 123", saved)
+	if saved.IntentID != triggered.IntentID || saved.State != store.TriggerAccepted || saved.QueueID == nil || *saved.QueueID != 123 || saved.Actor != store.ActorHuman {
+		t.Fatalf("saved intent = %#v, want a human's accepted queue 123", saved)
 	}
 }
 
