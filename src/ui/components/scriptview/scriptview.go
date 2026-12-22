@@ -12,13 +12,12 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/atm1020/jenktui/src/context"
 	"github.com/atm1020/jenktui/src/jobref"
-	"github.com/atm1020/jenktui/src/poll"
 	"github.com/atm1020/jenktui/src/ui/animation"
 	"github.com/atm1020/jenktui/src/ui/block"
+	"github.com/atm1020/jenktui/src/ui/buildaction"
 	"github.com/atm1020/jenktui/src/ui/highlight"
 	"github.com/atm1020/jenktui/src/ui/styles"
 	"github.com/atm1020/jenktui/src/ui/util"
@@ -499,48 +498,13 @@ func (m *Model) cancelInFlightRequest() {
 }
 
 func (m *Model) runScript() tea.Cmd {
-	return func() tea.Msg {
-		if m.needsJobMeta {
-			return util.ErrorMsg{
-				Error: errors.New("job metadata is unavailable"),
-				Title: "Failed to prepare replay tracking",
-			}
-		}
-		params := map[string]string{}
-		params["mainScript"] = m.content
-		// Replay gets a deadline but is deliberately not tied to CleanUp:
-		// cancelling after Jenkins accepts it could prevent intent persistence.
-		ctx, cancel := m.ctx.RequestContext()
-		defer cancel()
-		jobURL := m.job.GetDetails().URL
-		intent, err := poll.NewTriggerIntent(jobURL, poll.KnownBuildBaseline(m.job), time.Now())
-		if err != nil {
-			return util.ErrorMsg{Error: err, Title: "Failed to prepare replay tracking"}
-		}
-		res := false
-		if m.ctx.PollManager != nil {
-			_, err = poll.CoordinateTrigger(ctx, m.ctx.PollManager, intent, func(invokeCtx c.Context) (int64, error) {
-				ok, replayErr := m.pipelineRun.Replay(invokeCtx, params)
-				res = ok
-				if replayErr == nil && !ok {
-					replayErr = fmt.Errorf("failed to invoke script job")
-				}
-				return 0, replayErr
-			})
-		} else {
-			res, err = m.pipelineRun.Replay(ctx, params)
-		}
-		if err != nil {
-			return util.ErrorMsg{Error: err, Title: "Failed to invoke script job"}
-		}
-		if !res {
-			return util.ErrorMsg{Error: fmt.Errorf("failed to invoke script job"), Title: "Failed to invoke script job"}
-		}
-
-		return util.RunTriggeredMsg{
-			Job: m.job, IntentID: intent.IntentID, Tracked: m.ctx.PollManager != nil,
-		}
+	if m.needsJobMeta {
+		return util.CmdHandler(util.ErrorMsg{
+			Error: errors.New("job metadata is unavailable"),
+			Title: "Failed to prepare replay tracking",
+		})
 	}
+	return buildaction.Replay(m.ctx, m.job, m.pipelineRun, m.content)
 }
 
 func (m *Model) writeScriptAndEdit() (*exec.Cmd, string, error) {

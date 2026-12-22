@@ -1,0 +1,180 @@
+// Package core holds the Jenkins operations shared by JenkTui's front ends. It
+// returns plain values and errors; dialogs, messages, and wording belong to the
+// caller, as does the deadline on every context passed in.
+package core
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/atm1020/jenktui/src/jobref"
+	"github.com/atm1020/jenktui/src/poll"
+
+	"github.com/atm1020/gojenkins"
+)
+
+var (
+	ErrNoClient      = errors.New("jenkins client is not available")
+	ErrNoJob         = errors.New("job is not available")
+	ErrBuildFinished = errors.New("build has already finished")
+	ErrStopRefused   = errors.New("build was not stopped")
+	ErrNoRun         = errors.New("build is not available")
+)
+
+// Step names the part of an operation that failed, so each front end can word
+// the failure itself.
+type Step int
+
+const (
+	StepPrepareTrigger Step = iota + 1
+	StepTrigger
+	StepPrepareReplay
+	StepReplay
+	StepParseBuildID
+	StepGetBuild
+	StepStopBuild
+)
+
+// StepError reports the failure of one step. Its message is the cause's own.
+type StepError struct {
+	Step Step
+	Err  error
+}
+
+func (e *StepError) Error() string { return e.Err.Error() }
+func (e *StepError) Unwrap() error { return e.Err }
+
+// Tracker durably records trigger intents. *poll.Manager implements it.
+type Tracker interface {
+	Track(ctx context.Context, intent poll.TriggerIntent) error
+}
+
+// TriggerResult identifies an accepted trigger. QueueID is the Jenkins queue
+// item the build will start from, or 0 when Jenkins does not report one.
+type TriggerResult struct {
+	IntentID string
+	QueueID  int64
+}
+
+// Service runs operations against one Jenkins server. It is cheap to create;
+// build a new one rather than keeping it across a server switch.
+type Service struct {
+	jenkins *gojenkins.Jenkins
+	tracker Tracker
+}
+
+// New creates a Service. ResolveJob needs jenkins and Trigger needs tracker;
+// pass an untyped nil for one that is unavailable.
+func New(jenkins *gojenkins.Jenkins, tracker Tracker) *Service {
+	return &Service{jenkins: jenkins, tracker: tracker}
+}
+
+// ResolveJob loads the job a URL names.
+func (s *Service) ResolveJob(ctx context.Context, jobURL string) (*gojenkins.Job, error) {
+	if s.jenkins == nil {
+		return nil, ErrNoClient
+	}
+	id, parentIDs := jobref.ToIDAndParents(jobURL)
+	return s.jenkins.GetJob(ctx, id, parentIDs...)
+}
+
+// Trigger starts a build. The intent is persisted before Jenkins is called so a
+// queue receipt is never lost. If saving that receipt fails, the result still
+// carries the queue ID next to the error, because the build is already queued.
+func (s *Service) Trigger(ctx context.Context, job *gojenkins.Job, params map[string]string) (TriggerResult, error) {
+	if job == nil {
+		return TriggerResult{}, ErrNoJob
+	}
+	values := make(map[string]string, len(params)+1)
+	for name, value := range params {
+		values[name] = value
+	}
+	values["delay"] = "0sec"
+
+	intent, err := poll.NewTriggerIntent(job.GetDetails().URL, poll.KnownBuildBaseline(job), time.Now())
+	if err != nil {
+		return TriggerResult{}, &StepError{Step: StepPrepareTrigger, Err: err}
+	}
+	queueID, err := poll.CoordinateTrigger(ctx, s.tracker, intent, func(ctx context.Context) (int64, error) {
+		id, err := job.InvokeSimple(ctx, values)
+		if err != nil {
+			return 0, err
+		}
+		if id <= 0 {
+			return 0, errors.New("jenkins accepted the build trigger without returning a valid queue ID")
+		}
+		return id, nil
+	})
+	result := TriggerResult{IntentID: intent.IntentID, QueueID: queueID}
+	if err != nil {
+		return result, &StepError{Step: StepTrigger, Err: err}
+	}
+	return result, nil
+}
+
+// Replay reruns a pipeline build with script as its main script. Jenkins reports
+// no queue ID for a replay, so the run is found later by job's build baseline.
+// Without a tracker the replay still runs, but nothing follows it.
+func (s *Service) Replay(ctx context.Context, job *gojenkins.Job, run *gojenkins.PipelineRun, script string) (TriggerResult, error) {
+	if job == nil {
+		return TriggerResult{}, ErrNoJob
+	}
+	if run == nil {
+		return TriggerResult{}, ErrNoRun
+	}
+	invoke := func(ctx context.Context) (int64, error) {
+		accepted, err := run.Replay(ctx, map[string]string{"mainScript": script})
+		if err == nil && !accepted {
+			err = errors.New("jenkins did not accept the replay")
+		}
+		return 0, err
+	}
+
+	intent, err := poll.NewTriggerIntent(job.GetDetails().URL, poll.KnownBuildBaseline(job), time.Now())
+	if err != nil {
+		return TriggerResult{}, &StepError{Step: StepPrepareReplay, Err: err}
+	}
+	if s.tracker == nil {
+		_, err = invoke(ctx)
+	} else {
+		_, err = poll.CoordinateTrigger(ctx, s.tracker, intent, invoke)
+	}
+	result := TriggerResult{IntentID: intent.IntentID}
+	if err != nil {
+		return result, &StepError{Step: StepReplay, Err: err}
+	}
+	return result, nil
+}
+
+// Abort stops a running build. It returns ErrBuildFinished when there is
+// nothing left to stop and ErrStopRefused when Jenkins declines.
+func (s *Service) Abort(ctx context.Context, job *gojenkins.Job, buildID string) error {
+	if job == nil {
+		return ErrNoJob
+	}
+	number, err := strconv.ParseInt(buildID, 10, 64)
+	if err != nil {
+		return &StepError{Step: StepParseBuildID, Err: err}
+	}
+	build, err := job.GetBuild(ctx, number)
+	if err != nil {
+		return &StepError{Step: StepGetBuild, Err: err}
+	}
+	if !build.Raw.Building {
+		return ErrBuildFinished
+	}
+	// gojenkins' Build.Stop polls the build again and reports success without
+	// stopping anything when that poll fails, so post the stop directly.
+	response, err := job.Jenkins.Requester.Post(ctx, build.Base+"/stop", nil, nil, nil)
+	if err != nil {
+		return &StepError{Step: StepStopBuild, Err: err}
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusOK {
+		return ErrStopRefused
+	}
+	return nil
+}

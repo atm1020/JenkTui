@@ -6,15 +6,11 @@
 package buildaction
 
 import (
-	cc "context"
 	"errors"
 	"fmt"
 	"sync/atomic"
-	"time"
 
 	"github.com/atm1020/jenktui/src/context"
-	"github.com/atm1020/jenktui/src/jobref"
-	"github.com/atm1020/jenktui/src/poll"
 	"github.com/atm1020/jenktui/src/store"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/buildparams"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/confirm"
@@ -188,60 +184,17 @@ func Trigger(ctx *context.ProgramContext, job *gojenkins.Job, params map[string]
 				Title: "Failed to trigger build",
 			}
 		}
-		if job == nil {
-			return util.ErrorMsg{
-				Error: errors.New("job is not available"),
-				Title: "Failed to trigger build",
-			}
-		}
 		// Trigger work gets a deadline but is deliberately not tied to CleanUp:
 		// cancelling after Jenkins accepts it could prevent intent persistence.
 		requestCtx, cancel := ctx.RequestContext()
 		defer cancel()
 
-		if params == nil {
-			params = make(map[string]string)
-		}
-		params["delay"] = "0sec"
-
-		jobURL := job.GetDetails().URL
-		intent, err := poll.NewTriggerIntent(jobURL, poll.KnownBuildBaseline(job), time.Now())
+		result, err := coreService(ctx).Trigger(requestCtx, job, params)
 		if err != nil {
-			return util.ErrorMsg{Error: err, Title: "Failed to prepare build tracking"}
+			return coreError(err, "Failed to trigger build")
 		}
-		invoke := func(invokeCtx cc.Context) (int64, error) {
-			queueID, invokeErr := job.InvokeSimple(invokeCtx, params)
-			if invokeErr != nil {
-				return 0, invokeErr
-			}
-			if queueID <= 0 {
-				return 0, errors.New("jenkins accepted the build trigger without returning a valid queue ID")
-			}
-			return queueID, nil
-		}
-
-		queueID, err := poll.CoordinateTrigger(requestCtx, ctx.PollManager, intent, invoke)
-		if err != nil {
-			return util.ErrorMsg{
-				Error: err,
-				Title: "Failed to trigger build",
-			}
-		}
-
 		return util.RunTriggeredMsg{
-			Job: job, IntentID: intent.IntentID, QueueID: store.QueueID(queueID), Tracked: true,
+			Job: job, IntentID: result.IntentID, QueueID: store.QueueID(result.QueueID), Tracked: true,
 		}
 	}
-}
-
-// resolveJob loads the job a URL names. Views that store only identifiers
-// (My Runs rows) need the live job before they can act on it.
-func resolveJob(ctx *context.ProgramContext, jobURL string) (*gojenkins.Job, error) {
-	if ctx == nil || ctx.Jenkins == nil {
-		return nil, errors.New("jenkins client is not available")
-	}
-	requestCtx, cancel := ctx.RequestContext()
-	defer cancel()
-	id, parentIDs := jobref.ToIDAndParents(jobURL)
-	return ctx.Jenkins.GetJob(requestCtx, id, parentIDs...)
 }

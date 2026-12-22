@@ -189,3 +189,20 @@ func TestConfirmAbortWarnsForFinishedBuild(t *testing.T) {
 		t.Fatal("finished build reached the Jenkins stop endpoint")
 	}
 }
+
+// A build can finish between the confirmation and the stop, which is not a
+// successful cancellation.
+func TestAbortWarnsWhenBuildFinishedMeanwhile(t *testing.T) {
+	server, stopped := abortServer(t, false, http.StatusOK)
+	ctx, job := abortContext(server)
+
+	msg := Abort(ctx, job, "42")()
+
+	noti, ok := msg.(util.FooterNotiMsg)
+	if !ok || noti.Type != util.NotiWarning || noti.Message != "Build #42 has already finished" {
+		t.Fatalf("abort result = %#v, want an already finished warning", msg)
+	}
+	if *stopped {
+		t.Fatal("abort posted a stop for a finished build")
+	}
+}

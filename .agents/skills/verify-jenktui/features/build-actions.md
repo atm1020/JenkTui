@@ -165,11 +165,29 @@ Steps:
   - Proof: Jenkins `…/<new>/api/json?tree=result` returns `ABORTED`, and
     `$J db RUN "select build_id,status from runs where job_name like '%long-running%'"`
     returns `<new> ABORTED`.
+- **Cancel from the build page.** Start another long-running-scan build as
+  above and select it, then:
+  - Run `$J keys RUN Enter && $J wait RUN 'Build #<new>' && $J wait RUN 'Started by:'`.
+  - Run `$J keys RUN x && $J wait RUN 'Are you sure you want to cancel build #<new>'`.
+  - Run `$J keys RUN y && $J crumb RUN 'cancelled successfully' 10`, then repeat
+    the Jenkins and `runs` proof above.
+- **Cancel from My Runs.**
+  - Run `$J keys RUN m && $J crumb RUN 'My Runs'`, and with a long-running-scan
+    row selected run `$J keys RUN C-b && $J wait RUN 'Are you sure you want to trigger' 15`,
+    then `$J keys RUN y && $J crumb RUN 'Build triggered' 10`.
+  - The selection stays on the older, finished row. Run
+    `$J keys RUN x && $J crumb RUN 'has already finished' 5`: no dialog opens.
+  - Run `$J keys RUN k && $J wait RUN '▸ .*#<new>'`, then
+    `$J keys RUN x && $J wait RUN 'Are you sure you want to cancel build #<new>'`.
+  - Run `$J keys RUN y && $J crumb RUN 'cancelled successfully' 10`, then
+    `$J wait RUN '#<new> .*Aborted'` and repeat the proof above.
 
 Verified 2026-10-03 (`dist/verify/proof-pages/`): deploy-service #13
 `ENVIRONMENT=verify-env` SUCCESS, a byte-identical artifact download,
 artifact-generator #27 replayed from #26, and long-running-scan #113
 ABORTED. Re-verified 2026-12-21 (`dist/verify/maint-main/`).
+Cancel from the build page (#119) and My Runs (#120) verified 2026-12-22
+(`dist/verify/abort-entry/`).
 
 ## Gotchas
 
