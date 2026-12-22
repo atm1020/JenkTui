@@ -15,6 +15,7 @@ import (
 	"github.com/atm1020/jenktui/src/store"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/buildparams"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/confirm"
+	"github.com/atm1020/jenktui/src/ui/dialogshell"
 	"github.com/atm1020/jenktui/src/ui/styles"
 	"github.com/atm1020/jenktui/src/ui/util"
 
@@ -310,7 +311,7 @@ func TestTriggerConfirmationStaysNarrowerThanTheSharedDialogWidth(t *testing.T) 
 		if shared := styles.DialogWidth(windowWidth); got >= shared {
 			t.Errorf("window %d: confirmation is %d wide, as wide as the shared %d", windowWidth, got, shared)
 		}
-		frame := styles.GetTheme().S().DialogBorder.GetHorizontalFrameSize()
+		frame := dialogshell.HorizontalFrame
 		if want := lipgloss.Width("Are you sure you want to trigger a new build for post-fail?") + frame; got != want {
 			t.Errorf("window %d: width = %d, want the question plus frame (%d)", windowWidth, got, want)
 		}

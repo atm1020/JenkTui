@@ -11,7 +11,6 @@ import (
 	colortheme "github.com/atm1020/jenktui/src/theme"
 
 	"charm.land/bubbles/v2/help"
-	"charm.land/bubbles/v2/list"
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/lipgloss/v2"
 )
@@ -152,15 +151,6 @@ type RawIcon struct {
 	Folder string
 }
 
-type ListDelegateStyles struct {
-	NormalTitle   lipgloss.Style
-	NormalDesc    lipgloss.Style
-	SelectedTitle lipgloss.Style
-	SelectedDesc  lipgloss.Style
-	Icon          lipgloss.Style
-	Metadata      lipgloss.Style
-}
-
 type StageBoxStyles struct {
 	Base        lipgloss.Style // Common base for all boxes
 	Pending     lipgloss.Style
@@ -204,11 +194,9 @@ type FooterStyles struct {
 type Styles struct {
 	Base         lipgloss.Style
 	SelectedBase lipgloss.Style
-	BaseList     lipgloss.Style
 
 	SelectedBorder lipgloss.Style
 	DefaultBorder  lipgloss.Style
-	DialogBorder   lipgloss.Style
 
 	Title        lipgloss.Style
 	Subtitle     lipgloss.Style
@@ -216,7 +204,6 @@ type Styles struct {
 	TextSelected lipgloss.Style
 	Muted        lipgloss.Style
 	Subtle       lipgloss.Style
-	List         list.Styles
 	Footer       lipgloss.Style
 
 	Success lipgloss.Style
@@ -247,8 +234,6 @@ type Styles struct {
 	// LogPipeline dims the "[Pipeline]" scaffolding lines Jenkins interleaves
 	// with build output, so the output itself reads first.
 	LogPipeline lipgloss.Style
-
-	ListDelegate ListDelegateStyles
 
 	// Stage box styles
 	StageBox StageBoxStyles
@@ -302,13 +287,6 @@ func (t *Theme) buildStyles() *Styles {
 		selectedBorderColor = t.Border
 	}
 
-	dialogBorder := base.Border(lipgloss.RoundedBorder()).
-		BorderForeground(t.Primary).
-		Padding(1, 2)
-	if t.DialogBackground != nil {
-		dialogBorder = dialogBorder.Background(t.DialogBackground)
-	}
-
 	return &Styles{
 		Base: base,
 
@@ -316,11 +294,8 @@ func (t *Theme) buildStyles() *Styles {
 
 		SelectedBorder: baseBorder.BorderForeground(selectedBorderColor),
 		DefaultBorder:  baseBorder.BorderForeground(t.Border),
-		DialogBorder:   dialogBorder,
 
-		// BaseList: base,
-		BaseList: base.Border(lipgloss.RoundedBorder()).Padding(1, 1),
-		Title:    base.Bold(true).Foreground(t.FgBase),
+		Title: base.Bold(true).Foreground(t.FgBase),
 
 		Subtitle: base.Foreground(t.Secondary).Bold(true),
 
@@ -369,11 +344,6 @@ func (t *Theme) buildStyles() *Styles {
 
 		LogDefault:  base.Foreground(t.FgBase),
 		LogPipeline: base.Foreground(t.Grey),
-
-		ListDelegate: ListDelegateStyles{
-			NormalTitle: base.Foreground(t.FgBase).PaddingLeft(2),
-			NormalDesc:  base.Foreground(t.Secondary).PaddingLeft(2),
-		},
 
 		// Stage box styles. The status signal is the border + text color; the
 		// fills stayed transparent (the old fills were canvas-tinted BgBase
