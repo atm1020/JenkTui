@@ -51,6 +51,7 @@ linters:
           files:
             - "**/src/**"
             - "**/main.go"
+            - "**/cmd/**"
             - "!**/dev/**"
             - "!$test"
           deny:
@@ -70,6 +71,33 @@ linters:
               desc: core/backend packages must not depend on Bubbles UI components
             - pkg: charm.land/lipgloss/v2
               desc: core/backend packages must not depend on Lip Gloss styling
+        core-boundaries:
+          files:
+            - "**/src/core/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/atm1020/jenktui/src/cli
+              desc: core must not depend on the CLI front end
+            - pkg: github.com/atm1020/jenktui/src/context
+              desc: core must not depend on ProgramContext; it mixes server config with keybindings and view state
+        cli-boundaries:
+          files:
+            - "**/src/cli/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/atm1020/gojenkins
+              desc: the CLI must reach Jenkins through src/core
+            - pkg: github.com/atm1020/jenktui/src/store
+              desc: the CLI must read and write runs through src/core
+            - pkg: github.com/atm1020/jenktui/src/poll
+              desc: the CLI must wait on builds through src/core
+        ui-no-cli:
+          files:
+            - "**/src/ui/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/atm1020/jenktui/src/cli
+              desc: the TUI and CLI are separate front ends; share code through src/core
         store-boundaries:
           list-mode: strict
           files:
@@ -155,6 +183,9 @@ linters:
     forbidigo:
       analyze-types: true
       forbid:
+        - pattern: '^gojenkins\.(Job\.(InvokeSimple|GetBuild)|Build\.Stop|Jenkins\.GetJob|PipelineRun\.Replay)$'
+          pkg: '^github\.com/atm1020/gojenkins$'
+          msg: "build actions must reach Jenkins through src/core"
         - pattern: '^poll\.Manager\.Results$'
           pkg: '^github\.com/atm1020/jenktui/src/poll$'
           msg: "poll.Manager.Results() has one intended consumer: the app shell (src/ui)"
@@ -173,6 +204,10 @@ linters:
         linters:
           - noctx
       - path: '_test\.go$'
+        linters:
+          - forbidigo
+      - path-except: '(^|/)src/ui/(buildaction|components/scriptview)/'
+        text: 'build actions must reach Jenkins'
         linters:
           - forbidigo
       - path: '(^|/)src/ui/[^/]+\.go$'
