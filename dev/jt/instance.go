@@ -225,11 +225,7 @@ func (in *instance) up(ctx context.Context, _ []string) error {
 	}
 
 	// tmux runs the argv directly (no shell), so paths need no quoting.
-	appCmd := []string{"env", "HOME=" + in.home, "TERM=xterm-256color", "COLORTERM=truecolor"}
-	if in.cfg.development {
-		appCmd = append(appCmd, "DEVELOPMENT=1")
-	}
-	appCmd = append(appCmd, in.bin)
+	appCmd := in.appCommand()
 	args := []string{
 		"-f", tmuxConf, "new-session", "-d", "-s", "jt",
 		"-x", fmt.Sprint(in.cfg.cols), "-y", fmt.Sprint(in.cfg.rows),
@@ -291,6 +287,7 @@ func (in *instance) doctor(ctx context.Context, _ []string) error {
 	logData, err := os.ReadFile(in.logPath())
 	check(err == nil && len(logData) > 0, "app log written under isolated HOME")
 	check(!regexp.MustCompile(`panic|fatal error`).Match(logData), "no panic in jenktui.log")
+	check(!hasRouterBug(logData), "no router bug in jenktui.log")
 	if len(logData) > 0 {
 		// The router logs every bounded-history eviction at ERRO.
 		info("%d ERRO lines in jenktui.log (router evictions are normal; read others with: jt log %s 200)",
@@ -386,6 +383,21 @@ func backupDB(ctx context.Context, src, dst string) error {
 	defer db.Close()
 	_, err = db.ExecContext(ctx, "VACUUM INTO ?", dst)
 	return err
+}
+
+func (in *instance) appCommand() []string {
+	cmd := []string{"env", "HOME=" + in.home, "TERM=xterm-256color", "COLORTERM=truecolor"}
+	if in.cfg.development {
+		cmd = append(cmd, "DEVELOPMENT=1")
+	}
+	if in.cfg.editor != "" {
+		cmd = append(cmd, "EDITOR="+in.cfg.editor)
+	}
+	return append(cmd, in.bin)
+}
+
+func hasRouterBug(logData []byte) bool {
+	return bytes.Contains(logData, []byte("router bug:"))
 }
 
 func orNone(value string) string {

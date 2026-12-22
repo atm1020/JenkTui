@@ -129,9 +129,8 @@ func (m *GlobalSearchDialogCmp) Update(msg tea.Msg) (util.JenkTuiDialogModel, te
 
 type dialogLayout struct {
 	outerW, outerH    int
-	innerW, innerH    int
+	innerW            int
 	padX, contentW    int
-	resultsH          int
 	showInputDivider  bool
 	showBottomDivider bool
 	helpLines         []string
@@ -162,11 +161,11 @@ func (m *GlobalSearchDialogCmp) View() string {
 		padLine(m.searchInputModel.View()),
 	}
 	if layout.showInputDivider {
-		parts = append(parts, m.focusDivider(layout.innerW, searchLineColor))
+		parts = append(parts, focusDivider(layout.innerW, searchLineColor))
 	}
 	parts = append(parts, m.searchResultModel.View())
 	if layout.showBottomDivider {
-		parts = append(parts, m.focusDivider(layout.innerW, resultLineColor))
+		parts = append(parts, focusDivider(layout.innerW, resultLineColor))
 	}
 	for _, line := range layout.helpLines {
 		parts = append(parts, padLine(line))
@@ -175,7 +174,7 @@ func (m *GlobalSearchDialogCmp) View() string {
 	if layout.showLegacyNotice {
 		notice := fmt.Sprintf("Legacy search enabled (server version < %s)", newGlobalSearchReleasedServerVersion)
 		parts = append(parts,
-			m.focusDivider(layout.innerW, t.FaintBorder),
+			focusDivider(layout.innerW, t.FaintBorder),
 			padLine(base.Foreground(t.Warning).Italic(true).Render(ansi.Truncate(notice, layout.contentW, "…"))),
 		)
 	}
@@ -249,17 +248,13 @@ func (m *GlobalSearchDialogCmp) showLegacyNotice() bool {
 	return m.isLegacySearch && !m.favoritesScope
 }
 
-func (m *GlobalSearchDialogCmp) outerWidth() int {
-	return dialogshell.Width(m.appWidth)
-}
-
 func (m *GlobalSearchDialogCmp) outerHeight() int {
 	if m.appHeight <= 0 {
 		return defaultDialogHeight
 	}
 	maxH := dialogshell.MaxOverlayHeight(m.appHeight)
 	preferred := max(dialogshell.Height(m.appHeight)+6, m.appHeight*2/3)
-	clamped := clampInt(preferred, minDialogHeight, maxDialogHeight)
+	clamped := min(max(minDialogHeight, preferred), maxDialogHeight)
 	return min(maxH, clamped)
 }
 
@@ -268,14 +263,14 @@ func (m *GlobalSearchDialogCmp) syncLayout() {
 }
 
 func (m *GlobalSearchDialogCmp) computeLayout() dialogLayout {
-	outerW := m.outerWidth()
+	outerW := dialogshell.Width(m.appWidth)
 	outerH := m.outerHeight()
 	m.wWidth = outerW
 	m.wHeight = outerH
 
 	innerW := dialogshell.InnerWidth(outerW)
 	innerH := max(1, outerH-dialogshell.VerticalFrame)
-	padX := min(dialogshell.HorizontalPadding, max(0, (innerW-1)/2))
+	padX := dialogshell.EffectivePadX(innerW)
 	contentW := max(1, innerW-padX*2)
 
 	m.searchInputModel.SetWidth(max(4, contentW-ansi.StringWidth(queryInputPrompt)))
@@ -332,10 +327,8 @@ func (m *GlobalSearchDialogCmp) computeLayout() dialogLayout {
 		outerW:            outerW,
 		outerH:            outerH,
 		innerW:            innerW,
-		innerH:            innerH,
 		padX:              padX,
 		contentW:          contentW,
-		resultsH:          resultsH,
 		showInputDivider:  showInputDivider,
 		showBottomDivider: showBottomDivider,
 		helpLines:         helpLines,
@@ -371,7 +364,7 @@ func (m *GlobalSearchDialogCmp) renderHelp(contentW int) string {
 	return out
 }
 
-func (m *GlobalSearchDialogCmp) focusDivider(width int, lineColor color.Color) string {
+func focusDivider(width int, lineColor color.Color) string {
 	if width <= 0 {
 		return ""
 	}
@@ -440,7 +433,7 @@ func (m *GlobalSearchDialogCmp) startSearch() tea.Cmd {
 		return nil
 	}
 	m.searchResultModel.setItems(nil)
-	return tea.Batch(m.searchResultModel.handleFetchResults(), m.fetchGlobalSearchResults(query))
+	return tea.Batch(m.searchResultModel.startLoading("Searching..."), m.fetchGlobalSearchResults(query))
 }
 
 func (m *GlobalSearchDialogCmp) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {

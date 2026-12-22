@@ -69,6 +69,9 @@ Options:
   timestamp cycling uses `key_map.log_viewer.cycle_timestamps`). If you set
   `JT_CONFIG_JSON`, also set `"notification":{"desktop_enabled":false}` unless
   you really want a desktop popup.
+- `JT_EDITOR` passes `EDITOR=<cmd>` into the isolated tmux pane so Replay `e`
+  edit can be driven with a non-interactive script instead of an interactive
+  editor.
 - `JT_SECOND_SERVER=1` adds a second server (`local-b`, "Local B", same
   Jenkins) so the server selector has something to switch to.
 - `JT_JENKINS_URL=http://127.0.0.1:8081` with `task jenkins:2479` and
@@ -97,9 +100,9 @@ It checks that:
 - the app process is alive (`pane_dead=0`)
 - the pane is running **this RUN's binary** (`/proc/<pid>/exe`)
 - the isolated HOME and its log exist
-- `jenktui.log` has no `panic` (it also prints the `ERRO` count as info: the
-  router logs every history eviction at `ERRO`, so `ERRO` lines alone are
-  normal)
+- `jenktui.log` has no `panic` and no `router bug:` lines (`doctor` fails on
+  `router bug:` even though it still prints the plain `ERRO` count as info,
+  since ordinary bounded-history evictions log at `ERRO`)
 - Jenkins auth works
 - the seed job `DevTeam/Frontend/mobile-app` exists
 

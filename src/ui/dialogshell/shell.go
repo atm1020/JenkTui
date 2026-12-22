@@ -111,15 +111,9 @@ func ClampWidth(naturalOuterWidth, windowWidth int) int {
 	return max(MinWidth, styles.ClampDialogWidth(naturalOuterWidth, windowWidth))
 }
 
-// ClampHeight fits a content-driven dialog's natural outer height into the
-// shared modal bounds for windowHeight.
-func ClampHeight(naturalOuterHeight, windowHeight int) int {
-	return max(3, styles.ClampDialogHeight(naturalOuterHeight, windowHeight))
-}
-
 // InnerWidth returns the cell width between the left and right frame borders.
 func InnerWidth(outerWidth int) int {
-	return max(1, max(MinWidth, outerWidth)-2)
+	return max(MinWidth, outerWidth) - 2
 }
 
 // EffectivePadX returns the horizontal cell inset applied to padded sections
@@ -135,7 +129,95 @@ func EffectivePadX(innerW int) int {
 
 // ContentWidth returns the cell width available inside a padded section.
 func ContentWidth(outerWidth int) int {
-	return max(1, max(MinWidth, outerWidth)-HorizontalFrame)
+	return max(1, outerWidth-HorizontalFrame)
+}
+
+// RowLayout holds the derived width metrics for dialogs that render FullWidth
+// list rows aligned with padded sections.
+type RowLayout struct {
+	OuterW   int
+	InnerW   int
+	PadX     int
+	ContentW int
+}
+
+// NewRowLayout computes row layout metrics for outerW.
+func NewRowLayout(outerW int) RowLayout {
+	innerW := InnerWidth(outerW)
+	padX := EffectivePadX(innerW)
+	return RowLayout{
+		OuterW:   outerW,
+		InnerW:   innerW,
+		PadX:     padX,
+		ContentW: max(1, innerW-padX*2),
+	}
+}
+
+// PadRow pads a styled row body to the full interior width using base.
+func (l RowLayout) PadRow(body string, base lipgloss.Style) string {
+	left := base.Render(strings.Repeat(" ", l.PadX))
+	rightW := max(0, l.InnerW-l.PadX-ansi.StringWidth(body))
+	return left + body + base.Render(strings.Repeat(" ", rightW))
+}
+
+// ClampScroll clamps cursor and viewport scroll offset for a list of count
+// items with at most limit visible rows.
+func ClampScroll(cursor, offset, count, limit int) (int, int) {
+	if count == 0 {
+		return 0, 0
+	}
+	limit = max(1, limit)
+	cursor = min(max(0, cursor), count-1)
+	if cursor < offset {
+		offset = cursor
+	}
+	if cursor >= offset+limit {
+		offset = cursor - limit + 1
+	}
+	maxOffset := max(0, count-limit)
+	offset = min(max(0, offset), maxOffset)
+	return cursor, offset
+}
+
+// ApplyScrollKey updates a vertical scroll offset for common scroll navigation
+// keys (j/k/arrows, pgup/pgdown, home/g, end/G).
+func ApplyScrollKey(offset, maxOff, page int, keyStr string) int {
+	if maxOff <= 0 {
+		return offset
+	}
+	switch keyStr {
+	case "down", "j":
+		return min(maxOff, offset+1)
+	case "up", "k":
+		return max(0, offset-1)
+	case "pgdown":
+		return min(maxOff, offset+page)
+	case "pgup":
+		return max(0, offset-page)
+	case "home", "g":
+		return 0
+	case "end", "G":
+		return maxOff
+	default:
+		return offset
+	}
+}
+
+// InputListBudget computes whether a filter input and its divider fit inside an
+// overlay dialog for windowHeight, along with the visible list row limit.
+func InputListBudget(windowHeight, total int) (showInput, showDivider bool, rowLimit int) {
+	if windowHeight <= 0 {
+		return true, true, max(1, total)
+	}
+	maxInnerH := max(1, MaxOverlayHeight(windowHeight)-VerticalFrame)
+	switch {
+	case maxInnerH >= 5:
+		return true, true, BodyHeightBudget(windowHeight, 2, true)
+	case maxInnerH >= 2:
+		return true, false, 1
+	default:
+		return false, false, 1
+	}
 }
 
 // MaxOverlayHeight returns the maximum outer height that fits inside an overlay
@@ -314,9 +396,6 @@ func Render(opts Options, sections ...Section) string {
 	accent := opts.AccentColor
 	if accent == nil {
 		accent = t.StageFocusedBorder
-		if accent == nil {
-			accent = t.Primary
-		}
 	}
 
 	outerW := resolveOuterWidth(opts, sections)
@@ -463,7 +542,7 @@ func clampAndPadSections(blocks []sectionBlock, footerLine string, padX, innerW,
 	// Pass 2: reserve space for pinned sections first, then footer hints, then
 	// distribute remaining rows to unpinned sections with explicit overflow
 	// indicators when content is clipped.
-	pinnedOnly := filterBlocks(trimmed, true)
+	pinnedOnly := pinnedBlocks(trimmed)
 	pinnedRows := flattenBlocks(pinnedOnly, true)
 	pinnedDividers := true
 	if len(pinnedRows) > maxInnerH {
@@ -572,10 +651,10 @@ func flattenBlocks(blocks []sectionBlock, includeDividers bool) []bodyRow {
 	return out
 }
 
-func filterBlocks(blocks []sectionBlock, pinned bool) []sectionBlock {
+func pinnedBlocks(blocks []sectionBlock) []sectionBlock {
 	var out []sectionBlock
 	for _, b := range blocks {
-		if b.pinned == pinned && len(b.rows) > 0 {
+		if b.pinned && len(b.rows) > 0 {
 			out = append(out, b)
 		}
 	}
@@ -753,17 +832,7 @@ func renderTopBorder(
 				r = ansi.Truncate(r, max(0, maxRight-2), "…")
 			}
 			if ansi.StringWidth(r) > 0 {
-				var styledR string
-				if strings.Contains(r, "\x1b[") {
-					if surfaceSeq == "" && bgSeq == "" {
-						styledR = r
-					} else {
-						painted, _ := injectSurfaceBg(r, surfaceSeq, bgSeq)
-						styledR = surfaceSeq + painted + "\x1b[m"
-					}
-				} else {
-					styledR = noteStyle.Render(r)
-				}
+				styledR := styleBorderLabel(r, noteStyle, surfaceSeq, bgSeq)
 				rightPart = space + styledR + space
 				rightW = ansi.StringWidth(rightPart)
 			}
@@ -824,17 +893,7 @@ func renderBottomBorder(
 	if ansi.StringWidth(r) == 0 {
 		return borderStyle.Render("╰" + strings.Repeat("─", innerW) + "╯")
 	}
-	var styledR string
-	if strings.Contains(r, "\x1b[") {
-		if surfaceSeq == "" && bgSeq == "" {
-			styledR = r
-		} else {
-			painted, _ := injectSurfaceBg(r, surfaceSeq, bgSeq)
-			styledR = surfaceSeq + painted + "\x1b[m"
-		}
-	} else {
-		styledR = noteStyle.Render(r)
-	}
+	styledR := styleBorderLabel(r, noteStyle, surfaceSeq, bgSeq)
 	rightPart := space + styledR + space
 	lead := innerW - ansi.StringWidth(rightPart) - 1
 	if lead < 1 {
@@ -845,6 +904,17 @@ func renderBottomBorder(
 	b.WriteString(rightPart)
 	b.WriteString(borderStyle.Render("─╯"))
 	return b.String()
+}
+
+func styleBorderLabel(label string, noteStyle lipgloss.Style, surfaceSeq, bgSeq string) string {
+	if !strings.Contains(label, "\x1b[") {
+		return noteStyle.Render(label)
+	}
+	if surfaceSeq == "" && bgSeq == "" {
+		return label
+	}
+	painted, _ := injectSurfaceBg(label, surfaceSeq, bgSeq)
+	return surfaceSeq + painted + "\x1b[m"
 }
 
 // paintLine fits text to innerW with padX cells of left/right inset while
@@ -950,49 +1020,28 @@ func classifySGR(params string) sgrEffect {
 	needsBg := false
 	onlyResets := true
 
-	rest := params
-	for {
+	for rest := params; ; {
 		tok, after, hasMore := strings.Cut(rest, ";")
 		code, ok := parseSGRCode(tok)
-		if !ok {
+		switch {
+		case !ok:
 			onlyResets = false
-		} else {
-			switch {
-			case code == 0:
-				needsBg = true
-			case code == 49:
-				needsBg = true
-				onlyResets = false
-			case (code >= 40 && code <= 47) || (code >= 100 && code <= 107):
+		case code == 0:
+			needsBg = true
+		case code == 49:
+			needsBg = true
+			onlyResets = false
+		case (code >= 40 && code <= 47) || (code >= 100 && code <= 107):
+			needsBg = false
+			onlyResets = false
+		case code == 38 || code == 48 || code == 58:
+			onlyResets = false
+			if code == 48 {
 				needsBg = false
-				onlyResets = false
-			case code == 38 || code == 48 || code == 58:
-				onlyResets = false
-				if code == 48 {
-					needsBg = false
-				}
-				// Skip extended color arguments: 2;r;g;b (4) or 5;n (2).
-				if hasMore {
-					modeTok, afterMode, moreAfterMode := strings.Cut(after, ";")
-					skip := 0
-					switch modeTok {
-					case "2":
-						skip = 3
-					case "5":
-						skip = 1
-					}
-					after = afterMode
-					hasMore = moreAfterMode
-					for range skip {
-						if !hasMore {
-							break
-						}
-						_, after, hasMore = strings.Cut(after, ";")
-					}
-				}
-			default:
-				onlyResets = false
 			}
+			after, hasMore = skipExtendedColorParams(after, hasMore)
+		default:
+			onlyResets = false
 		}
 		if !hasMore {
 			break
@@ -1007,6 +1056,28 @@ func classifySGR(params string) sgrEffect {
 		return sgrRestoreBg
 	}
 	return sgrNone
+}
+
+// skipExtendedColorParams consumes extended color arguments: 2;r;g;b or 5;n.
+func skipExtendedColorParams(after string, hasMore bool) (string, bool) {
+	if !hasMore {
+		return after, false
+	}
+	modeTok, rest, more := strings.Cut(after, ";")
+	skip := 0
+	switch modeTok {
+	case "2":
+		skip = 3
+	case "5":
+		skip = 1
+	}
+	for range skip {
+		if !more {
+			break
+		}
+		_, rest, more = strings.Cut(rest, ";")
+	}
+	return rest, more
 }
 
 func parseSGRCode(tok string) (int, bool) {
@@ -1024,55 +1095,29 @@ func parseSGRCode(tok string) (int, bool) {
 	return n, true
 }
 
-func sgrBg(c color.Color) string {
-	if c == nil {
-		return ""
-	}
+func appendSGRRGB(dst []byte, prefix string, c color.Color) []byte {
 	rgba := color.RGBAModel.Convert(c).(color.RGBA)
+	dst = append(dst, prefix...)
+	dst = strconv.AppendInt(dst, int64(rgba.R), 10)
+	dst = append(dst, ';')
+	dst = strconv.AppendInt(dst, int64(rgba.G), 10)
+	dst = append(dst, ';')
+	return strconv.AppendInt(dst, int64(rgba.B), 10)
+}
+
+func sgrBg(c color.Color) string {
 	var buf [24]byte
-	out := append(buf[:0], "\x1b[48;2;"...)
-	out = strconv.AppendInt(out, int64(rgba.R), 10)
-	out = append(out, ';')
-	out = strconv.AppendInt(out, int64(rgba.G), 10)
-	out = append(out, ';')
-	out = strconv.AppendInt(out, int64(rgba.B), 10)
-	out = append(out, 'm')
-	return string(out)
+	return string(append(appendSGRRGB(buf[:0], "\x1b[48;2;", c), 'm'))
 }
 
 func sgrSurface(fg, bg color.Color) string {
 	if fg == nil {
 		return sgrBg(bg)
 	}
-	if bg == nil {
-		rgba := color.RGBAModel.Convert(fg).(color.RGBA)
-		var buf [24]byte
-		out := append(buf[:0], "\x1b[38;2;"...)
-		out = strconv.AppendInt(out, int64(rgba.R), 10)
-		out = append(out, ';')
-		out = strconv.AppendInt(out, int64(rgba.G), 10)
-		out = append(out, ';')
-		out = strconv.AppendInt(out, int64(rgba.B), 10)
-		out = append(out, 'm')
-		return string(out)
-	}
-	f := color.RGBAModel.Convert(fg).(color.RGBA)
-	b := color.RGBAModel.Convert(bg).(color.RGBA)
 	var buf [44]byte
-	out := append(buf[:0], "\x1b[38;2;"...)
-	out = strconv.AppendInt(out, int64(f.R), 10)
-	out = append(out, ';')
-	out = strconv.AppendInt(out, int64(f.G), 10)
-	out = append(out, ';')
-	out = strconv.AppendInt(out, int64(f.B), 10)
-	out = append(out, ";48;2;"...)
-	out = strconv.AppendInt(out, int64(b.R), 10)
-	out = append(out, ';')
-	out = strconv.AppendInt(out, int64(b.G), 10)
-	out = append(out, ';')
-	out = strconv.AppendInt(out, int64(b.B), 10)
-	out = append(out, 'm')
-	return string(out)
+	out := appendSGRRGB(buf[:0], "\x1b[38;2;", fg)
+	out = appendSGRRGB(out, ";48;2;", bg)
+	return string(append(out, 'm'))
 }
 
 func flattenSingleLine(s string) string {

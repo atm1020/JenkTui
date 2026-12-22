@@ -358,8 +358,8 @@ func TestMyRunsViewUsesFriendlyStatusLabels(t *testing.T) {
 
 func modelForFiltering(t *testing.T, runStore *store.Store) *Model {
 	t.Helper()
-	m := newTestModel(t, runStore)
-	m.keyMap = UserKeyMap(context.MyRunsKeyMapConfig{
+	cfg := config.GetDefaultConfig()
+	cfg.KeyMapConfig.MyRuns = context.MyRunsKeyMapConfig{
 		Down:        context.KeyBinding{"down"},
 		Up:          context.KeyBinding{"up"},
 		Filter:      context.KeyBinding{"/"},
@@ -370,9 +370,8 @@ func modelForFiltering(t *testing.T, runStore *store.Store) *Model {
 		Direction:   context.KeyBinding{"S"},
 		StatusCycle: context.KeyBinding{"t"},
 		ResetFilter: context.KeyBinding{"R"},
-	})
-	m.table = nil
-	m.ensureTable()
+	}
+	m := NewModel(&context.ProgramContext{RunStore: runStore, Config: cfg}, 120, 40)
 	m.setRuns(nil, true)
 	return m
 }

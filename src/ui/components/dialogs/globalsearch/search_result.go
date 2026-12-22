@@ -42,14 +42,6 @@ func (d SearchResultItem) FilterValue() string {
 	return d.Name
 }
 
-func (d SearchResultItem) Title() string {
-	return d.Name
-}
-
-func (d SearchResultItem) Description() string {
-	return fmt.Sprintf("%s [%s]", d.Group, d.URL)
-}
-
 func NewSearchResultItem(suggestion *gojenkins.Suggestion) SearchResultItem {
 	return SearchResultItem{
 		Suggestion: suggestion,
@@ -61,10 +53,6 @@ type LegacySearchResultItem struct {
 }
 
 func (d LegacySearchResultItem) FilterValue() string { return d.Name }
-func (d LegacySearchResultItem) Title() string       { return d.Name }
-func (d LegacySearchResultItem) Description() string {
-	return fmt.Sprintf("Items [%s]", d.URL)
-}
 
 type filterState uint8
 
@@ -179,9 +167,6 @@ func (s *SearchResultModel) View() string {
 			msg := base.Foreground(t.SubtleText).Italic(true).Render(ansi.Truncate("No matching results", max(1, s.wWidth-4), "…"))
 			lines = append(lines, strings.Split(s.renderCenteredState(msg, bodyH), "\n")...)
 		}
-		if len(lines) > s.wHeight {
-			lines = lines[:s.wHeight]
-		}
 		return strings.Join(lines, "\n")
 	}
 
@@ -218,7 +203,7 @@ func (s *SearchResultModel) renderCenteredState(content string, height int) stri
 func (s *SearchResultModel) renderFilterBar() string {
 	t := styles.GetTheme()
 	base := t.S().Base
-	padX := min(dialogshell.HorizontalPadding, max(0, (s.wWidth-1)/2))
+	padX := dialogshell.EffectivePadX(s.wWidth)
 	avail := max(1, s.wWidth-padX*2)
 
 	var text string
@@ -273,21 +258,7 @@ func (s *SearchResultModel) visibleItemCount() int {
 }
 
 func (s *SearchResultModel) ensureCursorVisible() {
-	if len(s.filtered) == 0 {
-		s.cursor = 0
-		s.yOffset = 0
-		return
-	}
-	s.cursor = clampInt(s.cursor, 0, len(s.filtered)-1)
-	vis := s.visibleItemCount()
-	maxOff := max(0, len(s.filtered)-vis)
-	y := clampInt(s.yOffset, 0, maxOff)
-	if s.cursor < y {
-		y = s.cursor
-	} else if s.cursor >= y+vis {
-		y = s.cursor - vis + 1
-	}
-	s.yOffset = clampInt(y, 0, maxOff)
+	s.cursor, s.yOffset = dialogshell.ClampScroll(s.cursor, s.yOffset, len(s.filtered), s.visibleItemCount())
 }
 
 func (s *SearchResultModel) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
@@ -320,12 +291,7 @@ func (s *SearchResultModel) moveCursor(delta int) {
 }
 
 func (s *SearchResultModel) setCursor(idx int) {
-	if len(s.filtered) == 0 {
-		s.cursor = 0
-		s.yOffset = 0
-		return
-	}
-	s.cursor = clampInt(idx, 0, len(s.filtered)-1)
+	s.cursor = idx
 	s.ensureCursorVisible()
 }
 
@@ -333,7 +299,7 @@ func (s *SearchResultModel) selectedItem() resultItem {
 	if len(s.filtered) == 0 {
 		return nil
 	}
-	return s.filtered[clampInt(s.cursor, 0, len(s.filtered)-1)]
+	return s.filtered[min(max(0, s.cursor), len(s.filtered)-1)]
 }
 
 func (s *SearchResultModel) selectItem() tea.Cmd {
@@ -390,7 +356,7 @@ func (s *SearchResultModel) positionText() string {
 	if len(s.filtered) == 0 || s.isLoading {
 		return ""
 	}
-	return fmt.Sprintf("%d/%d", clampInt(s.cursor, 0, len(s.filtered)-1)+1, len(s.filtered))
+	return fmt.Sprintf("%d/%d", min(max(0, s.cursor), len(s.filtered)-1)+1, len(s.filtered))
 }
 
 func (s *SearchResultModel) startFilter() tea.Cmd {
@@ -436,10 +402,6 @@ func (s *SearchResultModel) startLoading(label string) tea.Cmd {
 		s.loadingText = label
 	}
 	return s.spinner.Tick
-}
-
-func (s *SearchResultModel) handleFetchResults() tea.Cmd {
-	return s.startLoading("Searching...")
 }
 
 func (s *SearchResultModel) handleWindowSize(msg tea.WindowSizeMsg) tea.Cmd {
@@ -518,14 +480,4 @@ func (s *SearchResultModel) updateFilterInput(msg tea.Msg) tea.Cmd {
 		s.applyFilter()
 	}
 	return cmd
-}
-
-func clampInt(v, low, high int) int {
-	if v < low {
-		return low
-	}
-	if v > high {
-		return high
-	}
-	return v
 }

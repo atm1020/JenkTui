@@ -46,20 +46,14 @@ func (f *textInputField) Update(msg tea.Msg) (paramField, tea.Cmd) {
 	return f, cmd
 }
 
-func (f *textInputField) render(t *styles.Theme, focused bool, maxW int) string {
+func (f *textInputField) render(t *styles.Theme, maxW int) string {
 	surface := dialogshell.Surface()
 	in := f.model
 	in.SetWidth(max(1, maxW-ansi.StringWidth(in.Prompt)-1))
 	st := in.Styles()
-	if focused {
-		st.Focused.Prompt = surface.Foreground(t.StageFocusedBorder).Bold(true)
-		st.Focused.Text = surface.Foreground(t.FgBase)
-		st.Focused.Placeholder = surface.Foreground(t.SubtleText)
-	} else {
-		st.Focused.Prompt = surface.Foreground(t.FaintBorder)
-		st.Focused.Text = surface.Foreground(t.SubtleText)
-		st.Focused.Placeholder = surface.Foreground(t.SubtleText)
-	}
+	st.Focused.Prompt = surface.Foreground(t.StageFocusedBorder).Bold(true)
+	st.Focused.Text = surface.Foreground(t.FgBase)
+	st.Focused.Placeholder = surface.Foreground(t.SubtleText)
 	st.Blurred.Prompt = surface.Foreground(t.FaintBorder)
 	st.Blurred.Text = surface.Foreground(t.FgBase)
 	st.Blurred.Placeholder = surface.Foreground(t.SubtleText)
@@ -85,7 +79,7 @@ func (f *textAreaField) Update(msg tea.Msg) (paramField, tea.Cmd) {
 	return f, cmd
 }
 
-func (f *textAreaField) renderLines(t *styles.Theme, focused bool, maxW int) []string {
+func (f *textAreaField) renderLines(t *styles.Theme, maxW int) []string {
 	surface := dialogshell.Surface()
 	ta := f.model
 	ta.SetWidth(max(1, maxW))
@@ -98,10 +92,6 @@ func (f *textAreaField) renderLines(t *styles.Theme, focused bool, maxW int) []s
 	st.Focused.EndOfBuffer = surface.Foreground(t.FaintBorder)
 	st.Focused.Placeholder = surface.Foreground(t.SubtleText)
 	st.Focused.Prompt = surface.Foreground(t.StageFocusedBorder)
-	if !focused {
-		st.Focused.Prompt = surface.Foreground(t.FaintBorder)
-		st.Focused.CursorLineNumber = surface.Foreground(t.SubtleText)
-	}
 	st.Blurred.Base = surface
 	st.Blurred.Text = surface.Foreground(t.FgBase)
 	st.Blurred.CursorLine = surface

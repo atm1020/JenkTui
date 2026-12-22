@@ -283,6 +283,11 @@ Steps:
 
 ## Gotchas
 
+- **App bug — `build-help` overflow at `160×45`:** Pressing `?` on the Build
+  page at `160×45` renders `bubbles/help` wider than 160 columns, clipping the
+  rightmost column (`o`/`O`) and hiding `ctrl+g more` / merged global bindings
+  (full merged help via `ctrl+g` is likewise clipped on the right). Do not
+  weaken `build-help` expectations to hide this bug.
 - The left `[1] builds` pane initializes from the 10 runs returned by classic
   Stage View (`wfapi/runs`), so older builds beyond the latest 10 do not appear
   on initial load; during a session `setRuns` merges newly observed runs without

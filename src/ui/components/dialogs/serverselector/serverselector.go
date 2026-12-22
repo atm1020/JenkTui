@@ -39,13 +39,6 @@ type DeleteMsg struct {
 	Cursor int
 }
 
-type rowMetrics struct {
-	outerW   int
-	innerW   int
-	padX     int
-	contentW int
-}
-
 type Dialog struct {
 	servers        []context.ServerConfig
 	activeServerID string
@@ -54,7 +47,7 @@ type Dialog struct {
 	wWidth         int
 	wHeight        int
 	keys           KeyMap
-	layout         rowMetrics
+	layout         dialogshell.RowLayout
 	rowLimit       int
 }
 
@@ -100,7 +93,7 @@ func (d *Dialog) View() string {
 		Title:        "Select Jenkins server",
 		Subtitle:     serverCountLabel(len(d.servers)),
 		BottomRight:  bottomRight,
-		Width:        d.layout.outerW,
+		Width:        d.layout.OuterW,
 		WindowHeight: d.wHeight,
 		FooterHints:  dialogshell.HintsFromBindings(d.keys.ShortHelp()),
 	}, dialogshell.Section{
@@ -119,24 +112,14 @@ func (d *Dialog) CleanUp() tea.Cmd {
 }
 
 func (d *Dialog) Dimensions() (int, int) {
-	view := d.View()
-	return lipgloss.Width(view), lipgloss.Height(view)
+	return lipgloss.Size(d.View())
 }
 
 func (d *Dialog) KeyMap() help.KeyMap { return d.keys }
 
 func (d *Dialog) resize(width, height int) {
 	d.wWidth, d.wHeight = width, height
-
-	outerW := dialogshell.ClampWidth(d.naturalOuterWidth(), width)
-	innerW := dialogshell.InnerWidth(outerW)
-	padX := dialogshell.EffectivePadX(innerW)
-	d.layout = rowMetrics{
-		outerW:   outerW,
-		innerW:   innerW,
-		padX:     padX,
-		contentW: max(1, innerW-padX*2),
-	}
+	d.layout = dialogshell.NewRowLayout(dialogshell.ClampWidth(d.naturalOuterWidth(), width))
 
 	if height <= 0 {
 		d.rowLimit = max(1, len(d.servers))
@@ -174,30 +157,14 @@ func (d *Dialog) measureServers() (maxNameW, maxURLW int, hasActive bool) {
 }
 
 func (d *Dialog) clampScroll() {
-	if len(d.servers) == 0 {
-		d.cursor = 0
-		d.scrollOffset = 0
-		return
-	}
-	d.cursor = min(max(0, d.cursor), len(d.servers)-1)
-	if d.rowLimit <= 0 {
-		d.rowLimit = 1
-	}
-	if d.cursor < d.scrollOffset {
-		d.scrollOffset = d.cursor
-	}
-	if d.cursor >= d.scrollOffset+d.rowLimit {
-		d.scrollOffset = d.cursor - d.rowLimit + 1
-	}
-	maxOffset := max(0, len(d.servers)-d.rowLimit)
-	d.scrollOffset = min(max(0, d.scrollOffset), maxOffset)
+	d.cursor, d.scrollOffset = dialogshell.ClampScroll(d.cursor, d.scrollOffset, len(d.servers), d.rowLimit)
 }
 
 func (d *Dialog) rows() (string, string) {
 	t := styles.GetTheme()
 	if len(d.servers) == 0 {
-		pad := strings.Repeat(" ", d.layout.padX)
-		empty := ansi.Truncate("No Jenkins servers configured", d.layout.contentW, "…")
+		pad := strings.Repeat(" ", d.layout.PadX)
+		empty := ansi.Truncate("No Jenkins servers configured", d.layout.ContentW, "…")
 		return pad + t.S().Base.Foreground(t.SubtleText).Render(empty), ""
 	}
 
@@ -219,7 +186,7 @@ func (d *Dialog) rows() (string, string) {
 }
 
 func (d *Dialog) columnLayout() (nameColW int, showURL bool) {
-	availW := max(1, d.layout.contentW-pointerWidth)
+	availW := max(1, d.layout.ContentW-pointerWidth)
 	maxNameW, maxURLW, _ := d.measureServers()
 	if maxURLW == 0 || availW < minNameColumnWidth+columnGap+minURLColumnWidth {
 		return availW, false
@@ -237,7 +204,7 @@ func renderServerRow(
 	selected, isCurrent bool,
 	nameColW int,
 	showURL bool,
-	m rowMetrics,
+	m dialogshell.RowLayout,
 	t *styles.Theme,
 ) string {
 	rowBase := t.S().Base
@@ -251,24 +218,18 @@ func renderServerRow(
 	urlStyle := rowBase.Foreground(t.SubtleText)
 	currentStyle := rowBase.Foreground(t.Success)
 
-	pad := func(body string) string {
-		left := rowBase.Render(strings.Repeat(" ", m.padX))
-		rightW := max(0, m.innerW-m.padX-ansi.StringWidth(body))
-		return left + body + rowBase.Render(strings.Repeat(" ", rightW))
+	if m.ContentW <= pointerWidth {
+		truncName := ansi.Truncate(server.Name, m.ContentW, "…")
+		trail := max(0, m.ContentW-ansi.StringWidth(truncName))
+		return m.PadRow(nameStyle.Render(truncName)+rowBase.Render(strings.Repeat(" ", trail)), rowBase)
 	}
 
-	if m.contentW <= pointerWidth {
-		truncName := ansi.Truncate(server.Name, m.contentW, "…")
-		trail := max(0, m.contentW-ansi.StringWidth(truncName))
-		return pad(nameStyle.Render(truncName) + rowBase.Render(strings.Repeat(" ", trail)))
-	}
-
-	availW := m.contentW - pointerWidth
+	availW := m.ContentW - pointerWidth
 	truncName := ansi.Truncate(server.Name, nameColW, "…")
 	nameW := ansi.StringWidth(truncName)
 	if !showURL {
 		trail := max(0, availW-nameW)
-		return pad(pointer + nameStyle.Render(truncName) + rowBase.Render(strings.Repeat(" ", trail)))
+		return m.PadRow(pointer+nameStyle.Render(truncName)+rowBase.Render(strings.Repeat(" ", trail)), rowBase)
 	}
 
 	namePad := max(0, nameColW-nameW)
@@ -290,10 +251,10 @@ func renderServerRow(
 
 	if showTag {
 		gapAfterURL := max(columnGap, urlSpace-urlW-tagW)
-		return pad(prefix + rowBase.Render(strings.Repeat(" ", gapAfterURL)) + currentStyle.Render(currentLabel))
+		return m.PadRow(prefix+rowBase.Render(strings.Repeat(" ", gapAfterURL))+currentStyle.Render(currentLabel), rowBase)
 	}
 	trail := max(0, urlSpace-urlW)
-	return pad(prefix + rowBase.Render(strings.Repeat(" ", trail)))
+	return m.PadRow(prefix+rowBase.Render(strings.Repeat(" ", trail)), rowBase)
 }
 
 func serverCountLabel(n int) string {

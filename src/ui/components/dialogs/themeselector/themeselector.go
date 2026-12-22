@@ -31,7 +31,7 @@ type ThemeSelectorDialog struct {
 	currentTheme     styles.ThemeType
 	filterInput      textinput.Model
 	filtering        bool
-	layout           rowMetrics
+	layout           dialogshell.RowLayout
 	rowLimit         int
 	showInput        bool
 	showInputDivider bool
@@ -119,13 +119,12 @@ func (m *ThemeSelectorDialog) View() string {
 		Title:        "Select Theme",
 		Subtitle:     m.subtitleLabel(),
 		BottomRight:  bottomRight,
-		Width:        m.layout.outerW,
+		Width:        m.layout.OuterW,
 		WindowHeight: m.wHeight,
 		FooterHints:  m.footerHints(),
 	}, sections...)
 }
 
-// UpdateFooter updates the footer (required by JenkTuiDialogModel interface).
 func (m *ThemeSelectorDialog) UpdateFooter() tea.Cmd {
 	return util.CmdFooterUrl("Theme Selector")
 }
@@ -135,7 +134,6 @@ func (m *ThemeSelectorDialog) CleanUp() tea.Cmd {
 	return nil
 }
 
-// Dimensions returns the rendered dialog dimensions.
 func (m *ThemeSelectorDialog) Dimensions() (int, int) {
 	return lipgloss.Size(m.View())
 }
@@ -158,17 +156,8 @@ func (m *ThemeSelectorDialog) inputActive() bool {
 
 func (m *ThemeSelectorDialog) resize(width, height int) {
 	m.wWidth, m.wHeight = width, height
-
-	outerW := dialogshell.ClampWidth(m.naturalOuterWidth(), width)
-	innerW := dialogshell.InnerWidth(outerW)
-	padX := dialogshell.EffectivePadX(innerW)
-	m.layout = rowMetrics{
-		outerW:   outerW,
-		innerW:   innerW,
-		padX:     padX,
-		contentW: max(1, innerW-padX*2),
-	}
-	m.filterInput.SetWidth(max(1, m.layout.contentW-lipgloss.Width(m.filterInput.Prompt)-1))
+	m.layout = dialogshell.NewRowLayout(dialogshell.ClampWidth(m.naturalOuterWidth(), width))
+	m.filterInput.SetWidth(max(1, m.layout.ContentW-lipgloss.Width(m.filterInput.Prompt)-1))
 
 	if !m.filterVisible() {
 		m.showInput = false
@@ -182,29 +171,7 @@ func (m *ThemeSelectorDialog) resize(width, height int) {
 		return
 	}
 
-	if height <= 0 {
-		m.showInput = true
-		m.showInputDivider = true
-		m.rowLimit = max(1, len(m.themes))
-		m.clampScroll()
-		return
-	}
-
-	maxInnerH := max(1, dialogshell.MaxOverlayHeight(height)-dialogshell.VerticalFrame)
-	switch {
-	case maxInnerH >= 5:
-		m.showInput = true
-		m.showInputDivider = true
-		m.rowLimit = dialogshell.BodyHeightBudget(height, 2, true)
-	case maxInnerH >= 2:
-		m.showInput = true
-		m.showInputDivider = false
-		m.rowLimit = 1
-	default:
-		m.showInput = false
-		m.showInputDivider = false
-		m.rowLimit = 1
-	}
+	m.showInput, m.showInputDivider, m.rowLimit = dialogshell.InputListBudget(height, len(m.themes))
 	m.clampScroll()
 }
 
@@ -220,23 +187,7 @@ func (m *ThemeSelectorDialog) naturalOuterWidth() int {
 }
 
 func (m *ThemeSelectorDialog) clampScroll() {
-	if len(m.matches) == 0 {
-		m.cursor = 0
-		m.scrollOffset = 0
-		return
-	}
-	m.cursor = min(max(0, m.cursor), len(m.matches)-1)
-	if m.rowLimit <= 0 {
-		m.rowLimit = 1
-	}
-	if m.cursor < m.scrollOffset {
-		m.scrollOffset = m.cursor
-	}
-	if m.cursor >= m.scrollOffset+m.rowLimit {
-		m.scrollOffset = m.cursor - m.rowLimit + 1
-	}
-	maxOffset := max(0, len(m.matches)-m.rowLimit)
-	m.scrollOffset = min(max(0, m.scrollOffset), maxOffset)
+	m.cursor, m.scrollOffset = dialogshell.ClampScroll(m.cursor, m.scrollOffset, len(m.matches), m.rowLimit)
 }
 
 func (m *ThemeSelectorDialog) subtitleLabel() string {
@@ -266,13 +217,7 @@ func (m *ThemeSelectorDialog) footerHints() []dialogshell.Hint {
 		filterHintBinding = filterClearBinding
 	}
 	short := m.keyMap.ShortHelp()
-	if len(short) >= 1 {
-		out := make([]key.Binding, 0, len(short)+1)
-		out = append(out, short[0], filterHintBinding)
-		out = append(out, short[1:]...)
-		return dialogshell.HintsFromBindings(out)
-	}
-	return dialogshell.HintsFromBindings(append(short, filterHintBinding))
+	return dialogshell.HintsFromBindings([]key.Binding{short[0], filterHintBinding, short[1], short[2]})
 }
 
 func (m *ThemeSelectorDialog) renderInput() string {
@@ -287,18 +232,18 @@ func (m *ThemeSelectorDialog) renderInput() string {
 	st.Blurred.Text = base.Foreground(t.FgBase)
 	st.Blurred.Placeholder = base.Foreground(t.SubtleText)
 	in.SetStyles(st)
-	return ansi.Truncate(in.View(), m.layout.contentW, "…")
+	return ansi.Truncate(in.View(), m.layout.ContentW, "…")
 }
 
 func (m *ThemeSelectorDialog) rows() (string, string) {
 	t := styles.GetTheme()
 	if len(m.matches) == 0 {
-		pad := strings.Repeat(" ", m.layout.padX)
+		pad := strings.Repeat(" ", m.layout.PadX)
 		emptyMsg := "No themes available"
 		if m.hasFilterQuery() {
 			emptyMsg = "No matching themes"
 		}
-		return pad + t.S().Base.Foreground(t.SubtleText).Render(ansi.Truncate(emptyMsg, m.layout.contentW, "…")), ""
+		return pad + t.S().Base.Foreground(t.SubtleText).Render(ansi.Truncate(emptyMsg, m.layout.ContentW, "…")), ""
 	}
 
 	start := m.scrollOffset

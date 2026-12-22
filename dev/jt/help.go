@@ -7,20 +7,21 @@ Build the app into $JT_STATE_ROOT/RUN/jenktui, write an isolated server.json
 tmux server (jtv-RUN), and wait until the home splash shows the Jenkins version
 or the startup server picker. Prints "ready RUN=... state=home|server-picker".
 Refuses a RUN that is already running and any non-localhost Jenkins.
-After a failed up, run down.
+Honors JT_EDITOR as EDITOR in the app environment. After a failed up, run down.
 
 Examples:
   jt up demo
   JT_SECOND_SERVER=1 jt up servers
   JT_CONFIG_JSON='{"theme":"Nord","notification":{"desktop_enabled":false}}' jt up nord
+  JT_EDITOR=/path/to/edit.sh jt up replay
   JT_DEVELOPMENT=1 jt up perf
 `
 
 const helpDoctor = `jt doctor RUN
 
 Read-only health check: tmux session, app alive, pane runs this RUN's binary
-(Linux), isolated HOME and log, no panic in jenktui.log, Jenkins auth, seed
-data. Prints ok/FAIL/info lines; exits 1 on any FAIL.
+(Linux), isolated HOME and log, no panic or router bug in jenktui.log, Jenkins
+auth, seed data. Prints ok/FAIL/info lines; exits 1 on any FAIL.
 
 Examples:
   jt doctor demo

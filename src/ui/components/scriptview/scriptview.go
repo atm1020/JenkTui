@@ -128,9 +128,9 @@ func NewModelFromURL(ctx *context.ProgramContext, width, height int, jobURL, bui
 	return m
 }
 
-func formatScriptLines(content string) ([]string, int) {
+func formatScriptLines(content string) []string {
 	if content == "" {
-		return nil, 0
+		return nil
 	}
 
 	normalized := strings.ReplaceAll(content, "\r\n", "\n")
@@ -146,7 +146,7 @@ func formatScriptLines(content string) ([]string, int) {
 		lines[i] = numStyle.Render(fmt.Sprintf(" %*d ", numWidth, i+1)) + sep + " " + line
 	}
 
-	return lines, len(lines)
+	return lines
 }
 
 func (m *Model) Init() tea.Cmd {
@@ -224,7 +224,7 @@ func (m *Model) outerSize() (w, h int) {
 
 func (m *Model) innerSize() (w, h int) {
 	ow, oh := m.outerSize()
-	return max(1, ow-2), max(1, oh-2)
+	return ow - 2, oh - 2
 }
 
 func (m *Model) jobURL() string {
@@ -397,8 +397,8 @@ func (m *Model) setScriptContent(content string, preserveScroll bool) {
 		xOff = m.viewport.XOffset()
 	}
 
-	lines, count := formatScriptLines(content)
-	m.lineCount = count
+	lines := formatScriptLines(content)
+	m.lineCount = len(lines)
 	m.viewport.SetContentLines(lines)
 	m.viewport.SetYOffset(yOff)
 	m.viewport.SetXOffset(xOff)
@@ -475,12 +475,6 @@ func (m *Model) fetchScript() tea.Cmd {
 
 		if errors.Is(requestCtx.Err(), c.Canceled) {
 			return ScriptFetchedMsg{Generation: generation, Error: requestCtx.Err()}
-		}
-		if metaErr != nil && !errors.Is(metaErr, c.Canceled) {
-			return ScriptFetchedMsg{Generation: generation, Error: metaErr, ErrorTitle: "Failed to get job"}
-		}
-		if scriptErr != nil && !errors.Is(scriptErr, c.Canceled) {
-			return ScriptFetchedMsg{Generation: generation, Error: scriptErr, ErrorTitle: "Failed to fetch replay script"}
 		}
 		if metaErr != nil {
 			return ScriptFetchedMsg{Generation: generation, Error: metaErr, ErrorTitle: "Failed to get job"}

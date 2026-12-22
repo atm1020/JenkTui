@@ -72,6 +72,14 @@ Steps:
   - Run `$J crumb RUN 'admin.*home'`, then `$J snap RUN home`.
   - Confirm `head -n -1 dist/verify/RUN/home.ansi | grep -c '\[48;'` prints `0`
     (no per-cell base background leaks above the footer).
+- **Narrow-terminal footer degradation.**
+  - Launch `JT_COLS=48 JT_ROWS=20 $J up RUN`, run `$J crumb RUN 'admin.*home'`,
+    and snap `footer-narrow-48`. Verify `admin` stays visible while `· Local`
+    drops cleanly and `? help` remains intact.
+  - Launch `JT_COLS=20 JT_ROWS=20 $J up RUN2` (after `down` or with a separate
+    RUN), wait for `home`, and snap `footer-narrow-20`. Verify `? help` compacts
+    to `?` cleanly (widths 12–23) on a single footer row without wrapping or
+    overflowing.
 - **Theme.**
   - Record the colors with
     `before=$(tmux -L jtv-RUN capture-pane -p -e -t jt | md5sum)`.

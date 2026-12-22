@@ -107,9 +107,11 @@ Trigger verification (2026-11-08): `dist/verify/trigger-1-all/` and
 proves cascading Active Choices values reach Jenkins and a resolved `SUCCESS`
 run is stored. See the trigger recipe for the required entry points.
 
+Replay edit (`e` via `JT_EDITOR`) now has a safe non-interactive recipe in
+[build-actions.md](./build-actions.md).
+
 Not verified yet:
 
-- Replay edit (`e` opens `$EDITOR`)
 - Open in browser (`o`/`O`)
 - Log yank (`y`, which writes the host clipboard)
 - Node selector
@@ -133,5 +135,11 @@ harness failures:
 4. Older seed data: `all-param-types` can retain empty `REGION` choices
    and return 500. Current seed XML is fixed; check/reseed the fixture
    ([build-actions.md](./build-actions.md)).
-5. Logging: router evictions are logged at `ERRO`, so `ERRO` lines are
-   noise. `doctor` counts them instead of failing on them.
+5. Logging and router evictions: ordinary history evictions log at `ERRO`
+   (reported as info by `doctor`), while replay / eviction flows that emit
+   `router bug:` lines in `jenktui.log` (e.g. evicting the current view or a
+   view still in `backStack`/`forwardStack`) are treated as failures by `doctor`.
+6. Build help (`build-help`): at `160×45`, `bubbles/help` overflows past
+   column 160 on the Build page, clipping the rightmost column (`o`/`O`) and
+   hiding `ctrl+g more` / merged global bindings
+   ([job-and-build.md](./job-and-build.md)).

@@ -26,8 +26,6 @@ const (
 	emptyParamsText        = "No parameters used for this build"
 )
 
-var singleLineReplacer = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
-
 type keyMap struct {
 	Close key.Binding
 }
@@ -91,8 +89,7 @@ func (d *ParamsDialog) View() string {
 	outerW := d.outerWidth()
 	contentW := dialogshell.ContentWidth(outerW)
 
-	baseHints := dialogshell.HintsFromBindings(d.keymap.ShortHelp())
-	hints := baseHints
+	hints := dialogshell.HintsFromBindings(d.keymap.ShortHelp())
 
 	var (
 		body        string
@@ -104,13 +101,13 @@ func (d *ParamsDialog) View() string {
 		)
 	} else {
 		lines := d.renderParamLines(contentW, t)
-		budget := dialogshell.BodyHeightBudget(d.height, 0, len(baseHints) > 0)
+		budget := dialogshell.BodyHeightBudget(d.height, 0, len(hints) > 0)
 		if budget > 0 && len(lines) > budget {
 			maxOff := len(lines) - budget
 			off := min(max(0, d.scrollOffset), maxOff)
 			body = strings.Join(lines[off:off+budget], "\n")
 			bottomRight = fmt.Sprintf("%d-%d/%d", off+1, off+budget, len(lines))
-			hints = append(append([]dialogshell.Hint(nil), baseHints...), dialogshell.Hint{Key: "↑/↓", Desc: "scroll"})
+			hints = append(hints, dialogshell.Hint{Key: "↑/↓", Desc: "scroll"})
 		} else {
 			body = strings.Join(lines, "\n")
 		}
@@ -152,23 +149,7 @@ func (d *ParamsDialog) handleKeyPress(msg tea.KeyPressMsg) tea.Cmd {
 
 func (d *ParamsDialog) handleScrollKey(msg tea.KeyPressMsg) {
 	maxOff, page := d.scrollBounds()
-	if maxOff <= 0 {
-		return
-	}
-	switch msg.String() {
-	case "down", "j":
-		d.scrollOffset = min(maxOff, d.scrollOffset+1)
-	case "up", "k":
-		d.scrollOffset = max(0, d.scrollOffset-1)
-	case "pgdown":
-		d.scrollOffset = min(maxOff, d.scrollOffset+page)
-	case "pgup":
-		d.scrollOffset = max(0, d.scrollOffset-page)
-	case "home", "g":
-		d.scrollOffset = 0
-	case "end", "G":
-		d.scrollOffset = maxOff
-	}
+	d.scrollOffset = dialogshell.ApplyScrollKey(d.scrollOffset, maxOff, page, msg.String())
 }
 
 func (d *ParamsDialog) clampScrollOffset() {
@@ -182,9 +163,6 @@ func (d *ParamsDialog) scrollBounds() (maxOff, page int) {
 	}
 	contentW := dialogshell.ContentWidth(d.outerWidth())
 	budget := dialogshell.BodyHeightBudget(d.height, 0, len(d.keymap.ShortHelp()) > 0)
-	if budget <= 0 {
-		return 0, 1
-	}
 	totalLines := d.measureParamLineCount(contentW)
 	return max(0, totalLines-budget), budget
 }
@@ -204,7 +182,7 @@ func (d *ParamsDialog) naturalOuterWidth() int {
 
 func (d *ParamsDialog) measureColumns() (maxNameW, maxValW int) {
 	for _, p := range d.params {
-		if w := ansi.StringWidth(safeParamName(p.Name)); w > maxNameW {
+		if w := ansi.StringWidth(util.SanitizeSingleLine(p.Name)); w > maxNameW {
 			maxNameW = w
 		}
 		for _, line := range strings.Split(safeParamValue(p.Value), "\n") {
@@ -263,7 +241,7 @@ func (d *ParamsDialog) renderParamLines(contentW int, t *styles.Theme) []string 
 			lines = append(lines, sep)
 		}
 
-		safeName := safeParamName(p.Name)
+		safeName := util.SanitizeSingleLine(p.Name)
 		safeVal := safeParamValue(p.Value)
 		isEmptyVal := safeVal == ""
 
@@ -301,10 +279,6 @@ func wrapValueLines(safeVal string, width int) []string {
 		return []string{"—"}
 	}
 	return strings.Split(dialogshell.WrapText(safeVal, width), "\n")
-}
-
-func safeParamName(name string) string {
-	return util.SanitizeDisplayText(singleLineReplacer.Replace(name))
 }
 
 func safeParamValue(value string) string {
