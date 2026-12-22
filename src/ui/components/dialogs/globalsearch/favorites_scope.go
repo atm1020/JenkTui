@@ -12,7 +12,6 @@ import (
 	"github.com/atm1020/jenktui/src/ui/util"
 
 	"charm.land/bubbles/v2/key"
-	"charm.land/bubbles/v2/list"
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -55,6 +54,8 @@ func (m *GlobalSearchDialogCmp) updateScopeInput() {
 		m.refreshFavorites()
 	} else {
 		m.searchInputModel.textInput.Placeholder = "Global Search..."
+		m.searchResultModel.isLoading = false
+		m.searchResultModel.errorText = ""
 		m.searchResultModel.emptyText = "Type a query and press Enter to search Jenkins"
 	}
 }
@@ -64,8 +65,12 @@ func (m *GlobalSearchDialogCmp) toggleScope() tea.Cmd {
 	m.favoritesScope = !m.favoritesScope
 	m.searchResultModel.setItems(nil)
 	m.updateScopeInput()
+	m.syncLayout()
 	focus := m.focusToSearchInput()
 	if m.favoritesScope {
+		if m.favoritesLoading {
+			return tea.Batch(focus, m.searchResultModel.startLoading("Loading favorites..."))
+		}
 		return focus
 	}
 	return tea.Batch(focus, m.startSearch())
@@ -97,7 +102,7 @@ func (m *GlobalSearchDialogCmp) handleFavoritesLoaded(msg favoritesLoadedMsg) te
 
 func (m *GlobalSearchDialogCmp) refreshFavorites() {
 	query := strings.ToLower(strings.TrimSpace(m.searchInputModel.textInput.Value()))
-	var items []list.Item
+	var items []resultItem
 	for _, record := range m.favorites {
 		leaf, parents := jobref.ToIDAndParents(record.URL)
 		for i := range parents {
@@ -116,8 +121,11 @@ func (m *GlobalSearchDialogCmp) refreshFavorites() {
 	m.searchResultModel.setItems(items)
 	switch {
 	case m.favoritesLoading:
+		m.searchResultModel.isLoading = true
+		m.searchResultModel.loadingText = "Loading favorites..."
 		m.searchResultModel.emptyText = "Loading favorites..."
 	case m.favoritesError != nil:
+		m.searchResultModel.errorText = "Could not load favorites"
 		m.searchResultModel.emptyText = "Could not load favorites"
 	case len(m.favorites) == 0:
 		m.searchResultModel.emptyText = "No saved favorites"
@@ -126,12 +134,12 @@ func (m *GlobalSearchDialogCmp) refreshFavorites() {
 	}
 }
 
-func (m *GlobalSearchDialogCmp) handleFavoriteAction(msg tea.KeyMsg) (tea.Cmd, bool) {
+func (m *GlobalSearchDialogCmp) handleFavoriteAction(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	remove := key.Matches(msg, m.favoriteKeys.remove)
 	if !remove && !key.Matches(msg, m.favoriteKeys.runs) {
 		return nil, false
 	}
-	item, ok := m.searchResultModel.list.SelectedItem().(favoriteItem)
+	item, ok := m.searchResultModel.selectedItem().(favoriteItem)
 	if !ok {
 		return nil, true
 	}

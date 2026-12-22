@@ -2,6 +2,7 @@ package globalsearch
 
 import (
 	"github.com/atm1020/jenktui/src/context"
+	"github.com/atm1020/jenktui/src/ui/styles"
 
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/textinput"
@@ -10,8 +11,9 @@ import (
 )
 
 const (
-	CharLimitGlobalSearch   = 32
-	GlobalSearchDialogWidth = CharLimitGlobalSearch + 4
+	CharLimitGlobalSearch   = 128
+	GlobalSearchDialogWidth = 36
+	queryInputPrompt        = "> "
 )
 
 type SearchInputModel struct {
@@ -32,7 +34,7 @@ func (m *SearchInputModel) Init() tea.Cmd {
 
 func (m *SearchInputModel) Update(msg tea.Msg) (*SearchInputModel, tea.Cmd) {
 	switch msg := msg.(type) {
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		return m, m.handleKeyPressMsg(msg)
 	}
 	var cmd tea.Cmd
@@ -41,10 +43,15 @@ func (m *SearchInputModel) Update(msg tea.Msg) (*SearchInputModel, tea.Cmd) {
 }
 
 func (m *SearchInputModel) View() string {
+	applyDialogInputStyles(&m.textInput, queryInputPrompt)
 	return m.textInput.View()
 }
 
-func (m *SearchInputModel) handleKeyPressMsg(msg tea.KeyMsg) tea.Cmd {
+func (m *SearchInputModel) SetWidth(width int) {
+	m.textInput.SetWidth(max(4, width))
+}
+
+func (m *SearchInputModel) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 	log.Debug("SearchInputModel received", "msg", msg)
 	if key.Matches(msg, m.keyMap.ClearInput) {
 		m.textInput.SetValue("")
@@ -61,8 +68,32 @@ func buildTextInputModel() textinput.Model {
 	ti.Placeholder = "Global Search..."
 	ti.CharLimit = CharLimitGlobalSearch
 	ti.SetWidth(GlobalSearchDialogWidth)
-	// Paint the prompt, value, placeholder and trailing padding with the dialog
-	// background so the input cells don't leak the terminal's default background.
+	ti.Prompt = queryInputPrompt
 	ti.Focus()
+	applyDialogInputStyles(&ti, queryInputPrompt)
 	return ti
+}
+
+// applyDialogInputStyles keeps the textinput on the transparent OSC 11 canvas
+// (no per-cell background fill) while dimming the prompt and query text when
+// focus moves to the results list.
+func applyDialogInputStyles(ti *textinput.Model, prompt string) {
+	t := styles.GetTheme()
+	base := t.S().Base
+	s := ti.Styles()
+	s.Focused = textinput.StyleState{
+		Text:        base.Foreground(t.FgBase),
+		Placeholder: base.Foreground(t.SubtleText),
+		Suggestion:  base.Foreground(t.SubtleText),
+		Prompt:      base.Foreground(t.StageFocusedBorder).Bold(true),
+	}
+	s.Blurred = textinput.StyleState{
+		Text:        base.Foreground(t.SubtleText),
+		Placeholder: base.Foreground(t.SubtleText),
+		Suggestion:  base.Foreground(t.SubtleText),
+		Prompt:      base.Foreground(t.SubtleText),
+	}
+	s.Cursor.Color = t.Primary
+	ti.SetStyles(s)
+	ti.Prompt = prompt
 }

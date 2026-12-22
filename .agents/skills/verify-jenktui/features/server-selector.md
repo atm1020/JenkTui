@@ -72,7 +72,7 @@ Steps:
   - On Local B, open `mobile-app` (the canonical sequence), press `F`, then
     `f`, and wait for `$J wait RUN '1 item'`.
   - Close the Favorites dialog with `$J keys RUN C-c` and wait until
-    `─ Favorites` disappears from `$J screen RUN` (modal dialogs swallow `C-s`,
+    `╭─ Favorites` disappears from `$J screen RUN` (modal dialogs swallow `C-s`,
     and the centered dialog leaves the left `│▸ .*#[0-9]+` column visible while
     still open), then run `$J keys RUN C-s && $J wait RUN 'Select Jenkins server'`,
     then `$J keys RUN Enter && $J crumb RUN 'Local │ home' && $J wait RUN 'Jenkins +[0-9]+\.[0-9]+'`,

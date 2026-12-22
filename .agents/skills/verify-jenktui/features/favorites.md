@@ -1,8 +1,9 @@
 # Favorites scope
 
 `f` (or Command Palette `P` → `Favorites`, or `ctrl+p` → `S`) opens the shared
-search picker in Favorites (`Search Favorites...` placeholder, `No saved
-favorites` when empty). The same list contains jobs, folders, and multibranch
+transparent framed search picker in Favorites (`╭─ Favorites` title,
+`Search Favorites...` placeholder, `No saved favorites` when empty,
+`Loading favorites...` while the store loads). The same list contains jobs, folders, and multibranch
 pipelines; icons identify each type (`⚙` job, `` folder, `` multibranch), and
 favorited items display a bookmark icon (``) in job headers, folder summary
 headers, and parent folder child rows. Favorites are stored per server in
@@ -16,19 +17,19 @@ returns `0` via `jt db`, and capture the initial screen with `jt snap`.
 1. Open `mobile-app` via [Jenkins search](./search-and-browse.md) and wait for
    `│▸ .*#[0-9]+`. Press `F`, wait for `Added to favorites` (the job header
    shows ``; pressing `F` again unfavorites it in place with
-   `Removed from favorites`), then press `f` and wait for `─ Favorites` and
-   `1 item`. Check that the divider spans the picker above the results and ends
-   with Favorites at the right edge. The command row below the results still
-   shows `S switch scope` and `enter focus results`. With the input focused, no
-   row is highlighted. Press Enter to focus and highlight the first row without
-   opening it. Verify the dialog help rows show `enter navigate`,
+   `Removed from favorites`), then press `f` and wait for `╭─ Favorites` and
+   `1 item`. Check that the focus-colored divider spans the picker above the
+   results without repeating a scope label on the right. The help row shows
+   `S switch scope` and `enter focus results`. With the input focused, no row
+   is highlighted. Press Enter to focus and highlight the first row (`▸`)
+   without opening it. Verify the help rows show `enter navigate`,
    `d remove favorite`, and `r go to run history`, then Tab to return to the
    input.
 2. Type `DevTeam/Frontend` without Enter; `mobile-app` should still match.
    Snap the picker. Verify `url`, `server_id`, and `kind` in `favorites`; expect
    `http://127.0.0.1:8080/job/DevTeam/job/Frontend/job/mobile-app/`, `local`, `job`.
 3. Clear with `C-r`, type `Backend`, and wait for `No matching favorites`.
-   Press `S` (Shift+S), wait for `─ Jenkins` and `1 item`, then snapshot
+   Press `S` (Shift+S), wait for `╭─ Global Search` and `1 item`, then snapshot
    the preserved `Backend` query and its result. Enter opens the folder.
 4. Wait for `$J crumb RUN 'DevTeam.*Backend'` and `$J wait RUN '[0-9]+ items'`
    (the folder page drops keys while loading), then press `F` from the Backend

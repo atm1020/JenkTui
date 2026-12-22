@@ -30,6 +30,7 @@ go run ./dev/perf ab my-change --base HEAD --page myruns   # My Runs listing scr
 go run ./dev/perf ab my-change --base HEAD --page scriptview # Replay Script scroll workload
 go run ./dev/perf ab my-change --base HEAD --page home     # Home page resize + theme-switch workload
 go run ./dev/perf ab my-change --base HEAD --page footer   # Footer chrome resize/theme/toast workload
+go run ./dev/perf capture my-change --page globalsearch    # Global Search / Favorites dialog scroll workload
 go run ./dev/perf list
 ```
 
@@ -55,6 +56,27 @@ alternating a fuzzy alias query and an empty query every 100 ms.
 `BenchmarkPaletteFrame` measures one filter Update/View pair; `TestPaletteProfile`
 uses the shared harness. Capture this standalone when the baseline predates
 it, and use the job workload for A/B.
+
+`--page globalsearch` measures `globalsearch-scroll-v1`: a 160×45 Favorites
+dialog listing 100 mixed job/folder/multibranch rows with results focused, the
+cursor stepping down 24 rows then back up every 50 ms.
+`BenchmarkGlobalSearchScrollFrame` measures one step's Update/View pair;
+`TestGlobalSearchScrollProfile` uses the shared harness, and
+`TestGlobalSearchScrollProfileChangesVisibleFrame` guards that each step
+changes the screen. The workload only drives the dialog's message API, so the
+same `src/ui/components/dialogs/globalsearch/profile_test.go` also runs against
+Global Search dialogs that predate it via `git commit-tree` on top of the base
+ref.
+
+Reference (2026-12-22, transparent rounded frame + classic scope divider +
+custom windowed rows + `bubbles/help` vs `1f719c4` + workload, 5 rounds,
+`globalsearch-clean`): `bench_ns_per_op` 2.13 ms → 1.02 ms (−52.1%,
+`ranges-separate`), `bench_bytes_per_op` 327 KB → 95.9 KB (−70.7%,
+`ranges-separate`), `bench_allocs_per_op` 9956 → 1449 (−85.4%,
+`ranges-separate`), `cpu_model_view_ms` 560 → 310 ms (−44.6%,
+`ranges-separate`), `terminal_bytes_per_second` 5.91 KB → 18.8 KB (+218.2%,
+`ranges-separate`, larger visible row window with row separators + type badges +
+live `pos/total` readout).
 
 `--page folder` measures `folder-scroll-v1`: a 160×50 folder page listing
 200 pipeline children, the cursor stepping down one row every 50 ms and
