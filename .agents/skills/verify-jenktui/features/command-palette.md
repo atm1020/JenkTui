@@ -40,11 +40,16 @@ On Job and Build pages, the Command Palette also lists `Copy Node` (aliases
 `executor agent pod host clipboard`, shortcut from `copy_node`, default `n`),
 which copies the node directly (emitting footer toast `Copied node: <name>` or
 `Copied node: built-in (empty)` — or a warning when no node info exists) when
-one executor applies, or opens `Select node to copy` when multiple nodes were
-used. On a Job page with `[2] stages` focused, `Copy Node` targets only the
-focused stage's executor. On Home, `Copy Node` is omitted. While any view is
-capturing text input (`IsCapturingInput()`), `P` types into the view instead of
-opening the palette.
+one executor applies, or opens the framed `Select node to copy` dialog
+(`╭─ Select node to copy ─...─ N nodes ─╮`, transparent canvas via
+`Theme.DialogBackground` with only the selected 2-line node row highlighted,
+middle-truncated node names + sanitized `Stages: ...` lines, `start-end/total`
+bottom-right scroll indicator, compact 1-line fallback on ultra-short terminals,
+and `enter` copying with footer toast feedback) when multiple nodes were used.
+On a Job page with `[2] stages` focused, `Copy Node` targets only the focused
+stage's executor. On Home, `Copy Node` is omitted. While any view is capturing
+text input (`IsCapturingInput()`), `P` types into the view instead of opening
+the palette.
 
 In Notification Style, verify the framed `╭─ Notification Style ─...─╮` shell
 and check that the current option is selected and marked `current` on the right.

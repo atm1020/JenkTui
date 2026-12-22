@@ -2,19 +2,30 @@ package nodeselector
 
 import (
 	"fmt"
-	"io"
 	"strings"
 
 	"github.com/atm1020/jenktui/src/ui/styles"
 	"github.com/atm1020/jenktui/src/ui/util"
 
-	"charm.land/bubbles/v2/list"
-	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
-const builtInDisplayName = "built-in"
+const (
+	builtInDisplayName = "built-in"
+	pointerWidth       = 2
+	stageIndent        = "    "
+	narrowStageIndent  = "  "
+)
+
+var singleLineReplacer = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
+
+type rowMetrics struct {
+	outerW   int
+	innerW   int
+	padX     int
+	contentW int
+}
 
 // NodeItem is one executor and the stages that used it.
 type NodeItem struct {
@@ -26,12 +37,6 @@ func NewNodeItem(name string, stages []string) NodeItem {
 	return NodeItem{Name: name, Stages: append([]string(nil), stages...)}
 }
 
-func (i NodeItem) Title() string { return i.DisplayName() }
-
-func (i NodeItem) Description() string { return strings.Join(i.Stages, ", ") }
-
-func (i NodeItem) FilterValue() string { return i.Name }
-
 func (i NodeItem) DisplayName() string {
 	if i.Name == "" {
 		return builtInDisplayName
@@ -39,68 +44,80 @@ func (i NodeItem) DisplayName() string {
 	return i.Name
 }
 
-// NodeDelegate renders a node name and its stage usage on two lines.
-type NodeDelegate struct {
-	width               int
-	horizontalLineWidth int
+func (i NodeItem) safeDisplayName() string {
+	return util.SanitizeDisplayText(singleLineReplacer.Replace(i.DisplayName()))
 }
 
-func (d NodeDelegate) Height() int  { return 2 }
-func (d NodeDelegate) Spacing() int { return 0 }
-
-func (d NodeDelegate) Update(tea.Msg, *list.Model) tea.Cmd { return nil }
-
-func (d NodeDelegate) Render(w io.Writer, m list.Model, index int, item list.Item) {
-	node, ok := item.(NodeItem)
-	if !ok {
-		return
+func (i NodeItem) stagesLineText() string {
+	if len(i.Stages) == 0 {
+		return "Stages: —"
 	}
-
-	rowWidth := max(1, min(d.width, d.horizontalLineWidth))
-	name := truncateMiddle("  "+util.SanitizeDisplayText(node.DisplayName()), rowWidth)
-	name += strings.Repeat(" ", max(0, rowWidth-lipgloss.Width(name)))
-
-	safeStages := make([]string, len(node.Stages))
-	for i, s := range node.Stages {
-		safeStages[i] = util.SanitizeDisplayText(strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(s))
+	safeStages := make([]string, len(i.Stages))
+	for idx, s := range i.Stages {
+		safeStages[idx] = util.SanitizeDisplayText(singleLineReplacer.Replace(s))
 	}
-	stageNames := strings.Join(safeStages, ", ")
-	stages := ansi.Truncate(fmt.Sprintf("    Stages: %s", stageNames), rowWidth, "…")
-	stages += strings.Repeat(" ", max(0, rowWidth-lipgloss.Width(stages)))
-
-	t := styles.GetTheme()
-	nameStyle := lipgloss.NewStyle().Width(rowWidth).Foreground(t.FgBase)
-	stageStyle := lipgloss.NewStyle().Width(rowWidth).Foreground(t.Grey).Faint(true)
-	if index == m.Index() {
-		nameStyle = nameStyle.Background(t.SelectedBackground).Foreground(t.FgBase)
-		stageStyle = lipgloss.NewStyle().
-			Width(rowWidth).
-			Background(t.SelectedBackground).
-			Foreground(t.FgBase)
-	}
-
-	_, _ = fmt.Fprint(w, lipgloss.JoinVertical(lipgloss.Left,
-		nameStyle.Render(name),
-		stageStyle.Render(stages),
-	))
+	return fmt.Sprintf("Stages: %s", strings.Join(safeStages, ", "))
 }
 
-func truncateMiddle(s string, width int) string {
-	if width <= 0 {
+func renderNodeRow(node NodeItem, selected, compact bool, m rowMetrics, t *styles.Theme) string {
+	rowBase := t.S().Base
+	nameStyle := rowBase.Foreground(t.FgBase)
+	pointer := rowBase.Render("  ")
+	if selected {
+		rowBase = rowBase.Background(t.SelectedBackground)
+		nameStyle = rowBase.Foreground(t.FgBase).Bold(true)
+		pointer = rowBase.Foreground(t.StageFocusedBorder).Bold(true).Render("▸ ")
+	}
+	stageStyle := rowBase.Foreground(t.SubtleText)
+
+	pad := func(body string) string {
+		left := rowBase.Render(strings.Repeat(" ", m.padX))
+		rightW := max(0, m.innerW-m.padX-ansi.StringWidth(body))
+		return left + body + rowBase.Render(strings.Repeat(" ", rightW))
+	}
+
+	prefix, availW := "", m.contentW
+	if m.contentW > pointerWidth {
+		prefix, availW = pointer, m.contentW-pointerWidth
+	}
+	truncName := truncateMiddle(node.safeDisplayName(), availW)
+	trail := max(0, availW-ansi.StringWidth(truncName))
+	nameLine := pad(prefix + nameStyle.Render(truncName) + rowBase.Render(strings.Repeat(" ", trail)))
+
+	if compact {
+		return nameLine
+	}
+
+	indent := stageIndent
+	if m.contentW <= len(stageIndent)+6 {
+		indent = narrowStageIndent
+	}
+	if m.contentW <= len(indent) {
+		indent = ""
+	}
+	stagesText := ansi.Truncate(indent+node.stagesLineText(), m.contentW, "…")
+	stagesTrail := max(0, m.contentW-ansi.StringWidth(stagesText))
+	stagesLine := pad(stageStyle.Render(stagesText) + rowBase.Render(strings.Repeat(" ", stagesTrail)))
+
+	return lipgloss.JoinVertical(lipgloss.Left, nameLine, stagesLine)
+}
+
+func truncateMiddle(s string, maxWidth int) string {
+	if maxWidth <= 0 {
 		return ""
 	}
-	if lipgloss.Width(s) <= width {
+	width := ansi.StringWidth(s)
+	if width <= maxWidth {
 		return s
 	}
 
 	const ellipsis = "…"
-	if width <= lipgloss.Width(ellipsis) {
-		return ansi.Truncate(ellipsis, width, "")
+	if maxWidth == 1 {
+		return ellipsis
 	}
 
-	remaining := width - lipgloss.Width(ellipsis)
-	headWidth := (remaining + 1) / 2
-	tailWidth := remaining - headWidth
-	stringWidth := lipgloss.Width(s)
-	return ansi.Truncate(s, headWidth, "") + ellipsis + ansi.Cut(s, stringWidth-tailWidth, stringWidth)
+	rem := maxWidth - 1
+	headW := (rem + 1) / 2
+	tailW := rem - headW
+	return ansi.Truncate(s, headW, "") + ellipsis + ansi.Cut(s, width-tailW, width)
 }

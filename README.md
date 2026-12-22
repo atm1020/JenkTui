@@ -224,6 +224,7 @@ The filename without `.json` is the theme name. A file whose name matches a buil
         "select": ["enter"],
         "up": ["up", "k"],
         "down": ["down", "j"],
+        "filter": ["/"],
         "close": ["ctrl+c"]
       },
       "node_selector": {
