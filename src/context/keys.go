@@ -80,6 +80,7 @@ type ThemeSelectorDialogKeyMapConfig struct {
 	Select KeyBinding `json:"select"`
 	Up     KeyBinding `json:"up"`
 	Down   KeyBinding `json:"down"`
+	Filter KeyBinding `json:"filter"`
 	Close  KeyBinding `json:"close"`
 }
 

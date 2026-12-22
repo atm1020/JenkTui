@@ -97,6 +97,7 @@ func getDefaultKeyMapConfig() context.KeyMapConfig {
 				Select: context.KeyBinding{"enter"},
 				Up:     context.KeyBinding{"up", "k"},
 				Down:   context.KeyBinding{"down", "j"},
+				Filter: context.KeyBinding{"/"},
 				Close:  context.KeyBinding{"ctrl+c"},
 			},
 			NodeSelector: context.NodeSelectorDialogKeyMapConfig{

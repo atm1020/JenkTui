@@ -93,7 +93,7 @@ func (m *ThemeSelectorDialog) Update(msg tea.Msg) (util.JenkTuiDialogModel, tea.
 		m.resize(msg.Width, msg.Height)
 		return m, nil
 	}
-	if m.filtering {
+	if m.inputActive() {
 		return m, m.updateFilterInput(msg)
 	}
 	return m, nil
@@ -150,6 +150,10 @@ func (m *ThemeSelectorDialog) hasFilterQuery() bool {
 
 func (m *ThemeSelectorDialog) filterVisible() bool {
 	return m.filtering || m.hasFilterQuery()
+}
+
+func (m *ThemeSelectorDialog) inputActive() bool {
+	return m.filtering && m.showInput
 }
 
 func (m *ThemeSelectorDialog) resize(width, height int) {
@@ -250,25 +254,25 @@ func (m *ThemeSelectorDialog) subtitleLabel() string {
 }
 
 func (m *ThemeSelectorDialog) footerHints() []dialogshell.Hint {
-	if m.filtering {
-		return []dialogshell.Hint{
-			{Key: "enter", Desc: "apply"},
-			{Key: "esc", Desc: "clear"},
-			{Key: m.keyMap.Close.Help().Key, Desc: m.keyMap.Close.Help().Desc},
-		}
+	if m.inputActive() {
+		return dialogshell.HintsFromBindings([]key.Binding{
+			filterApplyBinding,
+			filterClearBinding,
+			m.keyMap.Close,
+		})
 	}
-	hints := dialogshell.HintsFromBindings(m.keyMap.ShortHelp())
-	filterHint := dialogshell.Hint{Key: "/", Desc: "filter"}
+	filterHintBinding := m.keyMap.Filter
 	if m.hasFilterQuery() {
-		filterHint = dialogshell.Hint{Key: "esc", Desc: "clear"}
+		filterHintBinding = filterClearBinding
 	}
-	if len(hints) >= 1 {
-		out := make([]dialogshell.Hint, 0, len(hints)+1)
-		out = append(out, hints[0], filterHint)
-		out = append(out, hints[1:]...)
-		return out
+	short := m.keyMap.ShortHelp()
+	if len(short) >= 1 {
+		out := make([]key.Binding, 0, len(short)+1)
+		out = append(out, short[0], filterHintBinding)
+		out = append(out, short[1:]...)
+		return dialogshell.HintsFromBindings(out)
 	}
-	return append(hints, filterHint)
+	return dialogshell.HintsFromBindings(append(short, filterHintBinding))
 }
 
 func (m *ThemeSelectorDialog) renderInput() string {
@@ -318,38 +322,43 @@ func (m *ThemeSelectorDialog) handleKeyPress(msg tea.KeyPressMsg) tea.Cmd {
 		styles.SwitchTheme(m.currentTheme)
 		return util.CmdHandler(util.CloseDialogMsg{})
 	}
-	if m.filtering {
+	if m.inputActive() {
 		return m.handleFilteringKeyPress(msg)
 	}
 	return m.handleBrowseKeyPress(msg)
 }
 
 func (m *ThemeSelectorDialog) handleFilteringKeyPress(msg tea.KeyPressMsg) tea.Cmd {
-	switch msg.Code {
-	case tea.KeyEsc:
+	switch {
+	case key.Matches(msg, filterClearBinding):
 		return m.clearFilter()
-	case tea.KeyEnter:
+	case key.Matches(msg, filterApplyBinding):
 		if !m.hasFilterQuery() {
 			return m.clearFilter()
 		}
 		m.filtering = false
 		m.filterInput.Blur()
 		return nil
-	case tea.KeyUp:
+	case msg.Code == tea.KeyUp:
 		return m.moveCursor(-1)
-	case tea.KeyDown:
+	case msg.Code == tea.KeyDown:
 		return m.moveCursor(1)
 	}
 	return m.updateFilterInput(msg)
 }
 
 func (m *ThemeSelectorDialog) handleBrowseKeyPress(msg tea.KeyPressMsg) tea.Cmd {
-	if msg.Code == tea.KeyEsc && m.hasFilterQuery() {
+	if key.Matches(msg, filterClearBinding) && m.hasFilterQuery() {
 		return m.clearFilter()
 	}
-	if msg.String() == "/" {
+	if key.Matches(msg, m.keyMap.Filter) {
 		m.filtering = true
 		m.resize(m.wWidth, m.wHeight)
+		if !m.showInput {
+			m.filtering = false
+			m.filterInput.Blur()
+			return nil
+		}
 		return m.filterInput.Focus()
 	}
 	if key.Matches(msg, m.keyMap.Up) {

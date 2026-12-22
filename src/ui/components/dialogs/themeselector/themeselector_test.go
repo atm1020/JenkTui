@@ -325,3 +325,77 @@ func TestThemeSelectorIncludesCustomThemesWithPreviewAndConfirm(t *testing.T) {
 		t.Fatalf("confirm emitted %#v, want solar-custom", cmd())
 	}
 }
+
+func TestThemeSelectorHiddenFilterInputDoesNotCaptureKeys(t *testing.T) {
+	resetThemes(t, styles.Github)
+
+	d := newTestDialog(t, 100, 30, styles.Github)
+	_, _ = d.Update(tea.KeyPressMsg{Code: '/', Text: "/"})
+	if !d.filtering || !d.showInput {
+		t.Fatalf("expected active visible filter input, got filtering=%v showInput=%v", d.filtering, d.showInput)
+	}
+
+	// Shrink to an ultra-short terminal (maxInnerH < 2) so the filter input hides.
+	_, _ = d.Update(tea.WindowSizeMsg{Width: 60, Height: 6})
+	if d.showInput {
+		t.Fatal("expected filter input to hide on ultra-short terminal")
+	}
+	if !d.filtering {
+		t.Fatal("expected filtering intent to stay preserved across transient resize")
+	}
+	for _, hint := range d.footerHints() {
+		if hint.Desc == "apply" {
+			t.Fatalf("hidden filter input should not advertise apply hint: %#v", d.footerHints())
+		}
+	}
+
+	// Keys should browse the list rather than typing into the invisible filter input.
+	startCursor := d.cursor
+	_, _ = d.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	if got := d.filterInput.Value(); got != "" {
+		t.Fatalf("hidden filter input captured 'j': value=%q", got)
+	}
+	if d.cursor != startCursor+1 {
+		t.Fatalf("expected 'j' to move cursor from %d to %d, got %d", startCursor, startCursor+1, d.cursor)
+	}
+
+	// Resizing back up restores the visible, active filter input.
+	_, _ = d.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	if !d.showInput || !d.inputActive() {
+		t.Fatalf("expected filter input to resume when resized back up: filtering=%v showInput=%v", d.filtering, d.showInput)
+	}
+	_, _ = d.Update(tea.KeyPressMsg{Code: 'k', Text: "k"})
+	if got := d.filterInput.Value(); got != "k" {
+		t.Fatalf("expected resumed filter input to accept 'k', got %q", got)
+	}
+
+	// Starting filter while already ultra-short should not leave hidden input active.
+	d2 := newTestDialog(t, 60, 6, styles.Github)
+	_, _ = d2.Update(tea.KeyPressMsg{Code: '/', Text: "/"})
+	if d2.filtering || d2.showInput {
+		t.Fatalf("expected filter not to activate when input cannot fit: filtering=%v showInput=%v", d2.filtering, d2.showInput)
+	}
+}
+
+func TestThemeSelectorUsesConfiguredFilterKeybindingAndFooterHint(t *testing.T) {
+	resetThemes(t, styles.Github)
+
+	cfg := config.GetDefaultConfig()
+	cfg.KeyMapConfig.Dialog.ThemeSelector.Filter = appcontext.KeyBinding{"f"}
+	d := NewThemeSelectorDialog(&appcontext.ProgramContext{Config: cfg}, 100, 30, styles.Github)
+
+	plain := ansi.Strip(d.View())
+	if !strings.Contains(plain, "f filter") || strings.Contains(plain, "/ filter") {
+		t.Fatalf("expected configured 'f filter' hint instead of '/ filter':\n%s", plain)
+	}
+
+	_, _ = d.Update(tea.KeyPressMsg{Code: '/', Text: "/"})
+	if d.filtering {
+		t.Fatal("unbound '/' should not start filtering when filter is configured to 'f'")
+	}
+
+	_, _ = d.Update(tea.KeyPressMsg{Code: 'f', Text: "f"})
+	if !d.filtering {
+		t.Fatal("configured 'f' did not start filtering")
+	}
+}
