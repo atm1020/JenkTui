@@ -155,8 +155,13 @@ func (d *Dialog) resize(width, height int) {
 
 	maxInnerH := max(1, dialogshell.MaxOverlayHeight(height)-dialogshell.VerticalFrame)
 	switch {
+	case maxInnerH >= 7:
+		// top pad (1) + input (1) + divider (1) + rows + bottom pad (1) + footer divider (1) + footer (1)
+		d.showInput = true
+		d.showInputDivider = true
+		d.rowLimit = maxInnerH - 6
 	case maxInnerH >= 5:
-		// input (1) + divider (1) + rows + footer divider (1) + footer (1)
+		// compact: input (1) + divider (1) + rows + footer divider (1) + footer (1)
 		d.showInput = true
 		d.showInputDivider = true
 		d.rowLimit = maxInnerH - 4

@@ -219,7 +219,9 @@ func (a *App) openServerSetup(id string) tea.Cmd {
 	if server := findServerByID(a.ctx.Servers, id); server != nil {
 		settings = serversetup.Settings{ID: server.ID, Name: server.Name, URL: server.JenkinsURL, Username: server.Username, CAPath: server.CACertPath}
 	}
-	cleanup := a.replaceDialog(serversetup.New(a.ctx.ConfigDir, settings, a.wWidth, a.ctx.Config.KeyMapConfig.Dialog.ServerSetup))
+	d := serversetup.New(a.ctx.ConfigDir, settings, a.wWidth, a.ctx.Config.KeyMapConfig.Dialog.ServerSetup)
+	d.SetWindowHeight(a.wHeight)
+	cleanup := a.replaceDialog(d)
 	return tea.Batch(cleanup, a.dialog.Init())
 }
 
@@ -332,7 +334,11 @@ func (a *App) Init() tea.Cmd {
 }
 
 func (a *App) newServerSelectorDialog() *serverselector.Dialog {
-	return serverselector.New(a.ctx.Servers, a.wWidth, a.wHeight, a.ctx.Config.KeyMapConfig.Dialog.ServerSelector)
+	d := serverselector.New(a.ctx.Servers, a.wWidth, a.wHeight, a.ctx.Config.KeyMapConfig.Dialog.ServerSelector)
+	if !a.needsServerSelection && a.ctx.ServerConfig != nil {
+		d.SetActiveServerID(a.ctx.ServerConfig.ID)
+	}
+	return d
 }
 
 func (a *App) initJenkinsClient() tea.Cmd {
@@ -559,6 +565,7 @@ func (a *App) handleCloseDialog(msg util.CloseDialogMsg) tea.Cmd {
 		// Startup dialog dismissed without a pick — proceed with the
 		// already-resolved default server instead of leaving the app
 		// with no Jenkins client.
+		a.needsServerSelection = false
 		initCmd := a.initJenkinsClient()
 		return tea.Batch(cleanup, a.router.CurrentView().Init(), initCmd)
 	}
@@ -1041,6 +1048,7 @@ func (a *App) selectServer(server context.ServerConfig) tea.Cmd {
 	}
 	jenkinshttp.CloseIdle(a.httpClient)
 	a.ctx.ServerConfig = &server
+	a.needsServerSelection = false
 
 	a.ctx.Config.LastServerID = server.ID
 	if err := config.SaveConfig(a.ctx.ConfigDir, a.ctx.Config); err != nil {

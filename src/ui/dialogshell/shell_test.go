@@ -346,3 +346,38 @@ func TestTransparentSurfaceOmitsBackgroundSGR(t *testing.T) {
 		t.Fatalf("unexpected border formatting:\n%s", plain)
 	}
 }
+
+func TestVerticalBreathingPaddingAndCompactShedding(t *testing.T) {
+	styles.SwitchTheme(styles.Github)
+
+	roomy := ansi.Strip(Render(Options{
+		Title:        "Select Jenkins server",
+		Width:        50,
+		WindowHeight: 24,
+		FooterHints:  []Hint{{Key: "enter", Desc: "connect"}},
+	}, Section{Body: "Local\nLocal B", FullWidth: true}))
+
+	lines := strings.Split(roomy, "\n")
+	if strings.TrimSpace(strings.Trim(lines[1], "│")) != "" {
+		t.Fatalf("expected top breathing row below top border:\n%s", roomy)
+	}
+	// Footer is lines[len-2], footer divider is lines[len-3], bottom breathing row is lines[len-4].
+	if strings.TrimSpace(strings.Trim(lines[len(lines)-4], "│")) != "" {
+		t.Fatalf("expected bottom breathing row above footer divider:\n%s", roomy)
+	}
+
+	// Tight viewport sheds decorative breathing rows before clipping content.
+	tight := ansi.Strip(Render(Options{
+		Title:        "Select Jenkins server",
+		Width:        50,
+		WindowHeight: 9, // MaxOverlayHeight = 6 -> 4 inner rows (2 rows + divider + footer)
+		FooterHints:  []Hint{{Key: "enter", Desc: "connect"}},
+	}, Section{Body: "Local\nLocal B", FullWidth: true}))
+
+	if !strings.Contains(tight, "Local") || !strings.Contains(tight, "Local B") || !strings.Contains(tight, "enter connect") {
+		t.Fatalf("tight viewport dropped real content instead of shedding padding:\n%s", tight)
+	}
+	if got := len(strings.Split(tight, "\n")); got != MaxOverlayHeight(9) {
+		t.Fatalf("tight height = %d, want %d:\n%s", got, MaxOverlayHeight(9), tight)
+	}
+}

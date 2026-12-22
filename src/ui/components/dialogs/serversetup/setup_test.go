@@ -7,12 +7,16 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/atm1020/jenktui/src/config"
+	"github.com/atm1020/jenktui/src/ui/dialogshell"
+	"github.com/atm1020/jenktui/src/ui/styles"
 	"github.com/atm1020/jenktui/src/ui/util"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func newTestDialog(t *testing.T, settings Settings) *Dialog {
 	t.Helper()
 	d := New(t.TempDir(), settings, 100, config.GetDefaultConfig().KeyMapConfig.Dialog.ServerSetup)
+	d.SetWindowHeight(30)
 	_ = d.Init()
 	return d
 }
@@ -105,4 +109,157 @@ func TestAdvancedAndResize(t *testing.T) {
 		t.Fatalf("dialog too wide: %d", width)
 	}
 	var _ util.JenkTuiDialogModel = d
+}
+
+func TestServerSetupRendersInFramedDialogShell(t *testing.T) {
+	t.Run("create mode frame, focus pointer, and footer hints", func(t *testing.T) {
+		d := newTestDialog(t, Settings{})
+		plain := ansi.Strip(d.View())
+		lines := strings.Split(plain, "\n")
+		if !strings.HasPrefix(lines[0], "╭─ Set up Jenkins server ") || !strings.HasSuffix(lines[0], "╮") {
+			t.Fatalf("unexpected top border: %q", lines[0])
+		}
+		if strings.TrimSpace(strings.Trim(lines[1], "│")) != "" {
+			t.Fatalf("expected top breathing row below top border:\n%s", plain)
+		}
+		last := lines[len(lines)-1]
+		if !strings.HasPrefix(last, "╰") || !strings.HasSuffix(last, "╯") {
+			t.Fatalf("unexpected bottom border: %q", last)
+		}
+		if !strings.Contains(plain, "▸ Name") {
+			t.Fatalf("expected active focus pointer on Name field:\n%s", plain)
+		}
+		if !strings.Contains(plain, "enter test & save") || !strings.Contains(plain, " · ") {
+			t.Fatalf("expected dialogshell footer hints:\n%s", plain)
+		}
+
+		// Tab advances focus pointer to URL.
+		_ = press(d, tea.KeyTab)
+		moved := ansi.Strip(d.View())
+		if strings.Contains(moved, "▸ Name") || !strings.Contains(moved, "▸ URL") {
+			t.Fatalf("expected focus pointer to move to URL after Tab:\n%s", moved)
+		}
+	})
+
+	t.Run("edit mode title, token guidance placement, and advanced subtitle", func(t *testing.T) {
+		d := newTestDialog(t, Settings{ID: "srv-1", Name: "Local", URL: "http://localhost:8080", Username: "admin"})
+		_, _ = d.Update(tea.KeyPressMsg{Code: 'a', Mod: tea.ModCtrl})
+		plain := ansi.Strip(d.View())
+		lines := strings.Split(plain, "\n")
+		if !strings.HasPrefix(lines[0], "╭─ Edit Jenkins server ") || !strings.Contains(lines[0], "advanced") {
+			t.Fatalf("expected Edit title and advanced subtitle in top border: %q", lines[0])
+		}
+		tokenIdx := strings.Index(plain, "API token")
+		guideIdx := strings.Index(plain, "Leave token unchanged to keep the stored credential.")
+		caIdx := strings.Index(plain, "CA certificate (PEM)")
+		if tokenIdx < 0 || guideIdx < 0 || caIdx < 0 || tokenIdx >= guideIdx || guideIdx >= caIdx {
+			t.Fatalf("expected edit guidance right under API token and before CA certificate:\n%s", plain)
+		}
+	})
+}
+
+func TestServerSetupStatusAndErrorBanners(t *testing.T) {
+	d := newTestDialog(t, Settings{Name: "Local", URL: "http://localhost:8080", Username: "admin"})
+
+	// Testing banner.
+	d.testing = true
+	testingPlain := ansi.Strip(d.View())
+	if !strings.Contains(testingPlain, "● Testing connection… (five-second timeout)") {
+		t.Fatalf("expected testing banner:\n%s", testingPlain)
+	}
+	if strings.Contains(testingPlain, "enter test & save") || !strings.Contains(testingPlain, "cancel") {
+		t.Fatalf("expected testing footer hints to show only cancel:\n%s", testingPlain)
+	}
+
+	// Saving banner.
+	d.testing = false
+	d.saving = true
+	savingPlain := ansi.Strip(d.View())
+	if !strings.Contains(savingPlain, "● Saving server…") {
+		t.Fatalf("expected saving banner:\n%s", savingPlain)
+	}
+
+	// Error banner wraps cleanly inside frame width.
+	d.saving = false
+	d.errorText = "cannot verify TLS certificate: x509 certificate signed by unknown authority; configure a PEM CA certificate under advanced settings"
+	_, _ = d.Update(tea.WindowSizeMsg{Width: 54, Height: 26})
+	errPlain := ansi.Strip(d.View())
+	if !strings.Contains(errPlain, "× ") || !strings.Contains(errPlain, "unknown authority") {
+		t.Fatalf("expected error banner with wrapped message:\n%s", errPlain)
+	}
+	lines := strings.Split(errPlain, "\n")
+	outerW := ansi.StringWidth(lines[0])
+	if outerW > 54 {
+		t.Fatalf("error dialog width %d exceeds 54", outerW)
+	}
+	for i, line := range lines {
+		if got := ansi.StringWidth(line); got != outerW {
+			t.Fatalf("line %d width=%d, want uniform %d:\n%s", i, got, outerW, errPlain)
+		}
+	}
+}
+
+func TestServerSetupClampsAndWindowsOnShortViewport(t *testing.T) {
+	d := newTestDialog(t, Settings{ID: "srv-1", Name: "Local", URL: "http://localhost:8080", Username: "admin"})
+	_, _ = d.Update(tea.KeyPressMsg{Code: 'a', Mod: tea.ModCtrl})
+	d.errorText = "authentication failed; check username and API token"
+
+	// Compact fit on standard 24-row terminal with all 5 fields + error banner.
+	_, _ = d.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	w, h := d.Dimensions()
+	if w > 80 || h > dialogshell.MaxOverlayHeight(24) {
+		t.Fatalf("24-row dialog %dx%d exceeds overlay bounds 80x%d", w, h, dialogshell.MaxOverlayHeight(24))
+	}
+	plain24 := ansi.Strip(d.View())
+	if !strings.Contains(plain24, "CA certificate (PEM)") || !strings.Contains(plain24, "authentication failed") {
+		t.Fatalf("expected all 5 fields and error banner on 24-row terminal:\n%s", plain24)
+	}
+
+	// Very short terminal windows fields around focus while keeping error pinned.
+	_, _ = d.Update(tea.WindowSizeMsg{Width: 64, Height: 14})
+	// Tab to the 5th field (CA certificate).
+	for range 4 {
+		_ = press(d, tea.KeyTab)
+	}
+	w, h = d.Dimensions()
+	if w > 64 || h > dialogshell.MaxOverlayHeight(14) {
+		t.Fatalf("14-row dialog %dx%d exceeds overlay bounds 64x%d", w, h, dialogshell.MaxOverlayHeight(14))
+	}
+	shortPlain := ansi.Strip(d.View())
+	if !strings.Contains(shortPlain, "▸ CA certificate (PEM)") {
+		t.Fatalf("expected focused CA field visible in short viewport:\n%s", shortPlain)
+	}
+	if !strings.Contains(shortPlain, "authentication failed") {
+		t.Fatalf("expected pinned error banner visible in short viewport:\n%s", shortPlain)
+	}
+	if !strings.Contains(shortPlain, "/5") {
+		t.Fatalf("expected bottom-right field window range in short viewport:\n%s", shortPlain)
+	}
+}
+
+func TestServerSetupKeepsTransparentCanvas(t *testing.T) {
+	prevTheme := styles.GetCurrentThemeType()
+	styles.SwitchTheme(styles.Github)
+	t.Cleanup(func() { styles.SwitchTheme(prevTheme) })
+
+	d := newTestDialog(t, Settings{ID: "srv-1", Name: "Local", URL: "http://localhost:8080", Username: "admin"})
+	t.Cleanup(func() { _ = d.CleanUp() })
+
+	assertNoBg := func(label string) {
+		t.Helper()
+		view := d.View()
+		if strings.Contains(view, "[48;") || strings.Contains(view, ";48;") {
+			t.Fatalf("%s: expected transparent OSC 11 canvas with no background SGR:\n%q", label, view)
+		}
+	}
+
+	assertNoBg("normal")
+	d.testing = true
+	assertNoBg("testing")
+	d.testing = false
+	d.saving = true
+	assertNoBg("saving")
+	d.saving = false
+	d.errorText = "authentication failed"
+	assertNoBg("error")
 }

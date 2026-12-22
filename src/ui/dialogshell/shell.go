@@ -440,8 +440,9 @@ func clampAndPadSections(blocks []sectionBlock, footerLine string, padX, innerW,
 	}
 
 	body := flattenBlocks(blocks, true)
-	if maxInnerH == 0 || len(body)+len(footerRows) <= maxInnerH {
-		return assembleWithPadding(body, footerRows, fixedInnerH)
+	paddedBody := padBodyVertically(body)
+	if maxInnerH == 0 || len(paddedBody)+len(footerRows) <= maxInnerH {
+		return assembleWithPadding(paddedBody, footerRows, fixedInnerH)
 	}
 
 	// Pass 1: shed decorative leading/trailing blank rows from unpinned
@@ -529,6 +530,26 @@ func assembleWithPadding(body, footerRows []bodyRow, fixedInnerH int) []bodyRow 
 	}
 	out = append(out, footerRows...)
 	if len(out) == 0 {
+		out = append(out, bodyRow{})
+	}
+	return out
+}
+
+func padBodyVertically(rows []bodyRow) []bodyRow {
+	if len(rows) == 0 {
+		return rows
+	}
+	needTop := !rows[0].isDivider && rows[0].text != ""
+	needBottom := !rows[len(rows)-1].isDivider && rows[len(rows)-1].text != ""
+	if !needTop && !needBottom {
+		return rows
+	}
+	out := make([]bodyRow, 0, len(rows)+2)
+	if needTop {
+		out = append(out, bodyRow{})
+	}
+	out = append(out, rows...)
+	if needBottom {
 		out = append(out, bodyRow{})
 	}
 	return out

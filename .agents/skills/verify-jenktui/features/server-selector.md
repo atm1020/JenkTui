@@ -9,26 +9,35 @@ CA certificate and a read-only test before saving.
 ## Sub-features
 
 - `server-startup-picker`: with 2 or more servers and no `last_server_id`,
-  the app starts on the `Select Jenkins server` dialog, which lists
-  `<name>  <url>` rows. Dismissing the startup picker with `ctrl+c` falls back
-  to the first server without writing `last_server_id`.
+  the app starts on the framed `╭─ Select Jenkins server` dialog (with top-right
+  server count, top/bottom vertical breathing padding, and `·`-separated footer
+  hints), which aligns server name and URL columns with a full-width selection
+  highlight and `▸` pointer (scrolling with a bottom-right range readout on
+  short windows). Dismissing the startup picker with `ctrl+c` falls back to the
+  first server without writing `last_server_id`.
 - `server-pick`: Enter connects. The home splash shows that server's URL and
   Jenkins version, and the footer identity badge shows `<user> · <ServerName>`.
 - `server-remember`: the choice is written to `config.json` as
   `last_server_id`, so the next start skips the picker.
 - `server-switch`: `ctrl+s` (or Command Palette `P` → `Switch Server`) reopens
-  the picker from any page. Picking another server returns to home, updates the
-  footer identity badge, and updates `last_server_id`.
+  the framed picker from any page and marks the active server row with a
+  right-aligned `current` badge when width allows. Picking another server
+  returns to home, updates the footer identity badge, and updates
+  `last_server_id`.
 - `server-scope`: favorites and My Runs rows are keyed by server id. Data
   created on one server does not show on another.
-- `server-setup`: `a` adds and `e` edits the selected connection. Tab and
-  Shift+Tab change fields; `ctrl+a` reveals the optional CA certificate.
-  Enter tests and saves; `esc` or `ctrl+c` cancels (including an in-flight test,
-  though keys are ignored while saving), returning to the picker when servers
-  exist or quitting cleanly without creating `server.json` on 0-server first-run.
+- `server-setup`: `a` opens the framed `╭─ Set up Jenkins server` dialog and
+  `e` opens `╭─ Edit Jenkins server` for the selected connection. Active fields
+  show a `▸` label pointer and themed input focus; Tab and Shift+Tab change
+  fields; `ctrl+a` reveals the optional `CA certificate (PEM)` field (and adds
+  `advanced` in the top border). Enter shows a pinned `● Testing connection…` /
+  `● Saving server…` status banner or wrapped `×` validation error banner; `esc`
+  or `ctrl+c` cancels (including an in-flight test, though keys are ignored
+  while saving), returning to the picker when servers exist or quitting cleanly
+  without creating `server.json` on 0-server first-run.
 - `server-token`: editing never loads the stored token into the form;
-  leaving its placeholder unchanged keeps the credential behind the setup
-  boundary.
+  leaving its placeholder (`**..`) unchanged keeps the credential behind the
+  setup boundary, with inline guidance directly beneath the `API token` field.
 - `server-ca`: a private-CA HTTPS endpoint requires a readable PEM CA path.
   A failed connection test keeps the form open without saving; a successful
   test saves and connects to the edited server.
@@ -57,13 +66,16 @@ Preconditions:
 Steps:
 
 - **Startup picker.**
-  - Run `$J snap RUN server-startup-picker`. It shows `Local` and `Local B`.
+  - Run `$J snap RUN server-startup-picker`. It shows the framed
+    `╭─ Select Jenkins server` dialog with top/bottom breathing padding,
+    aligned `Local` and `Local B` rows, and no `current` badge yet.
 - **Pick the first server.**
   - Run `$J keys RUN Enter && $J crumb RUN 'Local.*home' && $J wait RUN 'Jenkins +[0-9]+\.[0-9]+'`.
   - Proof: `python3 -c "import json;print(json.load(open('$CFG'))['last_server_id'])"`
     prints `local`.
 - **Switch.**
-  - Run `$J keys RUN C-s && $J wait RUN 'Select Jenkins server'`.
+  - Run `$J keys RUN C-s && $J wait RUN '╭─ Select Jenkins server'`. Confirm the
+    `Local` row shows `current`.
   - Run `$J keys RUN j Enter && $J crumb RUN 'Local B.*home' && $J wait RUN 'Jenkins +[0-9]+\.[0-9]+'`
     (do not wait on bare `home` alone: the footer keeps showing `Local │ home`
     while the picker is still open).

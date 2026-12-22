@@ -17,7 +17,7 @@ type KeyMap struct {
 }
 
 func (k KeyMap) ShortHelp() []key.Binding {
-	return []key.Binding{k.Up, k.Down, k.Select, k.Add, k.Edit, k.Close}
+	return []key.Binding{k.Select, k.Add, k.Edit, k.Close, k.Up, k.Down}
 }
 
 func (k KeyMap) FullHelp() [][]key.Binding {

@@ -2,6 +2,8 @@ package serversetup
 
 import (
 	"context"
+	"fmt"
+	"image/color"
 	"strings"
 
 	"charm.land/bubbles/v2/help"
@@ -11,10 +13,29 @@ import (
 	"charm.land/lipgloss/v2"
 	appcontext "github.com/atm1020/jenktui/src/context"
 	setup "github.com/atm1020/jenktui/src/serversetup"
+	"github.com/atm1020/jenktui/src/ui/dialogshell"
 	"github.com/atm1020/jenktui/src/ui/styles"
 	"github.com/atm1020/jenktui/src/ui/util"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/google/uuid"
 )
+
+const (
+	// preferredOuterWidth keeps form fields compact and readable well short of
+	// the shared dialog ceiling while leaving room for primary footer hints.
+	preferredOuterWidth = 72
+	fieldIndent         = "  "
+	fieldIndentWidth    = 2
+	tokenFieldIndex     = 3
+)
+
+var fieldLabels = [5]string{
+	"Name",
+	"URL",
+	"Username",
+	"API token",
+	"CA certificate (PEM)",
+}
 
 // Settings is deliberately credential-free. The form cannot load a stored token.
 type Settings struct{ ID, Name, URL, Username, CAPath string }
@@ -44,15 +65,21 @@ type Dialog struct {
 	focus                   int
 	advanced                bool
 	width                   int
+	height                  int
 	keys                    KeyMap
-	help                    help.Model
 	testing, saving, closed bool
 	cancel                  context.CancelFunc
 	errorText               string
 }
 
 func New(dir string, settings Settings, width int, conf appcontext.ServerSetupDialogKeyMapConfig) *Dialog {
-	d := &Dialog{dir: dir, id: settings.ID, editing: settings.ID != "", width: width, keys: UserKeyMap(conf), help: help.New()}
+	d := &Dialog{
+		dir:     dir,
+		id:      settings.ID,
+		editing: settings.ID != "",
+		width:   width,
+		keys:    UserKeyMap(conf),
+	}
 	if d.id == "" {
 		d.id = uuid.NewString()
 	}
@@ -64,7 +91,7 @@ func New(dir string, settings Settings, width int, conf appcontext.ServerSetupDi
 		input.Prompt = "> "
 		input.Placeholder = placeholders[i]
 		input.SetValue(values[i])
-		if i == 3 {
+		if i == tokenFieldIndex {
 			input.EchoMode = textinput.EchoPassword
 			input.EchoCharacter = '*'
 			if d.editing {
@@ -73,8 +100,14 @@ func New(dir string, settings Settings, width int, conf appcontext.ServerSetupDi
 		}
 		d.inputs = append(d.inputs, input)
 	}
-	d.resize(width)
+	d.resize(width, 0)
 	return d
+}
+
+// SetWindowHeight supplies the terminal height to a dialog opened outside the
+// resize flow so its first render clamps and windows fields cleanly.
+func (d *Dialog) SetWindowHeight(height int) {
+	d.resize(d.width, height)
 }
 
 func (d *Dialog) Init() tea.Cmd { return d.inputs[d.focus].Focus() }
@@ -84,7 +117,7 @@ func (d *Dialog) Update(msg tea.Msg) (util.JenkTuiDialogModel, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return d, d.handleKey(msg)
 	case tea.WindowSizeMsg:
-		d.resize(msg.Width)
+		d.resize(msg.Width, msg.Height)
 	case verifiedMsg:
 		return d, d.handleVerified(msg)
 	case savedMsg:
@@ -101,39 +134,67 @@ func (d *Dialog) Update(msg tea.Msg) (util.JenkTuiDialogModel, tea.Cmd) {
 
 func (d *Dialog) View() string {
 	t := styles.GetTheme()
+	accent := t.StageFocusedBorder
+	if accent == nil {
+		accent = t.Primary
+	}
+
+	outerW := d.outerWidth()
+	contentW := dialogshell.ContentWidth(outerW)
+
 	title := "Set up Jenkins server"
 	if d.editing {
 		title = "Edit Jenkins server"
 	}
-	parts := []string{lipgloss.NewStyle().Bold(true).Foreground(t.Primary).Render(title), ""}
-	labels := []string{"Name", "URL", "Username", "API token", "CA certificate (PEM)"}
-	for i := 0; i < d.fieldCount(); i++ {
-		parts = append(parts, labels[i], d.inputs[i].View())
+	subtitle := ""
+	if d.advanced {
+		subtitle = "advanced"
 	}
-	if d.editing {
-		parts = append(parts, "Leave token unchanged to keep the stored credential.")
+
+	statusBody := d.renderStatus(t, contentW)
+	statusLines := 0
+	if statusBody != "" {
+		statusLines = strings.Count(statusBody, "\n") + 1
 	}
-	if d.testing {
-		parts = append(parts, "Testing connection… (five-second timeout)")
+
+	footerHints := d.footerHints()
+	bodyBudget := d.fieldBodyBudget(statusLines, len(footerHints) > 0)
+
+	blocks := d.buildFieldBlocks(t, accent, contentW)
+	formBody, bottomRight := assembleFieldBlocks(blocks, d.focus, bodyBudget)
+
+	sections := make([]dialogshell.Section, 0, 2)
+	sections = append(sections, dialogshell.Section{Body: formBody})
+	if statusBody != "" {
+		sections = append(sections, dialogshell.Section{
+			Body:   statusBody,
+			Pinned: true,
+		})
 	}
-	if d.saving {
-		parts = append(parts, "Saving server…")
-	}
-	if d.errorText != "" {
-		parts = append(parts, lipgloss.NewStyle().Foreground(t.Warning).Render(d.errorText))
-	}
-	parts = append(parts, "", d.help.ShortHelpView(d.keys.ShortHelp()))
-	return t.S().DialogBorder.Width(d.contentWidth()).Render(strings.Join(parts, "\n"))
+
+	return dialogshell.Render(dialogshell.Options{
+		Title:              title,
+		Subtitle:           subtitle,
+		BottomRight:        bottomRight,
+		Width:              outerW,
+		WindowHeight:       d.height,
+		TransparentSurface: true,
+		FooterHints:        footerHints,
+	}, sections...)
 }
 
 func (d *Dialog) UpdateFooter() tea.Cmd { return util.CmdFooterUrl("Server Setup") }
+
 func (d *Dialog) CleanUp() tea.Cmd {
 	d.closed = true
 	if d.cancel != nil {
 		d.cancel()
 		d.cancel = nil
 	}
-	d.inputs[3].SetValue("")
+	if d.focus >= 0 && d.focus < len(d.inputs) {
+		d.inputs[d.focus].Blur()
+	}
+	d.inputs[tokenFieldIndex].SetValue("")
 	return nil
 }
 
@@ -141,18 +202,21 @@ func (d *Dialog) Dimensions() (int, int) {
 	view := d.View()
 	return lipgloss.Width(view), lipgloss.Height(view)
 }
+
 func (d *Dialog) KeyMap() help.KeyMap { return d.keys }
 
-// The form's fields read best well short of the shared dialog ceiling, so
-// keep its own 68-col cap on top of the shared floor.
-func (d *Dialog) contentWidth() int { return min(68, styles.ClampDialogWidth(d.width-6, d.width)) }
+func (d *Dialog) outerWidth() int {
+	return dialogshell.ClampWidth(preferredOuterWidth, d.width)
+}
 
-func (d *Dialog) resize(width int) {
+func (d *Dialog) resize(width, height int) {
 	d.width = width
+	d.height = height
+	contentW := dialogshell.ContentWidth(d.outerWidth())
 	for i := range d.inputs {
-		d.inputs[i].SetWidth(max(1, d.contentWidth()-4))
+		promptW := lipgloss.Width(d.inputs[i].Prompt)
+		d.inputs[i].SetWidth(max(1, contentW-fieldIndentWidth-promptW-1))
 	}
-	d.help.SetWidth(d.contentWidth())
 }
 
 func (d *Dialog) fieldCount() int {
@@ -160,6 +224,198 @@ func (d *Dialog) fieldCount() int {
 		return 5
 	}
 	return 4
+}
+
+func (d *Dialog) buildFieldBlocks(t *styles.Theme, accent color.Color, contentW int) [][]string {
+	base := t.S().Base
+	activeLabelStyle := base.Foreground(accent).Bold(true)
+	inactiveLabelStyle := base.Foreground(t.SubtleText)
+	guidanceStyle := base.Foreground(t.SubtleText).Italic(true)
+
+	labelMaxW := max(1, contentW-fieldIndentWidth)
+	inputMaxW := max(1, contentW-fieldIndentWidth)
+
+	count := d.fieldCount()
+	blocks := make([][]string, 0, count)
+	locked := d.testing || d.saving
+
+	for i := range count {
+		focused := i == d.focus && !locked
+		labelText := ansi.Truncate(fieldLabels[i], labelMaxW, "…")
+		var labelLine string
+		if focused {
+			labelLine = activeLabelStyle.Render("▸ " + labelText)
+		} else {
+			labelLine = inactiveLabelStyle.Render(fieldIndent + labelText)
+		}
+
+		inputLine := fieldIndent + renderFieldInput(d.inputs[i], focused, t, accent, inputMaxW)
+		lines := []string{labelLine, inputLine}
+
+		if i == tokenFieldIndex && d.editing {
+			wrapped := dialogshell.WrapText("Leave token unchanged to keep the stored credential.", inputMaxW)
+			for _, gLine := range strings.Split(wrapped, "\n") {
+				lines = append(lines, fieldIndent+guidanceStyle.Render(gLine))
+			}
+		}
+		blocks = append(blocks, lines)
+	}
+	return blocks
+}
+
+func renderFieldInput(in textinput.Model, focused bool, t *styles.Theme, accent color.Color, maxW int) string {
+	base := t.S().Base
+	st := in.Styles()
+	if focused {
+		st.Focused.Prompt = base.Foreground(accent).Bold(true)
+		st.Focused.Text = base.Foreground(t.FgBase)
+		st.Focused.Placeholder = base.Foreground(t.SubtleText)
+	} else {
+		st.Focused.Prompt = base.Foreground(t.FaintBorder)
+		st.Focused.Text = base.Foreground(t.SubtleText)
+		st.Focused.Placeholder = base.Foreground(t.SubtleText)
+	}
+	st.Blurred.Prompt = base.Foreground(t.FaintBorder)
+	st.Blurred.Text = base.Foreground(t.FgBase)
+	st.Blurred.Placeholder = base.Foreground(t.SubtleText)
+	in.SetStyles(st)
+	return ansi.Truncate(in.View(), maxW, "…")
+}
+
+func (d *Dialog) renderStatus(t *styles.Theme, contentW int) string {
+	switch {
+	case d.testing:
+		return renderStatusBanner("●", "Testing connection… (five-second timeout)", t.Info, t, contentW)
+	case d.saving:
+		return renderStatusBanner("●", "Saving server…", t.Success, t, contentW)
+	case d.errorText != "":
+		return renderStatusBanner("×", d.errorText, t.Error, t, contentW)
+	default:
+		return ""
+	}
+}
+
+func renderStatusBanner(icon, message string, fg color.Color, t *styles.Theme, contentW int) string {
+	base := t.S().Base
+	iconStyle := base.Foreground(fg).Bold(true)
+	textStyle := base.Foreground(fg)
+
+	prefixW := ansi.StringWidth(icon) + 1
+	wrapW := max(1, contentW-prefixW)
+	lines := strings.Split(dialogshell.WrapText(message, wrapW), "\n")
+
+	indent := strings.Repeat(" ", prefixW)
+	out := make([]string, len(lines))
+	for i, line := range lines {
+		if i == 0 {
+			out[i] = iconStyle.Render(icon) + " " + textStyle.Render(line)
+		} else {
+			out[i] = indent + textStyle.Render(line)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+func (d *Dialog) footerHints() []dialogshell.Hint {
+	if d.saving {
+		return nil
+	}
+	if d.testing {
+		return dialogshell.HintsFromBindings([]key.Binding{d.keys.Close})
+	}
+	return dialogshell.HintsFromBindings([]key.Binding{
+		d.keys.Submit,
+		d.keys.Next,
+		d.keys.Advanced,
+		d.keys.Close,
+		d.keys.Previous,
+	})
+}
+
+func (d *Dialog) fieldBodyBudget(statusLines int, hasFooter bool) int {
+	if d.height <= 0 {
+		return 0
+	}
+	maxInnerH := max(1, dialogshell.MaxOverlayHeight(d.height)-dialogshell.VerticalFrame)
+	reserved := 0
+	if hasFooter {
+		if maxInnerH >= 4 {
+			reserved += 2 // footer divider + hint line
+		} else if maxInnerH == 3 {
+			reserved++
+		}
+	}
+	if statusLines > 0 {
+		reserved += statusLines + 1 // divider + status lines
+	}
+	// Reserve top/bottom breathing padding when the viewport is roomy enough.
+	if maxInnerH-reserved >= 6 {
+		reserved += 2
+	}
+	return max(1, maxInnerH-reserved)
+}
+
+func assembleFieldBlocks(blocks [][]string, focus, budget int) (string, string) {
+	if len(blocks) == 0 {
+		return "", ""
+	}
+	compactTotal := 0
+	for _, b := range blocks {
+		compactTotal += len(b)
+	}
+	spacedTotal := compactTotal + max(0, len(blocks)-1)
+
+	if budget == 0 || spacedTotal <= budget {
+		var out []string
+		for i, b := range blocks {
+			if i > 0 {
+				out = append(out, "")
+			}
+			out = append(out, b...)
+		}
+		return strings.Join(out, "\n"), ""
+	}
+
+	if compactTotal <= budget {
+		var out []string
+		for _, b := range blocks {
+			out = append(out, b...)
+		}
+		return strings.Join(out, "\n"), ""
+	}
+
+	// Short terminal: keep the focused field visible and expand to neighboring
+	// fields that fit within budget.
+	focusIdx := min(max(0, focus), len(blocks)-1)
+	start, end := focusIdx, focusIdx+1
+	used := len(blocks[focusIdx])
+
+	for {
+		expanded := false
+		if end < len(blocks) && used+len(blocks[end]) <= budget {
+			used += len(blocks[end])
+			end++
+			expanded = true
+		}
+		if start > 0 && used+len(blocks[start-1]) <= budget {
+			start--
+			used += len(blocks[start])
+			expanded = true
+		}
+		if !expanded {
+			break
+		}
+	}
+
+	var out []string
+	for i := start; i < end; i++ {
+		out = append(out, blocks[i]...)
+	}
+	if len(out) > budget {
+		out = out[:budget]
+	}
+	bottomRight := fmt.Sprintf("%d-%d/%d", start+1, end, len(blocks))
+	return strings.Join(out, "\n"), bottomRight
 }
 
 func (d *Dialog) handleKey(msg tea.KeyPressMsg) tea.Cmd {
@@ -202,7 +458,14 @@ func (d *Dialog) move(delta int) tea.Cmd {
 func (d *Dialog) test() tea.Cmd {
 	d.testing = true
 	d.errorText = ""
-	draft := setup.Draft{ID: d.id, Name: d.inputs[0].Value(), URL: d.inputs[1].Value(), Username: d.inputs[2].Value(), ReplacementToken: d.inputs[3].Value(), CAPath: d.inputs[4].Value()}
+	draft := setup.Draft{
+		ID:               d.id,
+		Name:             d.inputs[0].Value(),
+		URL:              d.inputs[1].Value(),
+		Username:         d.inputs[2].Value(),
+		ReplacementToken: d.inputs[tokenFieldIndex].Value(),
+		CAPath:           d.inputs[4].Value(),
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	d.cancel = cancel
 	dir := d.dir
@@ -239,6 +502,6 @@ func (d *Dialog) handleSaved(msg savedMsg) tea.Cmd {
 		d.errorText = msg.err.Error()
 		return nil
 	}
-	d.inputs[3].SetValue("")
+	d.inputs[tokenFieldIndex].SetValue("")
 	return util.CmdHandler(SavedMsg{Dialog: d, ID: d.id})
 }
