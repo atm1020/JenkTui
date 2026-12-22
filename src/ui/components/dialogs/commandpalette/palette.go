@@ -113,12 +113,11 @@ func (d *Dialog) View() string {
 	})
 
 	return dialogshell.Render(dialogshell.Options{
-		Title:              d.title,
-		BottomRight:        bottomRight,
-		Width:              d.layout.outerW,
-		WindowHeight:       d.windowHeight,
-		TransparentSurface: true,
-		FooterHints:        dialogshell.HintsFromBindings(d.keys.ShortHelp()),
+		Title:        d.title,
+		BottomRight:  bottomRight,
+		Width:        d.layout.outerW,
+		WindowHeight: d.windowHeight,
+		FooterHints:  dialogshell.HintsFromBindings(d.keys.ShortHelp()),
 	}, sections...)
 }
 
@@ -159,7 +158,7 @@ func (d *Dialog) resize(width, height int) {
 		// input (1) + divider (1) + rows + footer divider (1) + footer (1)
 		d.showInput = true
 		d.showInputDivider = true
-		d.rowLimit = maxInnerH - 4
+		d.rowLimit = dialogshell.BodyHeightBudget(height, 2, true)
 	case maxInnerH >= 2:
 		// input (1) + active row (1); dialogshell keeps footer/divider only if space allows.
 		d.showInput = true

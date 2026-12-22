@@ -22,6 +22,7 @@ import (
 	"github.com/atm1020/jenktui/src/ui/buildaction"
 	"github.com/atm1020/jenktui/src/ui/components/build"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/commandpalette"
+	"github.com/atm1020/jenktui/src/ui/components/dialogs/confirm"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/errorpage"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/serverselector"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/serversetup"
@@ -214,12 +215,116 @@ type setupServersLoadedMsg struct {
 	err     error
 }
 
+type serverDeletedMsg struct {
+	id      string
+	name    string
+	cursor  int
+	servers []context.ServerConfig
+	err     error
+}
+
+type cancelDeleteServerMsg struct {
+	dialog *confirm.ConfirmDialog
+	cursor int
+}
+
+func (a *App) confirmDeleteServer(msg serverselector.DeleteMsg) tea.Cmd {
+	server := findServerByID(a.ctx.Servers, msg.ID)
+	if server == nil {
+		return nil
+	}
+	name := server.Name
+	question := fmt.Sprintf("Delete server %q?", name)
+	switch {
+	case len(a.ctx.Servers) == 1:
+		question = fmt.Sprintf("Delete server %q?\n\nThis is the last configured server. You will be returned to Server Setup.", name)
+	case !a.needsServerSelection && a.ctx.ServerConfig != nil && a.ctx.ServerConfig.ID == server.ID:
+		question = fmt.Sprintf("Delete active server %q?\n\nYou will disconnect and return to the server selector.", name)
+	}
+	var dlg *confirm.ConfirmDialog
+	onConfirm := deleteServerCmd(a.ctx.ConfigDir, server.ID, name, msg.Cursor)
+	onCancel := func() tea.Msg {
+		return cancelDeleteServerMsg{dialog: dlg, cursor: msg.Cursor}
+	}
+	dlg = confirm.NewConfirmDialog(question, onConfirm, onCancel, a.ctx.Config.KeyMapConfig.Dialog.Confirm)
+	_, _ = dlg.Update(tea.WindowSizeMsg{Width: a.wWidth, Height: a.wHeight})
+	cleanup := a.replaceDialog(dlg)
+	return tea.Batch(cleanup, dlg.Init())
+}
+
+func deleteServerCmd(configDir, id, name string, cursor int) tea.Cmd {
+	return func() tea.Msg {
+		remaining, err := config.DeleteServerConfig(configDir, id)
+		if err != nil {
+			return serverDeletedMsg{id: id, name: name, cursor: cursor, err: err}
+		}
+		if cfg, loadErr := config.LoadConfig(configDir); loadErr != nil {
+			log.Warn("Failed to read config while clearing deleted last server", "error", loadErr)
+		} else if cfg.LastServerID == id {
+			cfg.LastServerID = ""
+			if saveErr := config.SaveConfig(configDir, cfg); saveErr != nil {
+				log.Warn("Failed to clear deleted last server from config", "error", saveErr)
+			}
+		}
+		return serverDeletedMsg{
+			id:      id,
+			name:    name,
+			cursor:  cursor,
+			servers: remaining,
+		}
+	}
+}
+
+func (a *App) handleCancelDeleteServer(msg cancelDeleteServerMsg) tea.Cmd {
+	if a.dialog != nil && a.dialog != msg.dialog {
+		return nil
+	}
+	sel := a.newServerSelectorDialog()
+	sel.SetCursor(msg.cursor)
+	cleanup := a.replaceDialog(sel)
+	return tea.Batch(cleanup, sel.Init())
+}
+
+func (a *App) handleServerDeleted(msg serverDeletedMsg) tea.Cmd {
+	if msg.err != nil {
+		return a.handleError(util.ErrorMsg{Title: "Delete server failed", Error: msg.err})
+	}
+	deletedActive := a.ctx.ServerConfig != nil && a.ctx.ServerConfig.ID == msg.id
+	a.ctx.Servers = msg.servers
+	if a.ctx.Config != nil && a.ctx.Config.LastServerID == msg.id {
+		a.ctx.Config.LastServerID = ""
+	}
+	toast := util.CmdHandler(util.FooterNotiMsg{
+		Message: fmt.Sprintf("Deleted server %q", msg.name),
+		Type:    util.NotiInfo,
+	})
+	if len(msg.servers) == 0 {
+		a.disconnectActiveServer()
+		a.needsServerSelection = false
+		return tea.Batch(a.openServerSetup(""), toast)
+	}
+	if deletedActive {
+		a.disconnectActiveServer()
+		a.needsServerSelection = true
+	} else if a.ctx.ServerConfig != nil {
+		// Re-point ServerConfig into the replacement slice so it does not
+		// retain a reference to the deleted backing array.
+		a.ctx.ServerConfig = findServerByID(msg.servers, a.ctx.ServerConfig.ID)
+	}
+	sel := a.newServerSelectorDialog()
+	sel.SetCursor(msg.cursor)
+	cleanup := a.replaceDialog(sel)
+	return tea.Batch(cleanup, sel.Init(), toast)
+}
+
 func (a *App) openServerSetup(id string) tea.Cmd {
 	settings := serversetup.Settings{}
 	if server := findServerByID(a.ctx.Servers, id); server != nil {
 		settings = serversetup.Settings{ID: server.ID, Name: server.Name, URL: server.JenkinsURL, Username: server.Username, CAPath: server.CACertPath}
 	}
-	cleanup := a.replaceDialog(serversetup.New(a.ctx.ConfigDir, settings, a.wWidth, a.ctx.Config.KeyMapConfig.Dialog.ServerSetup))
+	d := serversetup.New(a.ctx.ConfigDir, settings, a.wWidth, a.ctx.Config.KeyMapConfig.Dialog.ServerSetup)
+	d.SetWindowHeight(a.wHeight)
+	cleanup := a.replaceDialog(d)
 	return tea.Batch(cleanup, a.dialog.Init())
 }
 
@@ -332,7 +437,11 @@ func (a *App) Init() tea.Cmd {
 }
 
 func (a *App) newServerSelectorDialog() *serverselector.Dialog {
-	return serverselector.New(a.ctx.Servers, a.wWidth, a.wHeight, a.ctx.Config.KeyMapConfig.Dialog.ServerSelector)
+	d := serverselector.New(a.ctx.Servers, a.wWidth, a.wHeight, a.ctx.Config.KeyMapConfig.Dialog.ServerSelector)
+	if !a.needsServerSelection && a.ctx.ServerConfig != nil {
+		d.SetActiveServerID(a.ctx.ServerConfig.ID)
+	}
+	return d
 }
 
 func (a *App) initJenkinsClient() tea.Cmd {
@@ -390,6 +499,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, a.selectServer(msg.Server)
 	case serverselector.SetupMsg:
 		return a, a.openServerSetup(msg.ID)
+	case serverselector.DeleteMsg:
+		return a, a.confirmDeleteServer(msg)
+	case serverDeletedMsg:
+		return a, a.handleServerDeleted(msg)
+	case cancelDeleteServerMsg:
+		return a, a.handleCancelDeleteServer(msg)
 	case serversetup.CancelMsg:
 		return a, a.cancelServerSetup(msg)
 	case serversetup.SavedMsg:
@@ -556,9 +671,16 @@ func (a *App) handleCloseDialog(msg util.CloseDialogMsg) tea.Cmd {
 	_, wasServerSelector := a.dialog.(*serverselector.Dialog)
 	cleanup := a.replaceDialog(nil)
 	if wasServerSelector && a.ctx.PollManager == nil {
+		if len(a.ctx.Servers) == 0 {
+			return tea.Batch(cleanup, a.openServerSetup(""))
+		}
+		if a.ctx.Jenkins == nil || a.ctx.ServerConfig == nil {
+			return tea.Batch(cleanup, a.selectServer(a.ctx.Servers[0]))
+		}
 		// Startup dialog dismissed without a pick — proceed with the
 		// already-resolved default server instead of leaving the app
 		// with no Jenkins client.
+		a.needsServerSelection = false
 		initCmd := a.initJenkinsClient()
 		return tea.Batch(cleanup, a.router.CurrentView().Init(), initCmd)
 	}
@@ -1020,6 +1142,44 @@ func (a *App) quit() tea.Cmd {
 	return tea.Quit
 }
 
+func (a *App) resetConnectionResources() {
+	if a.ctx.PollManager != nil {
+		a.ctx.PollManager.Stop()
+		a.ctx.PollManager = nil
+	}
+	if a.router != nil {
+		a.router.CleanUp()
+	}
+	jenkinshttp.CloseIdle(a.httpClient)
+	a.ctx.ResetGraphCapabilities()
+	// Close the previous store's SQLite pool; otherwise every server switch
+	// leaks a *sql.DB (connections + management goroutines) for the process
+	// lifetime.
+	if a.ctx.RunStore != nil {
+		if err := a.ctx.RunStore.Close(); err != nil {
+			log.Error("Failed to close run store on server switch", "error", err)
+		}
+	}
+	a.triggerUserCache = make(map[string]string)
+	a.notifiedCompletions = make(map[string]struct{})
+	a.shownCompletionFooters = nil
+}
+
+func (a *App) disconnectActiveServer() {
+	a.resetConnectionResources()
+	a.ctx.ServerConfig = nil
+	a.ctx.Jenkins = nil
+	a.httpClient = nil
+	a.ctx.RunStore = nil
+	a.jenkinsInitGen++
+	a.ctx.JenkinsInitPending = false
+	a.footer = footer.NewModel(a.ctx, "")
+	a.router = router.NewRouter()
+	a.router.SetInitialView(home.NewModel(a.ctx))
+	_, _ = a.footer.Update(tea.WindowSizeMsg{Width: a.wWidth, Height: a.maxHeight})
+	_ = a.router.Update(tea.WindowSizeMsg{Width: a.wWidth, Height: a.wHeight})
+}
+
 func (a *App) selectServer(server context.ServerConfig) tea.Cmd {
 	// Keep the current server active if the replacement client cannot be configured.
 	jenkins, httpClient, err := newJenkinsClient(&server, a.ctx.DataLogsDir)
@@ -1032,15 +1192,9 @@ func (a *App) selectServer(server context.ServerConfig) tea.Cmd {
 	}
 
 	cleanup := a.replaceDialog(nil)
-	if a.ctx.PollManager != nil {
-		a.ctx.PollManager.Stop()
-		a.ctx.PollManager = nil
-	}
-	if a.router != nil {
-		a.router.CleanUp()
-	}
-	jenkinshttp.CloseIdle(a.httpClient)
+	a.resetConnectionResources()
 	a.ctx.ServerConfig = &server
+	a.needsServerSelection = false
 
 	a.ctx.Config.LastServerID = server.ID
 	if err := config.SaveConfig(a.ctx.ConfigDir, a.ctx.Config); err != nil {
@@ -1049,22 +1203,10 @@ func (a *App) selectServer(server context.ServerConfig) tea.Cmd {
 	}
 
 	a.ctx.Jenkins, a.httpClient = jenkins, httpClient
-	a.ctx.ResetGraphCapabilities()
-	// Close the previous store's SQLite pool; otherwise every server switch
-	// leaks a *sql.DB (connections + management goroutines) for the process
-	// lifetime.
-	if a.ctx.RunStore != nil {
-		if err := a.ctx.RunStore.Close(); err != nil {
-			log.Error("Failed to close run store on server switch", "error", err)
-		}
-	}
 	a.ctx.RunStore = store.NewForServer(a.ctx.DataDir, server.ID)
 	a.footer = footer.NewModel(a.ctx, server.Username)
 	a.router = router.NewRouter()
 	a.router.SetInitialView(home.NewModel(a.ctx))
-	a.triggerUserCache = make(map[string]string)
-	a.notifiedCompletions = make(map[string]struct{})
-	a.shownCompletionFooters = nil
 
 	// The replacement components did not receive the terminal's original resize
 	// event. Apply the current dimensions immediately; otherwise the new home

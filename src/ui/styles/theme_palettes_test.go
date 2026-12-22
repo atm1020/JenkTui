@@ -121,19 +121,12 @@ func TestBuildThemeReusesMutedToken(t *testing.T) {
 	}
 }
 
-func TestBuildThemeDerivesOpaqueDialogBackground(t *testing.T) {
+func TestBuildThemeUsesTransparentDialogBackgroundByDefault(t *testing.T) {
 	resetThemeCatalog(t)
 	for _, themeType := range AvailableThemeTypes() {
 		resolved := buildTheme(paletteFor(themeType))
-		if resolved.DialogBackground == nil {
-			t.Fatalf("%s: DialogBackground is nil", themeType)
-		}
-		rgba := color.RGBAModel.Convert(resolved.DialogBackground).(color.RGBA)
-		if rgba.A != 255 {
-			t.Errorf("%s: DialogBackground alpha = %d, want 255 (opaque)", themeType, rgba.A)
-		}
-		if resolved.DialogBackground == resolved.BgBase {
-			t.Errorf("%s: DialogBackground equals BgBase %v; modal surface should stand apart from base", themeType, resolved.BgBase)
+		if resolved.DialogBackground != nil {
+			t.Errorf("%s: DialogBackground = %v, want nil (transparent OSC 11 canvas by default)", themeType, resolved.DialogBackground)
 		}
 	}
 }

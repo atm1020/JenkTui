@@ -260,7 +260,7 @@ func (c *ConfirmDialog) handleScrollKey(msg tea.KeyPressMsg) {
 }
 
 func (c *ConfirmDialog) submit(confirm bool) tea.Cmd {
-	cmds := []tea.Cmd{util.CmdHandler(util.CloseDialogMsg{})}
+	cmds := []tea.Cmd{util.CmdHandler(util.CloseDialogMsg{Dialog: c})}
 	// onConfirm / onCancel are already tea.Cmds (func() tea.Msg), built when the
 	// dialog was opened. Returning them here is what fires them; Bubble Tea runs
 	// them after Update. Do not call onConfirm() / onCancel().

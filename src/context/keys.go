@@ -101,6 +101,7 @@ type ServerSetupDialogKeyMapConfig struct {
 type ServerSelectorDialogKeyMapConfig struct {
 	Add    KeyBinding `json:"add"`
 	Edit   KeyBinding `json:"edit"`
+	Delete KeyBinding `json:"delete"`
 	Select KeyBinding `json:"select"`
 	Up     KeyBinding `json:"up"`
 	Down   KeyBinding `json:"down"`

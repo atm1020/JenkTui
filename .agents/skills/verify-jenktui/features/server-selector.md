@@ -9,26 +9,47 @@ CA certificate and a read-only test before saving.
 ## Sub-features
 
 - `server-startup-picker`: with 2 or more servers and no `last_server_id`,
-  the app starts on the `Select Jenkins server` dialog, which lists
-  `<name>  <url>` rows. Dismissing the startup picker with `ctrl+c` falls back
-  to the first server without writing `last_server_id`.
+  the app starts on the framed `╭─ Select Jenkins server` dialog (with top-right
+  server count, top/bottom vertical breathing padding, and `·`-separated footer
+  hints), which aligns server name and URL columns with a full-width selection
+  highlight and `▸` pointer (scrolling with a bottom-right range readout on
+  short windows). Dismissing the startup picker with `ctrl+c` falls back to the
+  first server without writing `last_server_id`.
 - `server-pick`: Enter connects. The home splash shows that server's URL and
   Jenkins version, and the footer identity badge shows `<user> · <ServerName>`.
 - `server-remember`: the choice is written to `config.json` as
   `last_server_id`, so the next start skips the picker.
 - `server-switch`: `ctrl+s` (or Command Palette `P` → `Switch Server`) reopens
-  the picker from any page. Picking another server returns to home, updates the
-  footer identity badge, and updates `last_server_id`.
+  the framed picker from any page and marks the active server row with a
+  right-aligned `current` badge when width allows. Picking another server
+  returns to home, updates the footer identity badge, and updates
+  `last_server_id`.
 - `server-scope`: favorites and My Runs rows are keyed by server id. Data
   created on one server does not show on another.
-- `server-setup`: `a` adds and `e` edits the selected connection. Tab and
-  Shift+Tab change fields; `ctrl+a` reveals the optional CA certificate.
-  Enter tests and saves; `esc` or `ctrl+c` cancels (including an in-flight test,
-  though keys are ignored while saving), returning to the picker when servers
-  exist or quitting cleanly without creating `server.json` on 0-server first-run.
+- `server-setup`: `a` opens the framed `╭─ Set up Jenkins server` dialog and
+  `e` opens `╭─ Edit Jenkins server` for the selected connection. Active fields
+  show a `▸` label pointer and themed input focus; Tab and Shift+Tab change
+  fields; `ctrl+a` reveals the optional `CA certificate (PEM)` field (and adds
+  `advanced` in the top border). Enter shows a pinned `● Testing connection…` /
+  `● Saving server…` status banner or wrapped `×` validation error banner; `esc`
+  or `ctrl+c` cancels (including an in-flight test, though keys are ignored
+  while saving), returning to the picker when servers exist or quitting cleanly
+  without creating `server.json` on 0-server first-run.
+- `server-delete`: `d` (configurable via `key_map.dialogs.server_selector.delete`)
+  opens the framed `Confirm` dialog (defaulting to `No`, showing only the server
+  name and never exposing credentials). Cancelling (`n`/`esc`) returns to the
+  picker with the cursor and config unchanged. Confirming (`y`) removes the
+  server from `server.json` atomically, clears `last_server_id` when it matched
+  the deleted server, shows a `Deleted server "<name>"` toast, and:
+  - for a non-current server, reopens the picker with the cursor clamped and the
+    active server intact;
+  - for the active server when others remain, disconnects and reopens the picker
+    (dismissing with `ctrl+c` switches safely to the first remaining server);
+  - for the last configured server, clears all connection state and opens
+    first-run `Set up Jenkins server` (where `esc`/`ctrl+c` quits cleanly).
 - `server-token`: editing never loads the stored token into the form;
-  leaving its placeholder unchanged keeps the credential behind the setup
-  boundary.
+  leaving its placeholder (`**..`) unchanged keeps the credential behind the
+  setup boundary, with inline guidance directly beneath the `API token` field.
 - `server-ca`: a private-CA HTTPS endpoint requires a readable PEM CA path.
   A failed connection test keeps the form open without saving; a successful
   test saves and connects to the edited server.
@@ -38,7 +59,8 @@ CA certificate and a read-only test before saving.
 - Start the app with several servers in `server.json`.
 - Press `ctrl+s` (or open Command Palette `P` → `Switch Server`) from a normal,
   non-modal page.
-- In the picker, `a` opens new setup and `e` edits the selected row.
+- In the picker, `a` opens new setup, `e` edits the selected row, and `d`
+  prompts to delete the selected row (gated behind confirmation).
 - With no configured servers, startup opens setup directly. Ordinary
   `jt up` always provisions a server; that first-run route needs a separate
   isolated no-server launch, not deletion of a developer's configuration.
@@ -57,13 +79,16 @@ Preconditions:
 Steps:
 
 - **Startup picker.**
-  - Run `$J snap RUN server-startup-picker`. It shows `Local` and `Local B`.
+  - Run `$J snap RUN server-startup-picker`. It shows the framed
+    `╭─ Select Jenkins server` dialog with top/bottom breathing padding,
+    aligned `Local` and `Local B` rows, and no `current` badge yet.
 - **Pick the first server.**
   - Run `$J keys RUN Enter && $J crumb RUN 'Local.*home' && $J wait RUN 'Jenkins +[0-9]+\.[0-9]+'`.
   - Proof: `python3 -c "import json;print(json.load(open('$CFG'))['last_server_id'])"`
     prints `local`.
 - **Switch.**
-  - Run `$J keys RUN C-s && $J wait RUN 'Select Jenkins server'`.
+  - Run `$J keys RUN C-s && $J wait RUN '╭─ Select Jenkins server'`. Confirm the
+    `Local` row shows `current`.
   - Run `$J keys RUN j Enter && $J crumb RUN 'Local B.*home' && $J wait RUN 'Jenkins +[0-9]+\.[0-9]+'`
     (do not wait on bare `home` alone: the footer keeps showing `Local │ home`
     while the picker is still open).
@@ -96,6 +121,18 @@ Steps:
     Enter must show `unknown authority`, not save. Snap the error.
   - Type the absolute CA path into that still-focused field, press Enter,
     and wait for the home breadcrumb and Jenkins version. Snap recovery.
+- **Delete server (cancel, non-current, and last-server guard).**
+  - With `JT_SECOND_SERVER=1`, open the picker (`C-s`), move to `Local B` (`j`),
+    and press `d`. Wait for `Confirm` and verify the prompt names `Local B`
+    without exposing credentials and defaults to `No`. Snap.
+  - Press `Escape` to cancel and confirm the picker reopens with both servers
+    still present and `Local B` still selected.
+  - Press `d`, wait for `Confirm`, then press `y`. Wait for
+    `╭─ Select Jenkins server` and `1 server`, confirm `Local B` is gone and
+    `Local` remains `current` with toast `Deleted server "Local B"`. Snap.
+  - Deleting the active server when another remains warns that you will
+    disconnect and return to the selector; deleting the last server warns that
+    you will return to Server Setup and clears `last_server_id`.
 - **Remembered startup.**
   - `jt` has no built-in `restart` command; to test remembered startup directly,
     select Local B, confirm `last_server_id == "local-b"` in the isolated

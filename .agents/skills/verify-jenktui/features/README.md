@@ -100,7 +100,7 @@ optional external effect below.
 | Completion footer expiry and delivery-retry deduplication | [completion-footer.md](./completion-footer.md) |
 | Favorites scope, navigation hints, result focus, and saved items | [favorites.md](./favorites.md) |
 | Build form, artifacts/open-folder confirmation, replay, cancellation | [build-actions.md](./build-actions.md) |
-| Server picker, add/edit setup, private-CA test/save | [server-selector.md](./server-selector.md) |
+| Server picker, add/edit setup, confirmed delete (framed dialog shell), private-CA test/save | [server-selector.md](./server-selector.md) |
 
 Trigger verification (2026-11-08): `dist/verify/trigger-1-all/` and
 `trigger-1-params/` cover job/build/My Runs triggers; `trigger-1-dynamic-e2e/`

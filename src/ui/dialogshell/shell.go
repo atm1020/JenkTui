@@ -3,8 +3,9 @@
 // Dialogs built on this package share the app's rounded titled frame language
 // (matching block.RenderFrame) while adding modal-specific ergonomics:
 // consistent width/height clamping, subtle horizontal section dividers,
-// footer key-hint rows, and an opaque dialog surface background so overlays
-// read cleanly above dimmed pages.
+// footer key-hint rows, and a shared popup surface configured centrally via
+// styles.Theme.DialogBackground (transparent by default so the terminal's
+// OSC 11 canvas shines through uniformly across all popups).
 package dialogshell
 
 import (
@@ -65,7 +66,7 @@ type Options struct {
 	Note string
 	// Subtitle is an optional right-aligned label on the top border. Plain
 	// strings render in SubtleText; pre-styled strings keep their foreground
-	// colors on the opaque dialog surface.
+	// colors on the shared dialog surface.
 	Subtitle string
 	// BottomRight is an optional right-aligned readout on the bottom border.
 	BottomRight string
@@ -88,11 +89,6 @@ type Options struct {
 	// AccentColor overrides the border and title accent color. Defaults to the
 	// active theme's StageFocusedBorder.
 	AccentColor color.Color
-
-	// TransparentSurface leaves borders, dividers, footer hints, and unstyled
-	// interior cells transparent so the terminal's OSC 11 BgBase shines through
-	// instead of painting DialogBackground.
-	TransparentSurface bool
 
 	// FooterHints renders a subtle divider and formatted key-hint row at the
 	// bottom of the dialog when non-empty.
@@ -152,30 +148,60 @@ func MaxOverlayHeight(windowHeight int) int {
 	return max(3, windowHeight-3)
 }
 
-// Surface returns a base style painted with the theme's opaque dialog surface
-// background and primary text foreground.
-func Surface() lipgloss.Style {
-	t := styles.GetTheme()
-	return lipgloss.NewStyle().
-		Background(dialogSurfaceBg(t)).
-		Foreground(t.FgBase)
+// BodyHeightBudget returns the number of body rows available inside an overlay
+// dialog for windowHeight after subtracting frame borders, optional footer
+// chrome, reservedRows from other sections (including their dividers), and the
+// top/bottom breathing rows added by padBodyVertically when enough vertical
+// space remains. Returns 0 when windowHeight <= 0 (unmeasured).
+func BodyHeightBudget(windowHeight, reservedRows int, hasFooter bool) int {
+	if windowHeight <= 0 {
+		return 0
+	}
+	maxInnerH := max(1, MaxOverlayHeight(windowHeight)-VerticalFrame)
+	reserved := max(0, reservedRows)
+	if hasFooter {
+		switch {
+		case maxInnerH >= 4:
+			reserved += 2 // footer divider + hint row
+		case maxInnerH == 3:
+			reserved++ // footer hint row without divider
+		}
+	}
+	remaining := maxInnerH - reserved
+	// Reserve padBodyVertically's top/bottom breathing rows once the viewport
+	// is roomy enough that padding will not crowd out multi-line content.
+	if remaining >= 6 {
+		remaining -= 2
+	}
+	return max(1, remaining)
 }
 
-// Muted returns a subtle text style on the opaque dialog surface.
+// Surface returns a base style configured with the active theme's general
+// dialog surface background (transparent when DialogBackground is nil) and
+// primary text foreground.
+func Surface() lipgloss.Style {
+	t := styles.GetTheme()
+	s := t.S().Base
+	if t.DialogBackground != nil {
+		s = s.Background(t.DialogBackground)
+	}
+	return s
+}
+
+// Muted returns a subtle text style on the active theme's shared dialog surface.
 func Muted() lipgloss.Style {
 	t := styles.GetTheme()
 	return Surface().Foreground(t.SubtleText)
 }
 
-// Divider renders a subtle horizontal rule spanning innerW cells on the opaque
-// dialog surface.
+// Divider renders a subtle horizontal rule spanning innerW cells on the active
+// theme's shared dialog surface.
 func Divider(innerW int) string {
 	if innerW <= 0 {
 		return ""
 	}
 	t := styles.GetTheme()
-	return lipgloss.NewStyle().
-		Background(dialogSurfaceBg(t)).
+	return Surface().
 		Foreground(t.FaintBorder).
 		Render(strings.Repeat("─", innerW))
 }
@@ -211,10 +237,6 @@ func HintsFromBindings(bindings []key.Binding) []Hint {
 // maxWidth cells. Complete hints are packed greedily so trailing hints are
 // never awkwardly cut mid-word when earlier ones fit.
 func FormatHints(hints []Hint, maxWidth int) string {
-	return formatHints(hints, maxWidth, false)
-}
-
-func formatHints(hints []Hint, maxWidth int, transparent bool) string {
 	if maxWidth <= 0 || len(hints) == 0 {
 		return ""
 	}
@@ -256,16 +278,9 @@ func formatHints(hints []Hint, maxWidth int, transparent bool) string {
 	}
 
 	t := styles.GetTheme()
-	var hintStyle, sepStyle lipgloss.Style
-	if transparent {
-		base := t.S().Base
-		hintStyle = base.Foreground(t.SubtleText)
-		sepStyle = base.Foreground(t.FaintBorder)
-	} else {
-		bg := dialogSurfaceBg(t)
-		hintStyle = lipgloss.NewStyle().Background(bg).Foreground(t.SubtleText)
-		sepStyle = lipgloss.NewStyle().Background(bg).Foreground(t.FaintBorder)
-	}
+	surface := Surface()
+	hintStyle := surface.Foreground(t.SubtleText)
+	sepStyle := surface.Foreground(t.FaintBorder)
 	sep := sepStyle.Render(sepText)
 
 	var b strings.Builder
@@ -291,9 +306,9 @@ type sectionBlock struct {
 	padX        int
 }
 
-// Render draws a framed modal dialog around sections with an opaque dialog
-// surface, rounded titled border, subtle section dividers, and optional footer
-// key hints.
+// Render draws a framed modal dialog around sections using the active theme's
+// shared dialog surface background (transparent when DialogBackground is nil),
+// rounded titled border, subtle section dividers, and optional footer key hints.
 func Render(opts Options, sections ...Section) string {
 	t := styles.GetTheme()
 	accent := opts.AccentColor
@@ -309,33 +324,19 @@ func Render(opts Options, sections ...Section) string {
 	padX := EffectivePadX(innerW)
 	contentW := max(1, innerW-padX*2)
 
-	var (
-		bgSeq       string
-		surfaceSeq  string
-		borderStyle lipgloss.Style
-		titleStyle  lipgloss.Style
-		noteStyle   lipgloss.Style
-		space       string
-		divLine     string
-		blankRow    string
-	)
-	if opts.TransparentSurface {
-		base := t.S().Base
-		borderStyle = base.Foreground(accent)
-		titleStyle = base.Foreground(accent).Bold(true)
-		noteStyle = base.Foreground(t.SubtleText)
-		space = " "
-		divLine = base.Foreground(t.FaintBorder).Render(strings.Repeat("─", innerW))
-		blankRow = strings.Repeat(" ", innerW)
-	} else {
-		bg := dialogSurfaceBg(t)
+	surface := Surface()
+	borderStyle := surface.Foreground(accent)
+	titleStyle := surface.Foreground(accent).Bold(true)
+	noteStyle := surface.Foreground(t.SubtleText)
+	divLine := Divider(innerW)
+
+	var bgSeq, surfaceSeq string
+	space := " "
+	blankRow := strings.Repeat(" ", innerW)
+	if bg := t.DialogBackground; bg != nil {
 		bgSeq = sgrBg(bg)
 		surfaceSeq = sgrSurface(t.FgBase, bg)
-		borderStyle = lipgloss.NewStyle().Background(bg).Foreground(accent)
-		titleStyle = lipgloss.NewStyle().Background(bg).Foreground(accent).Bold(true)
-		noteStyle = lipgloss.NewStyle().Background(bg).Foreground(t.SubtleText)
 		space = lipgloss.NewStyle().Background(bg).Render(" ")
-		divLine = Divider(innerW)
 		blankRow = surfaceSeq + strings.Repeat(" ", innerW) + "\x1b[m"
 	}
 
@@ -367,7 +368,7 @@ func Render(opts Options, sections ...Section) string {
 		})
 	}
 
-	footerLine := formatHints(opts.FooterHints, contentW, opts.TransparentSurface)
+	footerLine := FormatHints(opts.FooterHints, contentW)
 	rows := clampAndPadSections(blocks, footerLine, padX, innerW, contentW, opts)
 
 	leftBar := borderStyle.Render("│")
@@ -440,8 +441,9 @@ func clampAndPadSections(blocks []sectionBlock, footerLine string, padX, innerW,
 	}
 
 	body := flattenBlocks(blocks, true)
-	if maxInnerH == 0 || len(body)+len(footerRows) <= maxInnerH {
-		return assembleWithPadding(body, footerRows, fixedInnerH)
+	paddedBody := padBodyVertically(body)
+	if maxInnerH == 0 || len(paddedBody)+len(footerRows) <= maxInnerH {
+		return assembleWithPadding(paddedBody, footerRows, fixedInnerH)
 	}
 
 	// Pass 1: shed decorative leading/trailing blank rows from unpinned
@@ -510,7 +512,7 @@ func clampAndPadSections(blocks []sectionBlock, footerLine string, padX, innerW,
 		unpinnedBudget = availForUnpinned
 	}
 
-	fitted := fitUnpinnedBlocks(trimmed, unpinnedBudget, innerW, contentW, opts.TransparentSurface)
+	fitted := fitUnpinnedBlocks(trimmed, unpinnedBudget, innerW, contentW)
 	body = flattenBlocks(fitted, includeDividers)
 	if len(body)+len(footerRows) > maxInnerH {
 		body = flattenBlocks(fitted, false)
@@ -529,6 +531,26 @@ func assembleWithPadding(body, footerRows []bodyRow, fixedInnerH int) []bodyRow 
 	}
 	out = append(out, footerRows...)
 	if len(out) == 0 {
+		out = append(out, bodyRow{})
+	}
+	return out
+}
+
+func padBodyVertically(rows []bodyRow) []bodyRow {
+	if len(rows) == 0 {
+		return rows
+	}
+	needTop := !rows[0].isDivider && rows[0].text != ""
+	needBottom := !rows[len(rows)-1].isDivider && rows[len(rows)-1].text != ""
+	if !needTop && !needBottom {
+		return rows
+	}
+	out := make([]bodyRow, 0, len(rows)+2)
+	if needTop {
+		out = append(out, bodyRow{})
+	}
+	out = append(out, rows...)
+	if needBottom {
 		out = append(out, bodyRow{})
 	}
 	return out
@@ -607,7 +629,7 @@ func countExtraDividers(blocks []sectionBlock, includeDividers bool) int {
 	return max(0, allDivs-pinnedDivs)
 }
 
-func fitUnpinnedBlocks(blocks []sectionBlock, budget, innerW, contentW int, transparent bool) []sectionBlock {
+func fitUnpinnedBlocks(blocks []sectionBlock, budget, innerW, contentW int) []sectionBlock {
 	out := make([]sectionBlock, len(blocks))
 	copy(out, blocks)
 
@@ -656,10 +678,6 @@ func fitUnpinnedBlocks(blocks []sectionBlock, budget, innerW, contentW int, tran
 			// truncation is always explicit rather than silent.
 			hiddenCount := hiddenRows + 1
 			overflowStyle := Muted().Italic(true)
-			if transparent {
-				t := styles.GetTheme()
-				overflowStyle = t.S().Base.Foreground(t.SubtleText).Italic(true)
-			}
 			b.rows[len(b.rows)-1] = bodyRow{
 				text: overflowStyle.Render(ansi.Truncate(moreLinesLabel(hiddenCount), maxW, "…")),
 				padX: b.padX,
@@ -1004,13 +1022,6 @@ func parseSGRCode(tok string) (int, bool) {
 		n = n*10 + int(c-'0')
 	}
 	return n, true
-}
-
-func dialogSurfaceBg(t *styles.Theme) color.Color {
-	if t.DialogBackground != nil {
-		return t.DialogBackground
-	}
-	return t.BgBase
 }
 
 func sgrBg(c color.Color) string {

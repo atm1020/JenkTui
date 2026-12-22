@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -114,6 +115,7 @@ func getDefaultKeyMapConfig() context.KeyMapConfig {
 			ServerSelector: context.ServerSelectorDialogKeyMapConfig{
 				Add:    context.KeyBinding{"a"},
 				Edit:   context.KeyBinding{"e"},
+				Delete: context.KeyBinding{"d"},
 				Select: context.KeyBinding{"enter"},
 				Up:     context.KeyBinding{"up", "k"},
 				Down:   context.KeyBinding{"down", "j"},
@@ -462,6 +464,38 @@ func SaveServerConfigs(configDir string, servers []context.ServerConfig) error {
 
 	log.Info("Server config saved successfully", "path", configPath)
 	return nil
+}
+
+// ErrServerNotFound is returned when deleting a server ID that is not configured.
+var ErrServerNotFound = errors.New("server not found")
+
+// DeleteServerConfig removes the server with the given ID from server.json
+// atomically and returns the remaining server configurations. Returned errors
+// never include credentials or server configuration contents.
+func DeleteServerConfig(configDir, id string) ([]context.ServerConfig, error) {
+	if id == "" {
+		return nil, ErrServerNotFound
+	}
+	servers, err := LoadServerConfigs(configDir)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read server configuration; check %s", ServerConfigFileName)
+	}
+	remaining := make([]context.ServerConfig, 0, len(servers))
+	found := false
+	for _, server := range servers {
+		if server.ID == id {
+			found = true
+			continue
+		}
+		remaining = append(remaining, server)
+	}
+	if !found {
+		return nil, ErrServerNotFound
+	}
+	if err := SaveServerConfigs(configDir, remaining); err != nil {
+		return nil, fmt.Errorf("cannot save server configuration; check directory permissions and retry")
+	}
+	return remaining, nil
 }
 
 // ValidateServerConfig validates the server configuration fields
