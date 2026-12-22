@@ -180,16 +180,16 @@ Stable handles to wait on:
 - **Footer toast** (bottom row, to the left of the `? help` badge; 5s TTL):
   e.g. `Added to favorites`, `Build triggered, polling started: ...`,
   `Notification style saved`.
-- **View headers**: `Command Palette` (`P`; configurable via `key_map.global.command_palette`), `Global Search` (the search box placeholder; it
-  disappears once a query is typed, so wait for it only right after `C-p`
-  or `C-r`; Favorites scope uses `Search Favorites...`), `Health Score` or
+- **View headers**: `Command Palette` (`P`; configurable via `key_map.global.command_palette`), `Global Search` (framed search dialog title in Jenkins scope and the input
+  placeholder; Favorites scope titles the dialog `Favorites` and uses
+  `Search Favorites...`), `Health Score` or
   `No health report available` (job page), `Build #<n>` (build page),
   `Loaded: a-b/N | Line: x | Scroll: y%` (requires inner log width ≥ 100) and
   `[t] ts:compact` / `ts:hide` / `ts:full` (log viewer; rightmost toolbar item,
   hidden when horizontal space is tight such as split Build view at 160 cols or
   zoomed with the sidebar open; the key bracket reflects
-  `key_map.log_viewer.cycle_timestamps`), `─ Jenkins`,
-  `─ Favorites` (search scope labels at the top right of the results), `My Runs`,
+  `key_map.log_viewer.cycle_timestamps`), `╭─ Global Search`,
+  `╭─ Favorites` (search dialog scope titles on the top border), `My Runs`,
   `╭─ replay ─ .*mainScript\.groovy` and `[0-9]+ lines?` (Replay Script page;
   shows `edited` beside the line count after returning from `$EDITOR` with
   changes, and `first-last/total · pct%` on the bottom-right border).

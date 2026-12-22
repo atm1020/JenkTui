@@ -8,14 +8,14 @@ import (
 
 	"github.com/atm1020/jenktui/src/context"
 	"github.com/atm1020/jenktui/src/store"
+	"github.com/atm1020/jenktui/src/ui/block"
+	"github.com/atm1020/jenktui/src/ui/dialogshell"
 	"github.com/atm1020/jenktui/src/ui/styles"
 	"github.com/atm1020/jenktui/src/ui/util"
 
 	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
-	"charm.land/bubbles/v2/list"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -29,10 +29,21 @@ const (
 // minimum server version that supports new global search
 const newGlobalSearchReleasedServerVersion = "2.492"
 
+const (
+	defaultDialogHeight = 22
+	minDialogHeight     = 12
+	maxDialogHeight     = 32
+)
+
+var (
+	filterApplyBinding  = key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "apply filter"))
+	filterCancelBinding = key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "cancel"))
+)
+
 type searchFetchedMsg struct {
 	owner   *GlobalSearchDialogCmp
 	request uint64
-	items   []list.Item
+	items   []resultItem
 	err     error
 }
 
@@ -65,18 +76,8 @@ func NewFavoritesDialog(ctx *context.ProgramContext, width, height int) *GlobalS
 }
 
 func newSearchDialog(ctx *context.ProgramContext, width, height int, favoritesScope bool) *GlobalSearchDialogCmp {
-	// Clamp so the overlay stays readable and inside the window: the old width/3,
-	// height/4 shrank to an unusable sliver on narrow/short terminals and left the
-	// results list only a handful of rows tall.
-	wWidth := styles.DialogWidth(width)
-	wHeight := styles.DialogHeight(height)
-
-	help := help.New()
-	help.SetWidth(wWidth)
-
-	// Use user's keymap config from context
 	keymapConf := ctx.Config.KeyMapConfig.Dialog.Globalsearch
-	keymap := UserSearchInputKeyMap(keymapConf) // init view is search input
+	keymap := UserSearchInputKeyMap(keymapConf)
 
 	m := &GlobalSearchDialogCmp{
 		appWidth:          width,
@@ -84,28 +85,30 @@ func newSearchDialog(ctx *context.ProgramContext, width, height int, favoritesSc
 		favoritesScope:    favoritesScope,
 		favoriteKeys:      newFavoriteKeys(ctx.Config.KeyMapConfig.Favorites),
 		favoritesLoading:  ctx.RunStore != nil,
-		wWidth:            wWidth,
-		wHeight:           wHeight,
-		help:              help,
+		help:              help.New(),
 		keyMap:            keymap,
 		ctx:               ctx,
 		focusedView:       SearchInput,
-		searchResultModel: NewSearcResultModel(ctx, wWidth, wHeight, keymapConf),
+		searchResultModel: NewSearcResultModel(ctx, 1, 1, keymapConf),
 		searchInputModel:  NewSearchInputModel(keymapConf),
 		isLegacySearch:    ctx.Jenkins != nil && !ctx.Jenkins.IsVersionGreaterOrEqual(newGlobalSearchReleasedServerVersion),
 	}
-	m.searchInputModel.textInput.SetWidth(min(GlobalSearchDialogWidth, wWidth))
+	m.syncLayout()
 	m.updateScopeInput()
 	return m
 }
 
 func (m *GlobalSearchDialogCmp) Init() tea.Cmd {
-	return tea.Batch(m.searchInputModel.Init(), m.loadFavorites())
+	cmds := []tea.Cmd{m.searchInputModel.Init(), m.loadFavorites()}
+	if m.favoritesScope && m.favoritesLoading {
+		cmds = append(cmds, m.searchResultModel.startLoading("Loading favorites..."))
+	}
+	return tea.Batch(cmds...)
 }
 
 func (m *GlobalSearchDialogCmp) Update(msg tea.Msg) (util.JenkTuiDialogModel, tea.Cmd) {
 	switch msg := msg.(type) {
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		return m, m.handleKeyPressMsg(msg)
 	case tea.WindowSizeMsg:
 		return m, m.resize(msg)
@@ -124,57 +127,72 @@ func (m *GlobalSearchDialogCmp) Update(msg tea.Msg) (util.JenkTuiDialogModel, te
 	return m, cmd
 }
 
+type dialogLayout struct {
+	outerW, outerH    int
+	innerW, innerH    int
+	padX, contentW    int
+	resultsH          int
+	showInputDivider  bool
+	showBottomDivider bool
+	helpLines         []string
+	showLegacyNotice  bool
+}
+
 func (m *GlobalSearchDialogCmp) View() string {
-	var searchLineColor color.Color
-	var resultLineColor color.Color
+	layout := m.computeLayout()
 
 	t := styles.GetTheme()
+	base := t.S().Base
 
-	var keyMap help.KeyMap
+	searchLineColor := t.Border
+	resultLineColor := t.Warning
 	if m.focusedView == SearchInput {
-		searchLineColor = t.Warning // the dialog's own orange focus line
+		searchLineColor = t.Warning
 		resultLineColor = t.Border
-		inputKeys := m.searchInputModel.keyMap
-		if m.favoritesScope {
-			inputKeys.Search.SetHelp(inputKeys.Search.Help().Key, "focus results")
-		}
-		keyMap = inputKeys
-	} else {
-		searchLineColor = t.Border
-		resultLineColor = t.Warning // the dialog's own orange focus line
-		keyMap = m.searchResultModel.keyMap
 	}
 
-	resultView := m.searchResultModel.View()
-	scope := "Jenkins"
-	if m.favoritesScope {
-		scope = "Favorites"
+	padLine := func(s string) string {
+		if layout.padX == 0 {
+			return ansi.Truncate(s, layout.innerW, "")
+		}
+		return strings.Repeat(" ", layout.padX) + ansi.Truncate(s, layout.contentW, "")
 	}
 
 	parts := []string{
-		m.fillWidth(m.searchInputModel.View()),
-		m.scopeDivider(scope, searchLineColor),
-		m.fillWidth(resultView),
-		m.fillWidth(util.HorizontalLine(m.wWidth, resultLineColor)),
-		m.fillWidth(m.help.View(keyMap)),
+		padLine(m.searchInputModel.View()),
 	}
-	if actions := m.favoriteActionsHelp(); actions != "" {
-		parts = append(parts, m.fillWidth(actions))
+	if layout.showInputDivider {
+		parts = append(parts, m.focusDivider(layout.innerW, searchLineColor))
+	}
+	parts = append(parts, m.searchResultModel.View())
+	if layout.showBottomDivider {
+		parts = append(parts, m.focusDivider(layout.innerW, resultLineColor))
+	}
+	for _, line := range layout.helpLines {
+		parts = append(parts, padLine(line))
 	}
 
-	if m.isLegacySearch && !m.favoritesScope {
-		msg := fmt.Sprintf("Legacy search enabled (server version < %s)", newGlobalSearchReleasedServerVersion)
+	if layout.showLegacyNotice {
+		notice := fmt.Sprintf("Legacy search enabled (server version < %s)", newGlobalSearchReleasedServerVersion)
 		parts = append(parts,
-			m.fillWidth(util.HorizontalLine(m.wWidth, t.Border)),
-			m.fillWidth(lipgloss.NewStyle().Italic(true).Foreground(t.Warning).Render(msg)),
+			m.focusDivider(layout.innerW, t.FaintBorder),
+			padLine(base.Foreground(t.Warning).Italic(true).Render(ansi.Truncate(notice, layout.contentW, "…"))),
 		)
 	}
 
-	// Join with plain newlines (not JoinVertical, which inserts unstyled
-	// padding) and let the fixed-width container own the frame.
-	contenet := strings.Join(parts, "\n")
-	border := t.S().DialogBorder
-	return border.Width(m.wWidth + border.GetHorizontalFrameSize()).Render(contenet)
+	bottomRight := ""
+	if pos := m.searchResultModel.positionText(); pos != "" {
+		bottomRight = base.Foreground(t.SubtleText).Render(pos)
+	}
+
+	return block.RenderFrame(block.FrameOpts{
+		Title:       m.dialogTitle(),
+		Right:       m.topSubtitle(),
+		BottomRight: bottomRight,
+		Width:       layout.outerW,
+		Height:      layout.outerH,
+		Active:      true,
+	}, strings.Join(parts, "\n"))
 }
 
 func (m *GlobalSearchDialogCmp) UpdateFooter() tea.Cmd {
@@ -187,14 +205,6 @@ func (m *GlobalSearchDialogCmp) CleanUp() tea.Cmd {
 	return nil
 }
 
-func (m *GlobalSearchDialogCmp) resize(msg tea.WindowSizeMsg) tea.Cmd {
-	m.appWidth, m.appHeight = msg.Width, msg.Height
-	m.wWidth, m.wHeight = styles.DialogWidth(msg.Width), styles.DialogHeight(msg.Height)
-	m.help.SetWidth(m.wWidth)
-	m.searchInputModel.textInput.SetWidth(min(GlobalSearchDialogWidth, m.wWidth))
-	return m.searchResultModel.handleWindowSize(tea.WindowSizeMsg{Width: m.wWidth, Height: m.wHeight})
-}
-
 func (m *GlobalSearchDialogCmp) Dimensions() (int, int) {
 	return m.wWidth, m.wHeight
 }
@@ -203,20 +213,185 @@ func (m *GlobalSearchDialogCmp) KeyMap() help.KeyMap {
 	return m.keyMap
 }
 
-// fillWidth paints a dialog part across the full inner width with the base
-// background so no unstyled cells leak the terminal's default background.
-func (m *GlobalSearchDialogCmp) fillWidth(s string) string {
-	return util.PadWidth(s, m.wWidth)
+func (m *GlobalSearchDialogCmp) dialogTitle() string {
+	if m.favoritesScope {
+		return "Favorites"
+	}
+	return "Global Search"
 }
 
-func (s *GlobalSearchDialogCmp) updateComponents(msg tea.Msg) tea.Cmd {
+func (m *GlobalSearchDialogCmp) topSubtitle() string {
+	t := styles.GetTheme()
+	base := t.S().Base
+	if m.searchResultModel.isLoading {
+		return base.Foreground(t.SubtleText).Render("Loading…")
+	}
+	if m.searchResultModel.errorText != "" && len(m.searchResultModel.items) == 0 {
+		return base.Foreground(t.Error).Render("Error")
+	}
+	shown, total := m.searchResultModel.counts()
+	if total == 0 {
+		return ""
+	}
+	var label string
+	switch {
+	case m.searchResultModel.HasActiveFilter() || shown != total:
+		label = fmt.Sprintf("%d/%d items", shown, total)
+	case total == 1:
+		label = "1 item"
+	default:
+		label = fmt.Sprintf("%d items", total)
+	}
+	return base.Foreground(t.SubtleText).Render(label)
+}
+
+func (m *GlobalSearchDialogCmp) showLegacyNotice() bool {
+	return m.isLegacySearch && !m.favoritesScope
+}
+
+func (m *GlobalSearchDialogCmp) outerWidth() int {
+	return dialogshell.Width(m.appWidth)
+}
+
+func (m *GlobalSearchDialogCmp) outerHeight() int {
+	if m.appHeight <= 0 {
+		return defaultDialogHeight
+	}
+	maxH := dialogshell.MaxOverlayHeight(m.appHeight)
+	preferred := max(dialogshell.Height(m.appHeight)+6, m.appHeight*2/3)
+	clamped := clampInt(preferred, minDialogHeight, maxDialogHeight)
+	return min(maxH, clamped)
+}
+
+func (m *GlobalSearchDialogCmp) syncLayout() {
+	m.computeLayout()
+}
+
+func (m *GlobalSearchDialogCmp) computeLayout() dialogLayout {
+	outerW := m.outerWidth()
+	outerH := m.outerHeight()
+	m.wWidth = outerW
+	m.wHeight = outerH
+
+	innerW := dialogshell.InnerWidth(outerW)
+	innerH := max(1, outerH-dialogshell.VerticalFrame)
+	padX := min(dialogshell.HorizontalPadding, max(0, (innerW-1)/2))
+	contentW := max(1, innerW-padX*2)
+
+	m.searchInputModel.SetWidth(max(4, contentW-ansi.StringWidth(queryInputPrompt)))
+
+	showInputDivider := innerH >= 3
+	topChrome := 1
+	if showInputDivider {
+		topChrome++
+	}
+	availAfterTop := max(1, innerH-topChrome)
+
+	// Reserve space for at least one visible result row (plus the filter bar
+	// when filtering fits) before spending lines on optional help chrome.
+	desiredMinResults := rowHeight
+	if m.searchResultModel.filterState != filterUnfiltered {
+		desiredMinResults = rowHeight + 1
+	}
+	minResultsH := min(availAfterTop, desiredMinResults)
+	optionalBudget := max(0, availAfterTop-minResultsH)
+
+	showLegacy := false
+	if m.showLegacyNotice() && optionalBudget >= 2 {
+		showLegacy = true
+		optionalBudget -= 2
+	}
+
+	var helpLines []string
+	showBottomDivider := false
+	rawHelp := m.renderHelp(contentW)
+	if rawHelp != "" {
+		allHelp := strings.Split(rawHelp, "\n")
+		switch {
+		case optionalBudget >= len(allHelp)+1:
+			showBottomDivider = true
+			helpLines = allHelp
+			optionalBudget -= len(allHelp) + 1
+		case optionalBudget >= 2:
+			showBottomDivider = true
+			helpLines = allHelp[:optionalBudget-1]
+			optionalBudget = 0
+		case optionalBudget == 1:
+			showBottomDivider = true
+			optionalBudget = 0
+		}
+	} else if optionalBudget >= 1 {
+		showBottomDivider = true
+		optionalBudget--
+	}
+
+	resultsH := max(1, minResultsH+optionalBudget)
+	m.searchResultModel.setSize(innerW, resultsH)
+
+	return dialogLayout{
+		outerW:            outerW,
+		outerH:            outerH,
+		innerW:            innerW,
+		innerH:            innerH,
+		padX:              padX,
+		contentW:          contentW,
+		resultsH:          resultsH,
+		showInputDivider:  showInputDivider,
+		showBottomDivider: showBottomDivider,
+		helpLines:         helpLines,
+		showLegacyNotice:  showLegacy,
+	}
+}
+
+func (m *GlobalSearchDialogCmp) renderHelp(contentW int) string {
+	m.help.Styles = help.DefaultStyles(styles.GetTheme().IsDark())
+	m.help.SetWidth(contentW)
+
+	if m.focusedView == SearchRresult && m.searchResultModel.IsFiltering() {
+		return m.help.ShortHelpView([]key.Binding{filterApplyBinding, filterCancelBinding})
+	}
+
+	var keyMap help.KeyMap
+	if m.focusedView == SearchInput {
+		inputKeys := m.searchInputModel.keyMap
+		if m.favoritesScope {
+			inputKeys.Search.SetHelp(inputKeys.Search.Help().Key, "focus results")
+		}
+		keyMap = inputKeys
+	} else {
+		keyMap = m.searchResultModel.keyMap
+	}
+
+	out := m.help.View(keyMap)
+	if m.favoritesScope && m.focusedView == SearchRresult {
+		if actions := m.help.ShortHelpView([]key.Binding{m.favoriteKeys.remove, m.favoriteKeys.runs}); actions != "" {
+			out += "\n" + actions
+		}
+	}
+	return out
+}
+
+func (m *GlobalSearchDialogCmp) focusDivider(width int, lineColor color.Color) string {
+	if width <= 0 {
+		return ""
+	}
+	return styles.GetTheme().S().Base.Foreground(lineColor).Render(strings.Repeat("─", width))
+}
+
+func (m *GlobalSearchDialogCmp) resize(msg tea.WindowSizeMsg) tea.Cmd {
+	m.appWidth, m.appHeight = msg.Width, msg.Height
+	m.syncLayout()
+	return nil
+}
+
+func (m *GlobalSearchDialogCmp) updateComponents(msg tea.Msg) tea.Cmd {
 	var cmds []tea.Cmd
 	var cmd tea.Cmd
 
-	_, cmd = s.searchInputModel.Update(msg)
+	_, cmd = m.searchInputModel.Update(msg)
 	cmds = append(cmds, cmd)
 
-	_, cmd = s.searchResultModel.Update(msg)
+	_, cmd = m.searchResultModel.Update(msg)
 	cmds = append(cmds, cmd)
 
 	return tea.Batch(cmds...)
@@ -268,7 +443,7 @@ func (m *GlobalSearchDialogCmp) startSearch() tea.Cmd {
 	return tea.Batch(m.searchResultModel.handleFetchResults(), m.fetchGlobalSearchResults(query))
 }
 
-func (m *GlobalSearchDialogCmp) handleKeyPressMsg(msg tea.KeyMsg) tea.Cmd {
+func (m *GlobalSearchDialogCmp) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 	if key.Matches(msg, m.keyMap.ToggleScope) {
 		return m.toggleScope()
 	}
@@ -277,11 +452,14 @@ func (m *GlobalSearchDialogCmp) handleKeyPressMsg(msg tea.KeyMsg) tea.Cmd {
 	// own focus/quit bindings don't steal keystrokes.
 	if m.focusedView == SearchRresult && m.searchResultModel.IsFiltering() {
 		_, cmd := m.searchResultModel.Update(msg)
+		m.syncLayout()
 		return cmd
 	}
 
 	if key.Matches(msg, m.keyMap.Help) {
 		m.help.ShowAll = !m.help.ShowAll
+		m.syncLayout()
+		return nil
 	}
 
 	if key.Matches(msg, m.keyMap.Quit) {
@@ -291,9 +469,8 @@ func (m *GlobalSearchDialogCmp) handleKeyPressMsg(msg tea.KeyMsg) tea.Cmd {
 	if key.Matches(msg, m.keyMap.ToggleFocus) {
 		if m.focusedView == SearchInput {
 			return m.focusToSearchResult()
-		} else {
-			return m.focusToSearchInput()
 		}
+		return m.focusToSearchInput()
 	}
 
 	if key.Matches(msg, m.keyMap.FocusDown) {
@@ -319,13 +496,14 @@ func (m *GlobalSearchDialogCmp) handleKeyPressMsg(msg tea.KeyMsg) tea.Cmd {
 		}
 	}
 	_, cmd := m.searchResultModel.Update(msg)
+	m.syncLayout()
 	return cmd
 }
 
-func (m *GlobalSearchDialogCmp) handleInputKey(msg tea.KeyMsg) tea.Cmd {
+func (m *GlobalSearchDialogCmp) handleInputKey(msg tea.KeyPressMsg) tea.Cmd {
 	if key.Matches(msg, m.searchInputModel.keyMap.Search) {
 		if m.favoritesScope {
-			if len(m.searchResultModel.list.Items()) > 0 {
+			if len(m.searchResultModel.filtered) > 0 {
 				return m.focusToSearchResult()
 			}
 			return nil
@@ -372,6 +550,7 @@ func (m *GlobalSearchDialogCmp) focusToSearchResult() tea.Cmd {
 	m.searchInputModel.textInput.Blur()
 	m.focusedView = SearchRresult
 	m.searchResultModel.setFocused(true)
+	m.syncLayout()
 	return nil
 }
 
@@ -382,21 +561,6 @@ func (m *GlobalSearchDialogCmp) focusToSearchInput() tea.Cmd {
 	cmd := m.searchInputModel.textInput.Focus()
 	m.focusedView = SearchInput
 	m.searchResultModel.setFocused(false)
+	m.syncLayout()
 	return cmd
-}
-
-func (m *GlobalSearchDialogCmp) scopeDivider(scope string, lineColor color.Color) string {
-	label := ansi.Truncate(scope, m.wWidth, "…")
-	prefixWidth := m.wWidth - lipgloss.Width(label) - 1
-	if prefixWidth <= 0 {
-		return lipgloss.PlaceHorizontal(m.wWidth, lipgloss.Right, label)
-	}
-	return util.HorizontalLine(prefixWidth, lineColor) + " " + label
-}
-
-func (m *GlobalSearchDialogCmp) favoriteActionsHelp() string {
-	if !m.favoritesScope || m.focusedView != SearchRresult {
-		return ""
-	}
-	return m.help.ShortHelpView([]key.Binding{m.favoriteKeys.remove, m.favoriteKeys.runs})
 }

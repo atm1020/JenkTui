@@ -7,14 +7,26 @@ listing, and `b` walks back through navigation history.
 ## Sub-features
 
 - `search-open`: `ctrl+p` (or `P` → `Search Jenkins`) opens the shared search
-  picker with `─ Jenkins` above the results (`ctrl+g` toggles dialog help;
-  `Tab` or `ctrl+k`/`ctrl+j` switch focus between input and results).
+  picker in a transparent rounded frame titled `╭─ Global Search` with a
+  single-line query input (`> Global Search...`) above a plain focus-colored
+  horizontal divider. The divider below the input highlights when the input is
+  focused, and the divider below the results highlights when the results list
+  is focused (`Tab` or `ctrl+k`/`ctrl+j` switch focus). The top border shows
+  `N item(s)` (or `shown/total items` while filtering, `Loading…` while
+  searching), the bottom border shows `pos/total`, and the help area uses the
+  standard `bubbles/help` view (`ctrl+g` toggles full multi-column help).
 - `search-scope`: `S` (Shift+S) switches between Jenkins and [Favorites](./favorites.md), preserving the query. Switching to Jenkins submits a nonempty query.
 - `search-query`: typing a name and pressing Enter lists matching items with
   `N item(s)`, a leaf name, and a parent `»` breadcrumb (or `(root)` for
   top-level items, or dimmed `group` label for non-item hits) on the next line;
-  no URL is displayed. When results are focused, `/` filters the returned rows
-  locally (`Find: `). Jenkins `< 2.492` shows `Legacy search enabled (server version < 2.492)`.
+  no URL is displayed. Each row is two lines separated from the next by a faint
+  `─` rule; the selected row shows a `▸` pointer and full-width highlight, and
+  the right side shows a status glyph (when Jenkins reports one) plus a type
+  label (`Pipeline`, `Folder`, `Multibranch`, `Freestyle`, `Item`, or
+  `Not openable` for nodes/views/users). When results are focused, `/` filters
+  the returned rows locally (`Find: `); Enter keeps it (`Filter: "…"  (Esc
+  clears)`), Esc clears it. Jenkins `< 2.492` shows
+  `Legacy search enabled (server version < 2.492)` in its own section.
 - `search-clear`: `ctrl+r` clears the input.
 - `search-open-job`: Enter on a job result opens its loading page immediately,
   even when the result's class is unresolved. Unsupported kinds show the
@@ -60,7 +72,8 @@ Steps:
 
 - **Open search.**
   - Run `$J keys RUN C-p && $J wait RUN 'Global Search'`.
-  - The search dialog appears over the current view.
+  - The search dialog appears over the current view with `╭─ Global Search`
+    and `> Global Search...`.
 - **Search for a job.**
   - Run `$J type RUN mobile-app && $J keys RUN Enter && $J wait RUN '1 item'`.
   - The result shows `mobile-app` above `DevTeam » Frontend`.
@@ -98,9 +111,9 @@ Steps:
 
 ## Gotchas
 
-- `Global Search` is the input's **placeholder**, not a title. It
-  disappears once a query is typed, so wait for it only right after `C-p`
-  or `C-r`.
+- `Global Search` is both the dialog title (Jenkins scope) and the input's
+  placeholder (`Global Search...`). The title stays while a query is typed;
+  the Favorites scope titles the dialog `Favorites` instead.
 - **App quirk:** uppercase `S` (`toggle_scope`) is matched before both text
   input and `/` local result filtering, so typing `S` switches scopes instead
   of entering `'S'` (lowercase `s` types normally).

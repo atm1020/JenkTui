@@ -8,6 +8,7 @@ import (
 	"github.com/atm1020/jenktui/src/ui/block"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/confirm"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/errorpage"
+	"github.com/atm1020/jenktui/src/ui/components/dialogs/globalsearch"
 	"github.com/atm1020/jenktui/src/ui/components/footer"
 	"github.com/atm1020/jenktui/src/ui/components/header"
 	"github.com/atm1020/jenktui/src/ui/router"
@@ -194,6 +195,20 @@ func TestFramedConfirmAndErrorDialogsCenterOverDimmedPage(t *testing.T) {
 			wantTitle: "╭─ Trigger failed",
 			build: func(a *App) util.JenkTuiDialogModel {
 				return errorpage.NewModel(errors.New("HTTP 500"), "Trigger failed", a.wWidth, a.wHeight, a.ctx.Config.KeyMapConfig.Dialog.Error)
+			},
+		},
+		{
+			name:      "global_search",
+			wantTitle: "╭─ Global Search",
+			build: func(a *App) util.JenkTuiDialogModel {
+				return globalsearch.NewGlobalSearchDialogCmp(a.ctx, a.wWidth, a.wHeight)
+			},
+		},
+		{
+			name:      "favorites",
+			wantTitle: "╭─ Favorites",
+			build: func(a *App) util.JenkTuiDialogModel {
+				return globalsearch.NewFavoritesDialog(a.ctx, a.wWidth, a.wHeight)
 			},
 		},
 	}
