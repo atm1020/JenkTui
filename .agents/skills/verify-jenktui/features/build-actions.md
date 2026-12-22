@@ -6,16 +6,22 @@ cancel a running build. Every action has an observable Jenkins side effect.
 
 ## Sub-features
 
-- `params-dialog`: `ctrl+b` on a parameterized job opens
-  `Build <job>`, a form with one block per parameter. Each block shows the
-  name, the type (`string`, `text`, `bool`, `choice`, `cascade`, `reference`,
-  `password`, ...), the description, and the value. Pressing `enter` on a
-  choice/cascade field opens a searchable (`/`) choice picker overlay
-  (single-select `enter`/`ctrl+s`; multi-select `space` toggle with `✓ `).
-  Active Choices parameters resolve dynamically (`loading choices…` spinner,
-  dependent cascade propagation, `ctrl+r` reload, submit blocked while pending;
-  `DynamicReferenceParameter` degrades to text with a bottom fallback banner
-  and omits `omitValueField` params on submit).
+- `params-dialog`: `ctrl+b` on a parameterized job opens the framed
+  `╭─ Build <job>` dialog (`N params` top-right subtitle, transparent OSC 11
+  canvas, windowing with bottom-right `first-last/total` when fields exceed the
+  viewport), a form with one block per parameter separated by subtle horizontal
+  dividers. Each block shows the active `▸` focus indicator, name, right-aligned
+  type badge (`string`, `text`, `bool`, `choice`, `cascade`, `reference`,
+  `password`, ...), wrapped description, and value (bool toggles display the
+  configured `Toggle` key hint). Pressing `enter` on a choice/cascade field
+  opens a framed nested choice picker overlay (`╭─ <PARAM>`, `N choices` /
+  `M/N choices` subtitle, inline `/` filter, single-select `enter`/`ctrl+s`,
+  multi-select `space` toggle with `✓ `, transparent OSC 11 canvas with cursor
+  row highlight, dimming the underlying form). Active Choices parameters resolve
+  dynamically (`loading choices…` spinner, dependent cascade propagation,
+  `ctrl+r` reload, submit blocked while pending; `DynamicReferenceParameter`
+  degrades to text with a pinned bottom fallback banner and omits
+  `omitValueField` params on submit). `?` toggles a pinned full-help section.
 - `params-submit`: `ctrl+s` submits (`esc` or `ctrl+c` cancels with toast
   `Build trigger aborted`). The footer shows
   `Build triggered, polling started: <job>`, the values reach Jenkins, and
@@ -148,8 +154,6 @@ ABORTED. Re-verified 2026-12-21 (`dist/verify/maint-main/`).
     `-jtv` produces `-tv`).
   - `enter` (`OpenPicker`) is matched unconditionally before `updateFocusedField`,
     so `enter` cannot insert newlines in multiline `text` fields.
-  - Boolean fields display `(space to toggle)`, while `BuildParams.Toggle`
-    defaults to `h`/`l`; `space` does nothing on booleans.
 - **Stale fixture:** older seeded `QA/all-param-types` jobs can have
   `REGION` with `choices: []`, causing Jenkins `500` on submit. This was
   still present in the local instance on 2026-11-08; the dialog showed

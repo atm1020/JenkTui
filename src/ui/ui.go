@@ -660,6 +660,9 @@ func (a *App) bottomChrome() string {
 }
 
 func (a *App) handleOpenDialog(msg util.OpenDialogMsg) tea.Cmd {
+	if sized, ok := msg.Dialog.(interface{ SetWindowHeight(int) }); ok && a.wHeight > 0 {
+		sized.SetWindowHeight(a.wHeight)
+	}
 	cleanup := a.replaceDialog(msg.Dialog)
 	return tea.Batch(cleanup, a.dialog.Init())
 }

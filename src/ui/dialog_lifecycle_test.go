@@ -7,6 +7,7 @@ import (
 
 	"github.com/atm1020/jenktui/src/ui/block"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/artifactselector"
+	"github.com/atm1020/jenktui/src/ui/components/dialogs/buildparams"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/confirm"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/errorpage"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/globalsearch"
@@ -263,6 +264,25 @@ func TestFramedConfirmAndErrorDialogsCenterOverDimmedPage(t *testing.T) {
 				)
 				dlg.SetWindowHeight(a.wHeight)
 				return dlg
+			},
+		},
+		{
+			name:      "build_params",
+			wantTitle: "╭─ Build deploy-service",
+			build: func(a *App) util.JenkTuiDialogModel {
+				return buildparams.NewBuildParamsDialog(
+					a.ctx,
+					nil,
+					"deploy-service",
+					[]gojenkins.ParameterDefinition{
+						{Name: "ENVIRONMENT", Type: "ChoiceParameterDefinition", Choices: []string{"staging", "prod"}},
+						{Name: "DRY_RUN", Type: "BooleanParameterDefinition"},
+					},
+					a.wWidth,
+					func(map[string]string) tea.Cmd { return nil },
+					nil,
+					a.ctx.Config.KeyMapConfig.Dialog.BuildParams,
+				)
 			},
 		},
 	}

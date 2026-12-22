@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	"github.com/atm1020/jenktui/src/context"
+	"github.com/atm1020/jenktui/src/ui/dialogshell"
 	"github.com/atm1020/jenktui/src/ui/styles"
 	"github.com/atm1020/jenktui/src/ui/util"
 
@@ -19,15 +20,19 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/atm1020/gojenkins"
+	"github.com/charmbracelet/x/ansi"
 )
 
 var dialogSequence atomic.Uint64
 
 const (
-	labelWidth        = 20
+	fieldIndent       = "  "
+	fieldIndentWidth  = 2
 	textareaHeight    = 4
 	textareaMaxHeight = 6
 )
+
+var singleLineReplacer = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
 
 // Jenkins parameter classes, as ParameterDefinition.Type and
 // FormParameter.Type report them. Active Choices classes carry no
@@ -77,7 +82,7 @@ func newDialog(
 	onCancel tea.Cmd,
 	keymapConf context.BuildParamsDialogKeyMapConfig,
 ) *BuildParamsDialog {
-	inputWidth := dialogWidth(windowWidth) - labelWidth - 8
+	inputW := max(1, dialogshell.ContentWidth(dialogWidth(windowWidth))-fieldIndentWidth)
 	params := make([]*paramState, len(defs))
 	hasDynamic := false
 	for i, def := range defs {
@@ -93,9 +98,9 @@ func newDialog(
 			p.field = field
 			p.status = resolveLoading
 		case def.Type == classText:
-			p.field = newTextAreaField(def, inputWidth)
+			p.field = newTextAreaField(def, inputW)
 		default:
-			p.field = newTextInputField(def, inputWidth)
+			p.field = newTextInputField(def, inputW)
 		}
 		if def.Type == classBoolean {
 			p.boolValue = fmt.Sprintf("%v", def.DefaultParameterValue.Value) == "true"
@@ -107,9 +112,6 @@ func newDialog(
 		params[i] = p
 	}
 
-	h := help.New()
-	h.SetWidth(dialogWidth(windowWidth))
-
 	dialog := &BuildParamsDialog{
 		width:            windowWidth,
 		id:               dialogSequence.Add(1),
@@ -117,7 +119,6 @@ func newDialog(
 		params:           params,
 		focused:          0,
 		keymap:           UserKeyMap(keymapConf),
-		help:             h,
 		onBuild:          onBuild,
 		onCancel:         onCancel,
 		jobName:          jobName,
@@ -134,6 +135,13 @@ func newDialog(
 	return dialog
 }
 
+// SetWindowHeight supplies the terminal height to a dialog opened outside the
+// resize flow so its first render clamps and windows fields cleanly.
+func (d *BuildParamsDialog) SetWindowHeight(height int) {
+	d.height = height
+	d.resizePicker()
+}
+
 func (d *BuildParamsDialog) Init() tea.Cmd {
 	if d.hasDynamicParams && d.formLoader != nil {
 		return tea.Batch(textinput.Blink, d.loadForm(), d.startSpinner())
@@ -144,8 +152,7 @@ func (d *BuildParamsDialog) Init() tea.Cmd {
 func (d *BuildParamsDialog) Update(msg tea.Msg) (util.JenkTuiDialogModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		d.width = msg.Width
-		d.height = msg.Height
+		d.resize(msg.Width, msg.Height)
 	case tea.KeyPressMsg:
 		return d, d.handleKeyPress(msg)
 	case FormLoadedMsg:
@@ -162,77 +169,83 @@ func (d *BuildParamsDialog) Update(msg tea.Msg) (util.JenkTuiDialogModel, tea.Cm
 }
 
 func (d *BuildParamsDialog) View() string {
-	t := styles.GetTheme()
-	dw := dialogWidth(d.width)
-
-	title := t.S().Title.Render(fmt.Sprintf("Build %s", d.jobName))
-
-	rows := []string{title, ""}
-
-	nameStyle := t.S().Base.Bold(true).Width(labelWidth)
-	descStyle := t.S().Base.Foreground(t.Grey).Italic(true)
-	separator := t.S().Base.Foreground(t.Grey).Render(strings.Repeat("─", dw-6))
-	focusIndicator := t.S().Base.Foreground(t.Primary).Render("▶ ")
-	emptyIndicator := "  "
-
-	for i, p := range d.params {
-		focused := i == d.focused
-		indicator := emptyIndicator
-		label := nameStyle.Render(p.name())
-		if focused {
-			indicator = focusIndicator
-			label = nameStyle.Foreground(t.Primary).Render(p.name())
-		}
-		paramType := renderParamType(t, p.def.Type)
-
-		var inputView string
-		if p.def.Type == classBoolean {
-			inputView = renderBoolToggle(t, p.boolValue, focused)
-		} else if field, ok := p.field.(*choiceField); ok {
-			inputView = d.renderChoiceField(t, field, focused)
-		} else {
-			inputView = p.field.View()
-		}
-
-		rows = append(rows, lipgloss.JoinHorizontal(lipgloss.Top, indicator, label, paramType))
-		if p.def.Description != "" {
-			rows = append(rows, "  "+descStyle.Render(util.TurncateString(p.def.Description, dw-8)))
-		}
-		rows = append(rows, "  "+inputView)
-		if p.reason != "" {
-			rows = append(rows, "  "+t.S().Base.Foreground(t.Warning).Render(p.reason))
-		}
-		if i < len(d.params)-1 {
-			rows = append(rows, separator)
-		}
-	}
-
-	if classes := d.unsupportedClasses(); len(classes) > 0 {
-		infoStyle := t.S().Base.Foreground(t.Warning).Italic(true)
-		banner := "Unsupported, entered as text: " + strings.Join(classes, ", ")
-		rows = append(rows, "", infoStyle.Render(util.TurncateString(banner, dw-6)))
-	}
-
-	rows = append(rows, "", d.help.View(d.keymap))
-
-	// Paint every row to the full inner width so no unstyled cells leak the
-	// terminal's default background, then let the fixed-width container frame it.
-	border := t.S().DialogBorder
-	innerWidth := dw - border.GetHorizontalFrameSize()
-	for i, r := range rows {
-		rows[i] = util.PadWidth(r, innerWidth)
-	}
-	content := strings.Join(rows, "\n")
-	view := border.Width(dw).Render(content)
+	var baseView string
 	if d.picker != nil {
-		picker := d.pickerView()
-		col := max(0, (lipgloss.Width(view)-lipgloss.Width(picker))/2)
-		view = lipgloss.NewCompositor(
-			lipgloss.NewLayer(view),
-			lipgloss.NewLayer(picker).X(col).Y(2),
-		).Render()
+		prevDimmed := styles.GetTheme().FocusDimmed
+		styles.SetFocusDimmed(true)
+		baseView = d.renderFormView()
+		styles.SetFocusDimmed(prevDimmed)
+	} else {
+		baseView = d.renderFormView()
 	}
-	return view
+
+	if d.picker == nil {
+		return baseView
+	}
+
+	picker := d.pickerView()
+	baseW, baseH := lipgloss.Size(baseView)
+	pickerW, pickerH := lipgloss.Size(picker)
+	col := max(0, (baseW-pickerW)/2)
+	row := 2
+	if maxRow := max(0, baseH-pickerH); row > maxRow {
+		row = maxRow
+	}
+	return lipgloss.NewCompositor(
+		lipgloss.NewLayer(baseView),
+		lipgloss.NewLayer(picker).X(col).Y(row),
+	).Render()
+}
+
+func (d *BuildParamsDialog) renderFormView() string {
+	t := styles.GetTheme()
+	outerW := dialogWidth(d.width)
+	contentW := dialogshell.ContentWidth(outerW)
+
+	bannerBody := d.renderUnsupportedBanner(t, contentW)
+	helpBody := ""
+	if d.showFullHelp {
+		helpBody = d.renderFullHelp(contentW)
+	}
+
+	reserved := 0
+	if bannerBody != "" {
+		reserved += strings.Count(bannerBody, "\n") + 2 // lines + divider
+	}
+	if helpBody != "" {
+		reserved += strings.Count(helpBody, "\n") + 2 // lines + divider
+	}
+
+	footerHints := d.footerHints()
+	budget := dialogshell.BodyHeightBudget(d.height, reserved, len(footerHints) > 0)
+
+	blocks := d.buildParamBlocks(t, contentW)
+	divider := dialogshell.Divider(contentW)
+	formBody, bottomRight := assembleParamBlocks(blocks, d.focused, budget, divider)
+
+	sections := make([]dialogshell.Section, 0, 3)
+	sections = append(sections, dialogshell.Section{Body: formBody})
+	if bannerBody != "" {
+		sections = append(sections, dialogshell.Section{
+			Body:   bannerBody,
+			Pinned: true,
+		})
+	}
+	if helpBody != "" {
+		sections = append(sections, dialogshell.Section{
+			Body:   helpBody,
+			Pinned: true,
+		})
+	}
+
+	return dialogshell.Render(dialogshell.Options{
+		Title:        fmt.Sprintf("Build %s", safeSingleLine(d.jobName)),
+		Subtitle:     paramCountLabel(len(d.params)),
+		BottomRight:  bottomRight,
+		Width:        outerW,
+		WindowHeight: d.height,
+		FooterHints:  footerHints,
+	}, sections...)
 }
 
 func (d *BuildParamsDialog) UpdateFooter() tea.Cmd {
@@ -247,22 +260,55 @@ func (d *BuildParamsDialog) CleanUp() tea.Cmd {
 }
 
 func (d *BuildParamsDialog) Dimensions() (int, int) {
-	v := d.View()
-	return lipgloss.Width(v), lipgloss.Height(v)
+	return lipgloss.Size(d.View())
 }
 
 func (d *BuildParamsDialog) KeyMap() help.KeyMap {
 	return d.keymap
 }
 
+func (d *BuildParamsDialog) resize(width, height int) {
+	d.width = width
+	d.height = height
+	inputW := d.inputWidth()
+	for _, p := range d.params {
+		p.field.SetWidth(inputW)
+	}
+	d.resizePicker()
+}
+
+func (d *BuildParamsDialog) resizePicker() {
+	if d.picker == nil {
+		return
+	}
+	d.picker.resize(d.pickerMaxWidth(), d.pickerMaxHeight())
+}
+
+func (d *BuildParamsDialog) pickerMaxWidth() int {
+	return max(dialogshell.MinWidth, dialogWidth(d.width)-4)
+}
+
+func (d *BuildParamsDialog) pickerMaxHeight() int {
+	if d.height <= 0 {
+		return pickerDefaultMaxHeight
+	}
+	return max(5, dialogshell.MaxOverlayHeight(d.height)-2)
+}
+
 func (d *BuildParamsDialog) handleKeyPress(msg tea.KeyPressMsg) tea.Cmd {
 	if d.picker != nil {
 		return d.handlePickerKey(msg)
 	}
+	if len(d.params) == 0 {
+		if key.Matches(msg, d.keymap.Close) {
+			return d.handleClose()
+		}
+		return nil
+	}
 	focused := d.params[d.focused]
 	switch {
 	case key.Matches(msg, d.keymap.HelpToggle):
-		d.help.ShowAll = !d.help.ShowAll
+		d.showFullHelp = !d.showFullHelp
 	case key.Matches(msg, d.keymap.Close):
 		return d.handleClose()
 	case key.Matches(msg, d.keymap.Confirm):
@@ -328,8 +374,8 @@ func (d *BuildParamsDialog) handleOpenPicker() {
 		d.focused,
 		p.name(),
 		field,
-		dialogWidth(d.width)-8,
-		d.height-6,
+		d.pickerMaxWidth(),
+		d.pickerMaxHeight(),
 		p.filterable,
 		d.keymap,
 	)
@@ -414,14 +460,11 @@ func (d *BuildParamsDialog) degradeDynamicParams() tea.Cmd {
 }
 
 func (d *BuildParamsDialog) inputWidth() int {
-	return dialogWidth(d.width) - labelWidth - 8
+	return max(1, dialogshell.ContentWidth(dialogWidth(d.width))-fieldIndentWidth)
 }
 
 func dialogWidth(windowWidth int) int {
-	// Delegates to the shared clamped sizing so the params dialog never overflows a
-	// narrow window (the old max(windowWidth/2, 50) floor exceeded small terminals)
-	// nor sprawls on a wide one.
-	return styles.DialogWidth(windowWidth)
+	return dialogshell.Width(windowWidth)
 }
 
 func isActiveChoiceParam(paramType string) bool {
@@ -434,9 +477,11 @@ func isActiveChoiceParam(paramType string) bool {
 
 func newTextInputField(def gojenkins.ParameterDefinition, width int) paramField {
 	ti := textinput.New()
+	ti.SetVirtualCursor(true)
+	ti.Prompt = "> "
 	ti.Placeholder = def.Name
 	ti.CharLimit = 256
-	ti.SetWidth(width)
+	ti.SetWidth(max(1, width))
 	if def.DefaultParameterValue.Value != nil {
 		ti.SetValue(fmt.Sprintf("%v", def.DefaultParameterValue.Value))
 	}
@@ -448,8 +493,9 @@ func newTextInputField(def gojenkins.ParameterDefinition, width int) paramField 
 
 func newTextAreaField(def gojenkins.ParameterDefinition, width int) paramField {
 	ta := textarea.New()
+	ta.SetVirtualCursor(true)
 	ta.Placeholder = def.Name
-	ta.SetWidth(width)
+	ta.SetWidth(max(1, width))
 	ta.SetHeight(textareaHeight)
 	ta.MaxHeight = textareaMaxHeight
 	if def.DefaultParameterValue.Value != nil {
@@ -472,8 +518,80 @@ func newStaticChoiceField(def gojenkins.ParameterDefinition) *choiceField {
 	return field
 }
 
-func renderParamType(t *styles.Theme, paramType string) string {
-	return t.S().Base.Foreground(t.Secondary).PaddingLeft(1).Render(paramTypeLabel(paramType))
+func (d *BuildParamsDialog) buildParamBlocks(t *styles.Theme, contentW int) [][]string {
+	surface := dialogshell.Surface()
+	activeLabelStyle := surface.Foreground(t.StageFocusedBorder).Bold(true)
+	inactiveLabelStyle := surface.Foreground(t.FgBase).Bold(true)
+	typeStyle := surface.Foreground(t.Secondary)
+	descStyle := dialogshell.Muted().Italic(true)
+	warnStyle := surface.Foreground(t.Warning)
+
+	fieldW := max(1, contentW-fieldIndentWidth)
+	blocks := make([][]string, 0, len(d.params))
+
+	for i, p := range d.params {
+		focused := i == d.focused
+		headerLine := renderParamHeader(p, focused, contentW, activeLabelStyle, inactiveLabelStyle, typeStyle)
+		lines := []string{headerLine}
+
+		if desc := strings.TrimSpace(safeSingleLine(p.def.Description)); desc != "" {
+			for _, dLine := range strings.Split(dialogshell.WrapText(desc, fieldW), "\n") {
+				lines = append(lines, fieldIndent+descStyle.Render(dLine))
+			}
+		}
+
+		switch field := p.field.(type) {
+		case *choiceField:
+			lines = append(lines, fieldIndent+d.renderChoiceField(t, field, focused, fieldW))
+		case *textInputField:
+			if p.def.Type == classBoolean {
+				lines = append(lines, fieldIndent+d.renderBoolToggle(t, p.boolValue, focused, fieldW))
+			} else {
+				lines = append(lines, fieldIndent+field.render(t, focused, fieldW))
+			}
+		case *textAreaField:
+			for _, taLine := range field.renderLines(t, focused, fieldW) {
+				lines = append(lines, fieldIndent+taLine)
+			}
+		default:
+			lines = append(lines, fieldIndent+ansi.Truncate(p.field.View(), fieldW, "…"))
+		}
+
+		if p.reason != "" {
+			for _, wLine := range strings.Split(dialogshell.WrapText(safeSingleLine(p.reason), fieldW), "\n") {
+				lines = append(lines, fieldIndent+warnStyle.Render(wLine))
+			}
+		}
+		blocks = append(blocks, lines)
+	}
+	return blocks
+}
+
+func renderParamHeader(
+	p *paramState,
+	focused bool,
+	contentW int,
+	activeLabelStyle, inactiveLabelStyle, typeStyle lipgloss.Style,
+) string {
+	prefix := fieldIndent
+	labelStyle := inactiveLabelStyle
+	if focused {
+		prefix = "▸ "
+		labelStyle = activeLabelStyle
+	}
+	name := safeSingleLine(p.name())
+	typeTag := paramTypeLabel(p.def.Type)
+	tagW := ansi.StringWidth(typeTag)
+	const gapW = 2
+
+	availForName := contentW - fieldIndentWidth
+	if typeTag != "" && availForName > tagW+gapW+3 {
+		nameText := ansi.Truncate(name, availForName-tagW-gapW, "…")
+		namePart := labelStyle.Render(prefix + nameText)
+		padW := max(gapW, contentW-ansi.StringWidth(namePart)-tagW)
+		return namePart + strings.Repeat(" ", padW) + typeStyle.Render(typeTag)
+	}
+	return labelStyle.Render(prefix + ansi.Truncate(name, max(1, availForName), "…"))
 }
 
 // paramTypeLabel maps a Jenkins parameter class to a short tag. Active Choices
@@ -494,27 +612,126 @@ func paramTypeLabel(paramType string) string {
 
 // renderChoiceField draws a choice as a select control. The key hint appears
 // only on the focused field, so an unfocused value reads on its own.
-func (d *BuildParamsDialog) renderChoiceField(t *styles.Theme, field *choiceField, focused bool) string {
-	muted := t.S().Base.Foreground(t.Grey)
+func (d *BuildParamsDialog) renderChoiceField(t *styles.Theme, field *choiceField, focused bool, maxW int) string {
+	muted := dialogshell.Muted()
 	if field.loading {
-		return d.spinner.View() + muted.Render(field.View())
+		return ansi.Truncate(d.spinner.View()+muted.Render(field.View()), maxW, "…")
 	}
 	if field.noChoices() {
-		return muted.Italic(true).Render(field.View())
+		return muted.Italic(true).Render(ansi.Truncate(field.View(), maxW, "…"))
 	}
 	labels := field.selectedLabels()
 	if len(labels) == 0 {
-		return muted.Italic(true).Render("▾ none selected")
+		out := muted.Italic(true).Render("▾ none selected")
+		if focused {
+			if hint := d.choiceKeyHint(); hint != "" {
+				out += muted.Render("  " + hint)
+			}
+		}
+		return ansi.Truncate(out, maxW, "…")
 	}
-	value := t.S().Base.Bold(true)
+
+	valueStyle := dialogshell.Surface().Bold(true)
 	if focused {
-		value = value.Foreground(t.Primary)
+		valueStyle = valueStyle.Foreground(t.Primary)
 	}
-	view := muted.Render("▾ ") + value.Render(strings.Join(labels, ", "))
+	hintText := ""
 	if focused {
-		view += muted.Render(fmt.Sprintf("  %s to choose", d.keymap.OpenPicker.Help().Key))
+		if h := d.choiceKeyHint(); h != "" {
+			hintText = "  " + h
+		}
 	}
-	return view
+	labelBudget := max(1, maxW-ansi.StringWidth("▾ ")-ansi.StringWidth(hintText))
+	safeLabels := safeSingleLine(strings.Join(labels, ", "))
+	view := muted.Render("▾ ") + valueStyle.Render(ansi.Truncate(safeLabels, labelBudget, "…"))
+	if hintText != "" {
+		view += muted.Render(hintText)
+	}
+	return ansi.Truncate(view, maxW, "…")
+}
+
+func (d *BuildParamsDialog) choiceKeyHint() string {
+	k := strings.TrimSpace(d.keymap.OpenPicker.Help().Key)
+	if k == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s to choose", k)
+}
+
+func (d *BuildParamsDialog) renderBoolToggle(t *styles.Theme, value bool, focused bool, maxW int) string {
+	surface := dialogshell.Surface()
+	trueStyle := surface.Foreground(t.SubtleText)
+	falseStyle := surface.Foreground(t.SubtleText)
+
+	if value {
+		trueStyle = t.S().Base.Foreground(t.HighlightForeground).Background(t.Primary).Bold(true)
+	} else {
+		falseStyle = t.S().Base.Foreground(t.HighlightForeground).Background(t.Primary).Bold(true)
+	}
+
+	trueBtn := trueStyle.Padding(0, 1).Render("true")
+	falseBtn := falseStyle.Padding(0, 1).Render("false")
+
+	toggle := lipgloss.JoinHorizontal(lipgloss.Center, trueBtn, " ", falseBtn)
+	if focused {
+		if toggleKey := strings.TrimSpace(d.keymap.Toggle.Help().Key); toggleKey != "" {
+			toggle += dialogshell.Muted().Render(fmt.Sprintf("  %s to toggle", toggleKey))
+		}
+	}
+	return ansi.Truncate(toggle, maxW, "…")
+}
+
+func (d *BuildParamsDialog) renderUnsupportedBanner(t *styles.Theme, contentW int) string {
+	classes := d.unsupportedClasses()
+	if len(classes) == 0 {
+		return ""
+	}
+	banner := "Unsupported, entered as text: " + strings.Join(classes, ", ")
+	return dialogshell.Surface().
+		Foreground(t.Warning).
+		Italic(true).
+		Render(dialogshell.WrapText(banner, contentW))
+}
+
+func (d *BuildParamsDialog) renderFullHelp(contentW int) string {
+	groups := d.keymap.FullHelp()
+	lines := make([]string, 0, len(groups))
+	for _, group := range groups {
+		if line := dialogshell.FormatHints(dialogshell.HintsFromBindings(group), contentW); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (d *BuildParamsDialog) footerHints() []dialogshell.Hint {
+	if d.showFullHelp {
+		return []dialogshell.Hint{
+			{Key: d.keymap.Confirm.Help().Key, Desc: "build"},
+			{Key: d.keymap.Close.Help().Key, Desc: "cancel"},
+			{Key: d.keymap.HelpToggle.Help().Key, Desc: "hide help"},
+		}
+	}
+	bindings := []key.Binding{d.keymap.Confirm}
+	if d.focused >= 0 && d.focused < len(d.params) {
+		p := d.params[d.focused]
+		switch {
+		case p.def.Type == classBoolean:
+			bindings = append(bindings, d.keymap.Toggle)
+		case isChoiceField(p.field):
+			bindings = append(bindings, d.keymap.OpenPicker)
+		}
+	}
+	if d.hasDynamicParams && d.formLoader != nil {
+		bindings = append(bindings, d.keymap.Reload)
+	}
+	bindings = append(bindings, d.keymap.Close, d.keymap.Tab, d.keymap.HelpToggle)
+	return dialogshell.HintsFromBindings(bindings)
+}
+
+func isChoiceField(f paramField) bool {
+	_, ok := f.(*choiceField)
+	return ok
 }
 
 // unsupportedClasses names the parameter classes the dialog could only offer
@@ -529,22 +746,93 @@ func (d *BuildParamsDialog) unsupportedClasses() []string {
 	return classes
 }
 
-func renderBoolToggle(t *styles.Theme, value bool, focused bool) string {
-	trueStyle := t.S().Base
-	falseStyle := t.S().Base
+func assembleParamBlocks(blocks [][]string, focus, budget int, divider string) (string, string) {
+	if len(blocks) == 0 {
+		return "", ""
+	}
+	compactTotal := 0
+	for _, b := range blocks {
+		compactTotal += len(b)
+	}
+	dividedTotal := compactTotal + len(blocks) - 1
 
-	if value {
-		trueStyle = trueStyle.Foreground(t.HighlightForeground).Background(t.Primary)
-	} else {
-		falseStyle = falseStyle.Foreground(t.HighlightForeground).Background(t.Primary)
+	if budget == 0 || dividedTotal <= budget {
+		return joinBlocks(blocks, 0, len(blocks), divider), ""
+	}
+	if compactTotal <= budget {
+		return joinBlocks(blocks, 0, len(blocks), ""), ""
 	}
 
-	trueBtn := trueStyle.Padding(0, 1).Render("true")
-	falseBtn := falseStyle.Padding(0, 1).Render("false")
+	// Short terminal: keep the focused parameter visible and expand to
+	// neighboring parameters that fit within budget.
+	focusIdx := min(max(0, focus), len(blocks)-1)
+	start, end := focusIdx, focusIdx+1
+	used := len(blocks[focusIdx])
+	useDivider := true
 
-	toggle := lipgloss.JoinHorizontal(lipgloss.Center, trueBtn, " ", falseBtn)
-	if focused {
-		toggle += t.S().Base.Foreground(t.Grey).Render("  (space to toggle)")
+	blockCost := func(idx int) int {
+		cost := len(blocks[idx])
+		if useDivider {
+			cost++
+		}
+		return cost
 	}
-	return toggle
+
+	for {
+		expanded := false
+		if end < len(blocks) && used+blockCost(end) <= budget {
+			used += blockCost(end)
+			end++
+			expanded = true
+		}
+		if start > 0 && used+blockCost(start-1) <= budget {
+			start--
+			used += blockCost(start)
+			expanded = true
+		}
+		if !expanded {
+			if useDivider && end-start == 1 && len(blocks) > 1 {
+				useDivider = false
+				continue
+			}
+			break
+		}
+	}
+
+	sep := ""
+	if useDivider {
+		sep = divider
+	}
+	out := strings.Split(joinBlocks(blocks, start, end, sep), "\n")
+	if len(out) > budget {
+		out = out[:budget]
+	}
+	bottomRight := fmt.Sprintf("%d-%d/%d", start+1, end, len(blocks))
+	return strings.Join(out, "\n"), bottomRight
+}
+
+func joinBlocks(blocks [][]string, start, end int, sep string) string {
+	var out []string
+	for i := start; i < end; i++ {
+		if i > start && sep != "" {
+			out = append(out, sep)
+		}
+		out = append(out, blocks[i]...)
+	}
+	return strings.Join(out, "\n")
+}
+
+func safeSingleLine(s string) string {
+	return util.SanitizeDisplayText(singleLineReplacer.Replace(s))
+}
+
+func paramCountLabel(n int) string {
+	switch n {
+	case 0:
+		return ""
+	case 1:
+		return "1 param"
+	default:
+		return fmt.Sprintf("%d params", n)
+	}
 }
