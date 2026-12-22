@@ -189,3 +189,51 @@ func TestConfirmAbortWarnsForFinishedBuild(t *testing.T) {
 		t.Fatal("finished build reached the Jenkins stop endpoint")
 	}
 }
+
+func TestAbortReportsWhichStepFailed(t *testing.T) {
+	tests := []struct {
+		name      string
+		build     http.HandlerFunc
+		wantTitle string
+	}{
+		{
+			name:      "build cannot be loaded",
+			build:     http.NotFound,
+			wantTitle: "Failed to get build",
+		},
+		{
+			name: "stop request breaks",
+			build: func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost {
+					// Drops the connection without logging a panic.
+					panic(http.ErrAbortHandler)
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"number": 42, "building": true})
+			},
+			wantTitle: "Failed to cancel build",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/crumbIssuer/api/json" {
+					_ = json.NewEncoder(w).Encode(map[string]string{})
+					return
+				}
+				tt.build(w, r)
+			}))
+			defer server.Close()
+			ctx, job := abortContext(server)
+
+			msg := Abort(ctx, job, "42")()
+
+			errMsg, ok := msg.(util.ErrorMsg)
+			if !ok {
+				t.Fatalf("abort result = %#v, want util.ErrorMsg", msg)
+			}
+			if errMsg.Title != tt.wantTitle || errMsg.Error == nil {
+				t.Fatalf("abort error = %q: %v, want title %q", errMsg.Title, errMsg.Error, tt.wantTitle)
+			}
+		})
+	}
+}
