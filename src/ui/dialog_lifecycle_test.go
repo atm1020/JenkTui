@@ -5,6 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/atm1020/jenktui/src/ui/block"
+	"github.com/atm1020/jenktui/src/ui/components/dialogs/confirm"
+	"github.com/atm1020/jenktui/src/ui/components/dialogs/errorpage"
 	"github.com/atm1020/jenktui/src/ui/components/footer"
 	"github.com/atm1020/jenktui/src/ui/components/header"
 	"github.com/atm1020/jenktui/src/ui/router"
@@ -13,6 +16,7 @@ import (
 
 	"charm.land/bubbles/v2/help"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // countingDialog records how often the shell releases it.
@@ -148,5 +152,87 @@ func TestShellDimsPageFocusWhileDialogIsOpen(t *testing.T) {
 	_ = app.View()
 	if page.seen != plain {
 		t.Fatal("closing the dialog should restore the page's focus accent")
+	}
+}
+
+type framedTestPage struct {
+	testViewModel
+	width  int
+	height int
+}
+
+func (p *framedTestPage) View() string {
+	return block.RenderFrame(block.FrameOpts{
+		Title:  "jobs",
+		Width:  p.width,
+		Height: p.height,
+		Active: true,
+	}, "background row")
+}
+
+func TestFramedConfirmAndErrorDialogsCenterOverDimmedPage(t *testing.T) {
+	styles.SwitchTheme(styles.Github)
+	styles.SetFocusDimmed(false)
+	t.Cleanup(func() { styles.SetFocusDimmed(false) })
+
+	cases := []struct {
+		name      string
+		wantTitle string
+		build     func(*App) util.JenkTuiDialogModel
+	}{
+		{
+			name:      "confirm",
+			wantTitle: "╭─ Confirm",
+			build: func(a *App) util.JenkTuiDialogModel {
+				dlg := confirm.NewConfirmDialog("Trigger build?", nil, nil, a.ctx.Config.KeyMapConfig.Dialog.Confirm)
+				dlg.SetWindowWidth(a.wWidth)
+				return dlg
+			},
+		},
+		{
+			name:      "error",
+			wantTitle: "╭─ Trigger failed",
+			build: func(a *App) util.JenkTuiDialogModel {
+				return errorpage.NewModel(errors.New("HTTP 500"), "Trigger failed", a.wWidth, a.wHeight, a.ctx.Config.KeyMapConfig.Dialog.Error)
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			app := buildNavigationApp(t)
+			app.wWidth = 100
+			app.wHeight = 20
+			app.maxHeight = 22
+			app.header = header.NewModel()
+			app.footer = footer.NewModel(app.ctx, "ada")
+			_, _ = app.footer.Update(tea.WindowSizeMsg{Width: app.wWidth, Height: app.maxHeight})
+			app.router.Update(router.NavigateMsg{Model: &framedTestPage{width: 100, height: 20}})
+
+			dlg := tc.build(app)
+			app.handleOpenDialog(util.OpenDialogMsg{Dialog: dlg})
+
+			rendered := app.View().Content
+			lines := strings.Split(ansi.Strip(rendered), "\n")
+			if len(lines) < 4 {
+				t.Fatalf("rendered app too short:\n%s", ansi.Strip(rendered))
+			}
+
+			dlgW, _ := dlg.Dimensions()
+			wantCol := max(0, (app.wWidth-dlgW)/2)
+			topOverlayLine := lines[2]
+			idx := strings.Index(topOverlayLine, tc.wantTitle)
+			if idx < 0 {
+				t.Fatalf("overlay line missing %q:\n%q", tc.wantTitle, topOverlayLine)
+			}
+			gotCol := ansi.StringWidth(topOverlayLine[:idx])
+			if gotCol != wantCol {
+				t.Errorf("dialog top border column = %d, want %d\nline=%q", gotCol, wantCol, topOverlayLine)
+			}
+			// Footer should remain at the bottom line.
+			if !strings.Contains(lines[len(lines)-1], "ada") {
+				t.Errorf("footer missing at bottom line: %q", lines[len(lines)-1])
+			}
+		})
 	}
 }

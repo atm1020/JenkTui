@@ -1,6 +1,8 @@
 package confirm
 
 import (
+	"strings"
+
 	"github.com/atm1020/jenktui/src/context"
 
 	"charm.land/bubbles/v2/key"
@@ -65,27 +67,41 @@ func UserKeyMap(conf context.ConfirmDialogKeyMapConfig) KeyMap {
 	return KeyMap{
 		LeftRight: key.NewBinding(
 			key.WithKeys(conf.LeftRight...),
-			key.WithHelp(conf.LeftRight.HelpText(), "switch options"),
+			key.WithHelp(formatKeyHelp(conf.LeftRight), "switch options"),
 		),
 		EnterSpace: key.NewBinding(
 			key.WithKeys(conf.Confirm...),
-			key.WithHelp(conf.Confirm.HelpText(), "confirm"),
+			key.WithHelp(formatKeyHelp(conf.Confirm), "confirm"),
 		),
 		Yes: key.NewBinding(
 			key.WithKeys(conf.Yes...),
-			key.WithHelp(conf.Yes.HelpText(), "yes"),
+			key.WithHelp(formatKeyHelp(conf.Yes), "yes"),
 		),
 		No: key.NewBinding(
 			key.WithKeys(conf.No...),
-			key.WithHelp(conf.No.HelpText(), "no"),
+			key.WithHelp(formatKeyHelp(conf.No), "no"),
 		),
 		Tab: key.NewBinding(
 			key.WithKeys(conf.Tab...),
-			key.WithHelp(conf.Tab.HelpText(), "switch options"),
+			key.WithHelp(formatKeyHelp(conf.Tab), "switch options"),
 		),
 		Close: key.NewBinding(
 			key.WithKeys(conf.Close...),
-			key.WithHelp(conf.Close.HelpText(), "cancel"),
+			key.WithHelp(formatKeyHelp(conf.Close), "cancel"),
 		),
 	}
+}
+
+func formatKeyHelp(kb context.KeyBinding) string {
+	parts := make([]string, 0, len(kb))
+	for _, k := range kb {
+		if k == " " {
+			parts = append(parts, "space")
+			continue
+		}
+		if trimmed := strings.TrimSpace(k); trimmed != "" {
+			parts = append(parts, trimmed)
+		}
+	}
+	return strings.Join(parts, "/")
 }

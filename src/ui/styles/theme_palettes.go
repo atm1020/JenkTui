@@ -39,6 +39,7 @@ type palette struct {
 	grey    color.Color
 
 	// Standalone surfaces.
+	dialogBg        color.Color
 	highlightBg     color.Color
 	searchCurrentBg color.Color
 	footerBg        color.Color
@@ -59,10 +60,11 @@ type palette struct {
 func buildTheme(p palette) *Theme {
 	return &Theme{
 		// Base.
-		BgBase:    p.bg,
-		FgBase:    p.fg,
-		Primary:   p.primary,
-		Secondary: p.secondary,
+		BgBase:           p.bg,
+		DialogBackground: p.dialogBg,
+		FgBase:           p.fg,
+		Primary:          p.primary,
+		Secondary:        p.secondary,
 
 		// Borders and surfaces.
 		PrimaryBorder:      p.primaryBorder,
@@ -216,6 +218,7 @@ func paletteFromDefinition(definition colortheme.Definition) (palette, error) {
 		yellow:  warning,
 		grey:    mutedFG,
 
+		dialogBg:        mixColor(bg, brightFG, 0.05),
 		highlightBg:     warning,
 		searchCurrentBg: mixColor(bg, warning, 0.45),
 		footerBg:        mixColor(bg, brightFG, 0.04),
