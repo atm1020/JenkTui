@@ -4,7 +4,6 @@ import (
 	c "context"
 	"errors"
 	"fmt"
-	"image/color"
 	"os/exec"
 	"runtime"
 	"strconv"
@@ -32,10 +31,6 @@ func CmdFooterUrl(url string) tea.Cmd {
 	return CmdHandler(FooterUrlMsg{
 		Url: jobref.ToDisplayName(url),
 	})
-}
-
-func HorizontalLine(width int, color color.Color) string {
-	return lipgloss.NewStyle().Foreground(color).Render(strings.Repeat("─", width))
 }
 
 // PadWidth pads s to the given width so multi-part layouts (dialog rows) stay

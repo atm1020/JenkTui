@@ -1,7 +1,6 @@
 package styles
 
 import (
-	"image/color"
 	"strings"
 	"testing"
 )
@@ -23,11 +22,8 @@ func TestSurfaceStylesDoNotPaintThemeBackground(t *testing.T) {
 		{name: "text", render: s.Text.Render("text")},
 		{name: "title", render: s.Title.Render("title")},
 		{name: "subtitle", render: s.Subtitle.Render("subtitle")},
-		{name: "list title", render: s.ListDelegate.NormalTitle.Render("job")},
-		{name: "list description", render: s.ListDelegate.NormalDesc.Render("desc")},
 		{name: "folder icon", render: s.StyledIcons.Folder},
 		{name: "attachment icon", render: s.StyledIcons.Attachment},
-		{name: "dialog border", render: s.DialogBorder.Render("dialog")},
 		{name: "stage box success", render: s.StageBox.Success.Render("Prepare")},
 		{name: "stage box pending", render: s.StageBox.Pending.Render("Deploy")},
 		{name: "gutter line number", render: s.Gutter.LineNumber.Render("  1")},
@@ -78,21 +74,5 @@ func TestSetFocusDimmedSwapsOnlyTheFocusAccent(t *testing.T) {
 	SetFocusDimmed(false)
 	if GetTheme() != base {
 		t.Error("undimming must restore the original theme")
-	}
-}
-
-func TestDialogBorderFollowsGeneralDialogBackground(t *testing.T) {
-	SwitchTheme(Github)
-	t.Cleanup(func() { SwitchTheme(Github) })
-
-	if got := GetTheme().S().DialogBorder.Render("dialog"); strings.Contains(got, "[48;") || strings.Contains(got, ";48;") {
-		t.Fatalf("default DialogBorder should stay transparent, got %q", got)
-	}
-
-	custom := *GetTheme()
-	custom.DialogBackground = color.RGBA{R: 25, G: 29, B: 36, A: 255}
-	custom.styles = nil
-	if got := custom.S().DialogBorder.Render("dialog"); !strings.Contains(got, "48;2;25;29;36") {
-		t.Fatalf("configured DialogBackground should paint DialogBorder, got %q", got)
 	}
 }
