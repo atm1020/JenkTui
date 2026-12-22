@@ -17,7 +17,7 @@ type KeyMap struct {
 }
 
 func (k KeyMap) ShortHelp() []key.Binding {
-	return []key.Binding{k.Up, k.Down, k.Toggle, k.Download, k.DownloadAll, k.Close}
+	return []key.Binding{k.Toggle, k.Download, k.DownloadAll, k.Close, k.Up, k.Down}
 }
 
 func (k KeyMap) FullHelp() [][]key.Binding {

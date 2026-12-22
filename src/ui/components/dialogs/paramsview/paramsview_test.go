@@ -1,14 +1,19 @@
 package paramsview
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/atm1020/jenktui/src/context"
+	"github.com/atm1020/jenktui/src/ui/dialogshell"
+	"github.com/atm1020/jenktui/src/ui/styles"
 	"github.com/atm1020/jenktui/src/ui/util"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"github.com/atm1020/gojenkins"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func testKeymapConf() context.ParamsViewDialogKeyMapConfig {
@@ -34,8 +39,8 @@ func TestNewParamsDialog(t *testing.T) {
 	if d.width != 100 {
 		t.Errorf("width = %d, want 100", d.width)
 	}
-	if d.closeHint != "esc to close" {
-		t.Errorf("closeHint = %q, want %q", d.closeHint, "esc to close")
+	if got := ansi.Strip(d.View()); !strings.Contains(got, "esc close") {
+		t.Errorf("dialog footer missing close hint:\n%s", got)
 	}
 }
 
@@ -100,26 +105,166 @@ func TestUpdate_NonKeyMsg_ReturnsNilCmd(t *testing.T) {
 	}
 }
 
-func TestView_EmptyParams_ShowsNoParamsMessage(t *testing.T) {
+func TestView_EmptyParams_ShowsFramedEmptyState(t *testing.T) {
 	d := NewParamsDialog(nil, 80, testKeymapConf())
-	view := d.View()
+	plain := ansi.Strip(d.View())
 
-	if view == "" {
-		t.Error("View() should not return empty string")
+	for _, want := range []string{
+		"╭─ Build Parameters",
+		"No parameters used for this build",
+		"esc close",
+	} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("empty params view missing %q:\n%s", want, plain)
+		}
+	}
+	if strings.Contains(plain, "0 params") {
+		t.Fatalf("empty params view should omit count subtitle:\n%s", plain)
 	}
 }
 
-func TestView_WithParams_RendersContent(t *testing.T) {
+func TestView_WithParams_AlignsColumnsAndRendersSeparators(t *testing.T) {
 	params := []gojenkins.BuildParameter{
-		{Name: "BRANCH", Value: "main"},
 		{Name: "ENV", Value: "staging"},
+		{Name: "DEPLOY_REGION", Value: "us-central1"},
+		{Name: "OPTIONAL_FLAG", Value: ""},
 	}
 
-	d := NewParamsDialog(params, 120, testKeymapConf())
-	view := d.View()
+	d := NewParamsDialog(params, 100, testKeymapConf())
+	plain := ansi.Strip(d.View())
 
-	if view == "" {
-		t.Error("View() should not return empty string")
+	for _, want := range []string{
+		"╭─ Build Parameters",
+		"3 params",
+		"ENV",
+		"staging",
+		"DEPLOY_REGION",
+		"us-central1",
+		"OPTIONAL_FLAG",
+		"—",
+		"esc close",
+	} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("params view missing %q:\n%s", want, plain)
+		}
+	}
+
+	var envCol, regionCol, sepCount int
+	for _, line := range strings.Split(plain, "\n") {
+		if idx := strings.Index(line, "staging"); idx >= 0 {
+			envCol = ansi.StringWidth(line[:idx])
+		}
+		if idx := strings.Index(line, "us-central1"); idx >= 0 {
+			regionCol = ansi.StringWidth(line[:idx])
+		}
+		if strings.HasPrefix(line, "│  ──") {
+			sepCount++
+		}
+	}
+	if envCol == 0 || envCol != regionCol {
+		t.Fatalf("parameter values not aligned: staging col=%d, us-central1 col=%d\n%s", envCol, regionCol, plain)
+	}
+	if sepCount != 2 {
+		t.Fatalf("expected 2 subtle row separators between 3 params, got %d:\n%s", sepCount, plain)
+	}
+}
+
+func TestView_LongValuesWrapCleanlyAndKeepUniformFrameWidth(t *testing.T) {
+	params := []gojenkins.BuildParameter{
+		{
+			Name:  "RELEASE_NOTES",
+			Value: "This is a long parameter value that should wrap across multiple aligned lines without overflowing the modal frame.",
+		},
+		{
+			Name:  "ARTIFACT_URL",
+			Value: "https://artifacts.internal.example.com/builds/2026/12/22/very-long-unbreakable-token-0123456789abcdef",
+		},
+		{
+			Name:  "MULTILINE",
+			Value: "line one\n\x1b[31mline two\x1b[0m",
+		},
+	}
+
+	for _, width := range []int{20, 26, 48, 84} {
+		d := NewParamsDialog(params, width, testKeymapConf())
+		d.SetWindowHeight(30)
+		plain := ansi.Strip(d.View())
+		lines := strings.Split(plain, "\n")
+		outerW := ansi.StringWidth(lines[0])
+		if outerW > width {
+			t.Fatalf("width=%d: outerW=%d exceeds terminal width:\n%s", width, outerW, plain)
+		}
+		for i, line := range lines {
+			if got := ansi.StringWidth(line); got != outerW {
+				t.Fatalf("width=%d: line %d width=%d, want %d:\n%s", width, i, got, outerW, plain)
+			}
+		}
+	}
+}
+
+func TestView_ScrollsWhenParamsExceedViewportHeight(t *testing.T) {
+	params := make([]gojenkins.BuildParameter, 12)
+	for i := range params {
+		params[i] = gojenkins.BuildParameter{
+			Name:  fmt.Sprintf("PARAM_%02d", i+1),
+			Value: fmt.Sprintf("value-%02d", i+1),
+		}
+	}
+
+	d := NewParamsDialog(params, 80, testKeymapConf())
+	d.SetWindowHeight(14)
+
+	initial := ansi.Strip(d.View())
+	if !strings.Contains(initial, "12 params") {
+		t.Fatalf("expected count subtitle:\n%s", initial)
+	}
+	if !strings.Contains(initial, "↑/↓ scroll") {
+		t.Fatalf("overflowing params dialog missing scroll hint:\n%s", initial)
+	}
+	if !strings.Contains(initial, "PARAM_01") || strings.Contains(initial, "PARAM_12") {
+		t.Fatalf("expected top of params list before scrolling:\n%s", initial)
+	}
+
+	// Jump to bottom with G and verify last parameter becomes visible.
+	_, _ = d.Update(tea.KeyPressMsg{Code: 'G', Text: "G"})
+	bottom := ansi.Strip(d.View())
+	if !strings.Contains(bottom, "PARAM_12") || strings.Contains(bottom, "PARAM_01") {
+		t.Fatalf("expected bottom of params list after G:\n%s", bottom)
+	}
+
+	// Custom close binding matching a scroll key must still close.
+	custom := NewParamsDialog(params, 80, context.ParamsViewDialogKeyMapConfig{
+		Close: context.KeyBinding{"j"},
+	})
+	custom.SetWindowHeight(14)
+	_, cmd := custom.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	if cmd == nil {
+		t.Fatal("custom close key 'j' should close instead of scrolling")
+	}
+	if _, ok := cmd().(util.CloseDialogMsg); !ok {
+		t.Fatalf("expected CloseDialogMsg, got %T", cmd())
+	}
+}
+
+func TestParamsDialogKeepsTransparentCanvas(t *testing.T) {
+	prevTheme := styles.GetCurrentThemeType()
+	styles.SwitchTheme(styles.Github)
+	t.Cleanup(func() { styles.SwitchTheme(prevTheme) })
+
+	for name, params := range map[string][]gojenkins.BuildParameter{
+		"populated": {
+			{Name: "BRANCH", Value: "main"},
+			{Name: "ENV", Value: "staging"},
+		},
+		"empty": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := NewParamsDialog(params, 100, testKeymapConf())
+			d.SetWindowHeight(24)
+			if view := d.View(); strings.Contains(view, "[48;") || strings.Contains(view, ";48;") {
+				t.Fatalf("params dialog painted background SGR instead of staying transparent:\n%q", view)
+			}
+		})
 	}
 }
 
@@ -158,15 +303,16 @@ func TestKeyMap_FullHelp(t *testing.T) {
 	}
 }
 
-func TestDimensions_ReturnsPositiveValues(t *testing.T) {
+func TestDimensions_ReturnsPositiveValuesAndRespectsWindowHeight(t *testing.T) {
 	d := NewParamsDialog(nil, 80, testKeymapConf())
+	d.SetWindowHeight(24)
 	w, h := d.Dimensions()
 
-	if w <= 0 {
-		t.Errorf("width = %d, want > 0", w)
+	if w <= 0 || w > 80 {
+		t.Errorf("width = %d, want in (0, 80]", w)
 	}
-	if h <= 0 {
-		t.Errorf("height = %d, want > 0", h)
+	if h <= 0 || h > dialogshell.MaxOverlayHeight(24) {
+		t.Errorf("height = %d, want in (0, %d]", h, dialogshell.MaxOverlayHeight(24))
 	}
 }
 

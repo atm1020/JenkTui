@@ -119,8 +119,11 @@ right (with instant stage/step jumping, 4 log scopes cycled via `s`/`S` —
   focused on Full Console log.
 - `build-help`: `?` toggles local pane help rendered below the footer, and
   `ctrl+g` toggles full merged local+global help while expanded.
-- `build-params`: `p` (non-log panes only) shows build parameters, or
-  `No parameters used for this build` when empty.
+- `build-params`: `p` (non-log panes only) opens the framed `╭─ Build Parameters`
+  overlay (`N params` in the top-right border, aligned key/value columns with
+  subtle horizontal row separators, graceful value wrapping, `↑/↓`/`j`/`k`
+  scrolling with bottom-right `first-last/total` on overflow, transparent OSC 11
+  canvas), or `No parameters used for this build` when empty. Closes with `esc`.
 
 ## How to get to it (user POV)
 
