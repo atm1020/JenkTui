@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/atm1020/jenktui/src/context"
+	"github.com/atm1020/jenktui/src/ui/dialogshell"
 	"github.com/atm1020/jenktui/src/ui/styles"
 	"github.com/atm1020/jenktui/src/ui/util"
 
@@ -16,6 +17,23 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
+const (
+	preferredMinOuterWidth = 64
+	pointerWidth           = 2
+	checkboxWidth          = 4
+	selectionRequiredText  = "Select at least one artifact"
+	emptyArtifactsText     = "No artifacts available"
+)
+
+var singleLineReplacer = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
+
+type rowMetrics struct {
+	outerW   int
+	innerW   int
+	padX     int
+	contentW int
+}
+
 // Dialog lets the user choose a subset of a build's artifacts to download.
 type Dialog struct {
 	artifacts []gojenkins.Artifact
@@ -24,8 +42,8 @@ type Dialog struct {
 	offset    int
 
 	width, height     int
+	layout            rowMetrics
 	keymap            KeyMap
-	help              help.Model
 	onDownload        func([]gojenkins.Artifact) tea.Cmd
 	selectionRequired bool
 }
@@ -44,7 +62,6 @@ func New(
 		artifacts:  append([]gojenkins.Artifact(nil), artifacts...),
 		selected:   make([]bool, len(artifacts)),
 		keymap:     UserKeyMap(keymapConf),
-		help:       help.New(),
 		onDownload: onDownload,
 	}
 	d.setSize(width, height)
@@ -67,60 +84,43 @@ func (d *Dialog) Update(msg tea.Msg) (util.JenkTuiDialogModel, tea.Cmd) {
 
 func (d *Dialog) View() string {
 	t := styles.GetTheme()
-	border := t.S().DialogBorder
-	dialogWidth := styles.DialogWidth(d.width)
-	innerWidth := max(1, dialogWidth-border.GetHorizontalFrameSize())
-	contentHeight := max(1, styles.DialogHeight(d.height)-border.GetVerticalFrameSize())
 
-	title := t.S().Title.Render(ansi.Truncate("Download artifacts", innerWidth, "…"))
-	summaryText := fmt.Sprintf("%d of %d selected", d.selectedCount(), len(d.artifacts))
-	if d.selectionRequired {
-		summaryText = "Select at least one artifact"
-	}
-	summaryStyle := t.S().Base.Foreground(t.Grey)
-	if d.selectionRequired {
-		summaryStyle = t.S().Base.Foreground(t.Warning)
-	}
-	summary := summaryStyle.Render(ansi.Truncate(summaryText, innerWidth, "…"))
-
-	visibleRows := d.visibleRowCount()
-	start, end := d.visibleRange(visibleRows)
-	rows := make([]string, 0, 2+(end-start)+2)
-	rows = append(rows, title, summary)
+	sections := make([]dialogshell.Section, 0, 2)
+	var bottomRight string
 
 	if len(d.artifacts) == 0 {
-		rows = append(rows, t.S().Base.Foreground(t.Grey).Render("No artifacts available"))
+		empty := dialogshell.Muted().Italic(true).Render(
+			dialogshell.WrapText(emptyArtifactsText, d.layout.contentW),
+		)
+		sections = append(sections, dialogshell.Section{Body: empty})
 	} else {
-		nameWidth := max(1, innerWidth-lipgloss.Width("  [ ] "))
-		for i := start; i < end; i++ {
-			prefix := "  "
-			if i == d.cursor {
-				prefix = "› "
-			}
-
-			checkbox := "[ ]"
-			if d.selected[i] {
-				checkbox = "[x]"
-			}
-			name := ansi.Truncate(d.artifacts[i].FileName, nameWidth, "…")
-			row := prefix + checkbox + " " + name
-			rowStyle := t.S().Base.Width(innerWidth)
-			if d.selected[i] {
-				rowStyle = rowStyle.Foreground(t.Success)
-			}
-			if i == d.cursor {
-				rowStyle = rowStyle.Background(t.SelectedBackground).Foreground(t.FgBase)
-			}
-			rows = append(rows, rowStyle.Render(row))
-		}
+		rowsView, rangeLabel := d.renderRows(t)
+		bottomRight = rangeLabel
+		sections = append(sections, dialogshell.Section{
+			Body:      rowsView,
+			FullWidth: true,
+			Pinned:    !d.selectionRequired,
+		})
 	}
 
-	rows = append(rows, d.renderHelp(contentHeight)...)
-	for i, row := range rows {
-		rows[i] = util.PadWidth(row, innerWidth)
+	if d.selectionRequired {
+		warning := dialogshell.Surface().
+			Foreground(t.Warning).
+			Render(dialogshell.WrapText(selectionRequiredText, d.layout.contentW))
+		sections = append(sections, dialogshell.Section{
+			Body:   warning,
+			Pinned: true,
+		})
 	}
 
-	return border.Width(dialogWidth).Render(strings.Join(rows, "\n"))
+	return dialogshell.Render(dialogshell.Options{
+		Title:        "Download artifacts",
+		Subtitle:     d.subtitle(t),
+		BottomRight:  bottomRight,
+		Width:        d.layout.outerW,
+		WindowHeight: d.height,
+		FooterHints:  d.footerHints(),
+	}, sections...)
 }
 
 func (d *Dialog) UpdateFooter() tea.Cmd {
@@ -132,8 +132,7 @@ func (d *Dialog) CleanUp() tea.Cmd {
 }
 
 func (d *Dialog) Dimensions() (int, int) {
-	view := d.View()
-	return lipgloss.Width(view), lipgloss.Height(view)
+	return lipgloss.Size(d.View())
 }
 
 func (d *Dialog) KeyMap() help.KeyMap {
@@ -158,6 +157,7 @@ func (d *Dialog) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 		if len(d.artifacts) > 0 {
 			d.selected[d.cursor] = !d.selected[d.cursor]
 			d.selectionRequired = false
+			d.ensureCursorVisible()
 		}
 	case key.Matches(msg, d.keymap.DownloadAll):
 		if len(d.artifacts) > 0 {
@@ -179,8 +179,9 @@ func (d *Dialog) handleDownloadMsg() tea.Cmd {
 	selected := d.selectedArtifacts()
 	if len(selected) == 0 {
 		d.selectionRequired = true
+		d.ensureCursorVisible()
 		return util.CmdHandler(util.FooterNotiMsg{
-			Message: "Select at least one artifact",
+			Message: selectionRequiredText,
 			Type:    util.NotiWarning,
 		})
 	}
@@ -224,20 +225,125 @@ func (d *Dialog) selectedCount() int {
 func (d *Dialog) setSize(width, height int) {
 	d.width = width
 	d.height = height
-	border := styles.GetTheme().S().DialogBorder
-	innerWidth := max(1, styles.DialogWidth(width)-border.GetHorizontalFrameSize())
-	d.help.SetWidth(innerWidth)
+
+	outerW := dialogshell.ClampWidth(d.naturalOuterWidth(), width)
+	innerW := dialogshell.InnerWidth(outerW)
+	padX := dialogshell.EffectivePadX(innerW)
+	d.layout = rowMetrics{
+		outerW:   outerW,
+		innerW:   innerW,
+		padX:     padX,
+		contentW: max(1, innerW-padX*2),
+	}
+}
+
+func (d *Dialog) naturalOuterWidth() int {
+	maxContentW := ansi.StringWidth(emptyArtifactsText)
+	if w := ansi.StringWidth(selectionRequiredText); w > maxContentW {
+		maxContentW = w
+	}
+	for _, art := range d.artifacts {
+		w := pointerWidth + checkboxWidth + ansi.StringWidth(safeArtifactName(art.FileName))
+		if w > maxContentW {
+			maxContentW = w
+		}
+	}
+	return max(preferredMinOuterWidth, maxContentW+dialogshell.HorizontalFrame)
+}
+
+func (d *Dialog) subtitle(t *styles.Theme) string {
+	if len(d.artifacts) == 0 {
+		return ""
+	}
+	count := d.selectedCount()
+	label := fmt.Sprintf("%d of %d selected", count, len(d.artifacts))
+	if count > 0 {
+		return dialogshell.Surface().Foreground(t.Success).Render(label)
+	}
+	return label
+}
+
+func (d *Dialog) footerHints() []dialogshell.Hint {
+	if len(d.artifacts) == 0 {
+		return dialogshell.HintsFromBindings([]key.Binding{d.keymap.Close})
+	}
+	return dialogshell.HintsFromBindings(d.keymap.ShortHelp())
+}
+
+func (d *Dialog) renderRows(t *styles.Theme) (string, string) {
+	rowCount := d.visibleRowCount()
+	start, end := d.visibleRange(rowCount)
+	rows := make([]string, 0, end-start)
+	for i := start; i < end; i++ {
+		rows = append(rows, renderArtifactRow(
+			safeArtifactName(d.artifacts[i].FileName),
+			d.selected[i],
+			i == d.cursor,
+			d.layout,
+			t,
+		))
+	}
+
+	var bottomRight string
+	if len(d.artifacts) > end-start {
+		bottomRight = fmt.Sprintf("%d-%d/%d", start+1, end, len(d.artifacts))
+	}
+	return strings.Join(rows, "\n"), bottomRight
+}
+
+func renderArtifactRow(name string, checked, active bool, m rowMetrics, t *styles.Theme) string {
+	rowBase := dialogshell.Surface()
+	pointer := rowBase.Render("  ")
+	nameStyle := rowBase.Foreground(t.FgBase)
+	if checked {
+		nameStyle = rowBase.Foreground(t.Success)
+	}
+	if active {
+		rowBase = t.S().Base.Background(t.SelectedBackground)
+		pointer = rowBase.Foreground(t.StageFocusedBorder).Bold(true).Render("▸ ")
+		nameStyle = rowBase.Foreground(t.FgBase).Bold(true)
+	}
+
+	checkboxStyle := rowBase.Foreground(t.SubtleText)
+	rawCheckbox := "[ ] "
+	if checked {
+		checkboxStyle = rowBase.Foreground(t.Success).Bold(true)
+		rawCheckbox = "[x] "
+	}
+
+	var body string
+	switch {
+	case m.contentW > pointerWidth+checkboxWidth:
+		availW := m.contentW - pointerWidth - checkboxWidth
+		truncName := truncateMiddle(name, availW)
+		body = pointer + checkboxStyle.Render(rawCheckbox) + nameStyle.Render(truncName)
+	case m.contentW > checkboxWidth:
+		availW := m.contentW - checkboxWidth
+		truncName := truncateMiddle(name, availW)
+		body = checkboxStyle.Render(rawCheckbox) + nameStyle.Render(truncName)
+	default:
+		body = nameStyle.Render(ansi.Truncate(rawCheckbox+name, m.contentW, "…"))
+	}
+
+	left := rowBase.Render(strings.Repeat(" ", m.padX))
+	rightW := max(0, m.innerW-m.padX-ansi.StringWidth(body))
+	return left + body + rowBase.Render(strings.Repeat(" ", rightW))
 }
 
 func (d *Dialog) visibleRowCount() int {
 	if len(d.artifacts) == 0 {
 		return 0
 	}
-	border := styles.GetTheme().S().DialogBorder
-	contentHeight := max(1, styles.DialogHeight(d.height)-border.GetVerticalFrameSize())
-	// Title, selection summary, and one or two help rows remain fixed.
-	fixedRows := 2 + d.helpRowCount(contentHeight)
-	return min(len(d.artifacts), max(1, contentHeight-fixedRows))
+	if d.height <= 0 {
+		return len(d.artifacts)
+	}
+	reserved := 0
+	if d.selectionRequired {
+		warningLines := strings.Count(dialogshell.WrapText(selectionRequiredText, d.layout.contentW), "\n") + 1
+		reserved = warningLines + 1 // warning rows + divider
+	}
+	budget := dialogshell.BodyHeightBudget(d.height, reserved, len(d.footerHints()) > 0)
+	return min(len(d.artifacts), max(1, budget))
 }
 
 func (d *Dialog) visibleRange(rowCount int) (int, int) {
@@ -266,23 +372,26 @@ func (d *Dialog) ensureCursorVisible() {
 	d.offset = min(max(d.offset, 0), max(0, len(d.artifacts)-rowCount))
 }
 
-func (d *Dialog) helpRowCount(contentHeight int) int {
-	if contentHeight >= 5 {
-		return 2
-	}
-	return 1
+func safeArtifactName(name string) string {
+	return util.SanitizeDisplayText(singleLineReplacer.Replace(name))
 }
 
-func (d *Dialog) renderHelp(contentHeight int) []string {
-	if d.helpRowCount(contentHeight) == 1 {
-		return []string{d.help.ShortHelpView([]key.Binding{
-			d.keymap.DownloadAll,
-			d.keymap.Download,
-			d.keymap.Close,
-		})}
+func truncateMiddle(s string, maxWidth int) string {
+	if maxWidth <= 0 {
+		return ""
 	}
-	return []string{
-		d.help.ShortHelpView([]key.Binding{d.keymap.Up, d.keymap.Down, d.keymap.Toggle}),
-		d.help.ShortHelpView([]key.Binding{d.keymap.Download, d.keymap.DownloadAll, d.keymap.Close}),
+	width := ansi.StringWidth(s)
+	if width <= maxWidth {
+		return s
 	}
+
+	const ellipsis = "…"
+	if maxWidth == 1 {
+		return ellipsis
+	}
+
+	rem := maxWidth - 1
+	headW := (rem + 1) / 2
+	tailW := rem - headW
+	return ansi.Truncate(s, headW, "") + ellipsis + ansi.Cut(s, width-tailW, width)
 }

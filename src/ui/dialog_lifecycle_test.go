@@ -6,10 +6,12 @@ import (
 	"testing"
 
 	"github.com/atm1020/jenktui/src/ui/block"
+	"github.com/atm1020/jenktui/src/ui/components/dialogs/artifactselector"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/confirm"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/errorpage"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/globalsearch"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/nodeselector"
+	"github.com/atm1020/jenktui/src/ui/components/dialogs/paramsview"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/themeselector"
 	"github.com/atm1020/jenktui/src/ui/components/footer"
 	"github.com/atm1020/jenktui/src/ui/components/header"
@@ -19,6 +21,7 @@ import (
 
 	"charm.land/bubbles/v2/help"
 	tea "charm.land/bubbletea/v2"
+	"github.com/atm1020/gojenkins"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -228,6 +231,38 @@ func TestFramedConfirmAndErrorDialogsCenterOverDimmedPage(t *testing.T) {
 					nodeselector.NewNodeItem("linux-agent-01", []string{"Build"}),
 					nodeselector.NewNodeItem("", []string{"Deploy"}),
 				}, a.wWidth, a.wHeight)
+			},
+		},
+		{
+			name:      "artifact_selector",
+			wantTitle: "╭─ Download artifacts",
+			build: func(a *App) util.JenkTuiDialogModel {
+				return artifactselector.New(
+					[]gojenkins.Artifact{
+						{FileName: "app.jar"},
+						{FileName: "coverage.csv"},
+					},
+					a.wWidth,
+					a.wHeight,
+					nil,
+					a.ctx.Config.KeyMapConfig.Dialog.ArtifactSelector,
+				)
+			},
+		},
+		{
+			name:      "params_view",
+			wantTitle: "╭─ Build Parameters",
+			build: func(a *App) util.JenkTuiDialogModel {
+				dlg := paramsview.NewParamsDialog(
+					[]gojenkins.BuildParameter{
+						{Name: "BRANCH", Value: "main"},
+						{Name: "ENV", Value: "staging"},
+					},
+					a.wWidth,
+					a.ctx.Config.KeyMapConfig.Dialog.ParamsView,
+				)
+				dlg.SetWindowHeight(a.wHeight)
+				return dlg
 			},
 		},
 	}

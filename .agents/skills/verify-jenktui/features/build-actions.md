@@ -22,15 +22,19 @@ cancel a running build. Every action has an observable Jenkins side effect.
   triggering from a Build page navigates back to the Job page.
 - `params-error`: if Jenkins rejects the request, a `Failed to trigger build` dialog
   appears and the log records `Failed to trigger build`. `esc` closes it.
-- `artifacts-select`: `d` on a build page opens `Download artifacts` when the
-  build has 2 or more artifacts (a single artifact downloads directly; 0 warns
-  `No artifacts available for this build`). The dialog lists `[ ] name` entries
-  with `N of M selected`: `space` toggles an entry, Enter downloads the selected
-  ones (warns `Select at least one artifact` if none checked), `a` downloads
-  all, `esc` or `ctrl+c` closes, and `D` on the build page downloads everything
-  without the selector. After saving, a confirmation asks
-  `Downloaded N artifact(s). Open folder?`; use `n` to dismiss without
-  launching the host file manager.
+- `artifacts-select`: `d` on a build page opens the framed `╭─ Download artifacts`
+  dialog (`N of M selected` in the top-right border, transparent OSC 11 canvas
+  with only the cursor row highlighted) when the build has 2 or more artifacts
+  (a single artifact downloads directly; 0 warns
+  `No artifacts available for this build`). The dialog lists `▸ [ ] name` /
+  `  [ ] name` entries (scrolling with bottom-right `first-last/total` when
+  longer than the viewport): `space` toggles an entry (turning `[x]` and the
+  top-right count green), Enter downloads the selected ones (shows a pinned
+  warning banner `Select at least one artifact` plus footer toast if none
+  checked; toggling clears the banner), `a` downloads all, `esc` or `ctrl+c`
+  closes, and `D` on the build page downloads everything without the selector.
+  After saving, a confirmation asks `Downloaded N artifact(s). Open folder?`;
+  use `n` to dismiss without launching the host file manager.
 - `artifacts-saved`: the toast reads `Artifacts saved to <path>` (emitted
   simultaneously with the open-folder confirmation; 5s TTL). Files land under
   `<data>/artifacts/<server-id>/<job-path-with-underscores>/<build>/` with mode

@@ -1400,6 +1400,7 @@ func (m *Model) handleBuildParamsFetchMsg(msg BuildParamsFetchedMsg) tea.Cmd {
 		})
 	}
 	dialog := paramsview.NewParamsDialog(msg.Params, m.wWidth, m.ctx.Config.KeyMapConfig.Dialog.ParamsView)
+	dialog.SetWindowHeight(m.wHeight)
 	return util.CmdHandler(util.OpenDialogMsg{Dialog: dialog})
 }
 
