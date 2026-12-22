@@ -315,3 +315,34 @@ func TestCompositorOverlayCoversUnderlyingPage(t *testing.T) {
 		}
 	}
 }
+
+func TestTransparentSurfaceOmitsBackgroundSGR(t *testing.T) {
+	prevTheme := styles.GetCurrentThemeType()
+	styles.SwitchTheme(styles.Github)
+	t.Cleanup(func() { styles.SwitchTheme(prevTheme) })
+	out := Render(Options{
+		Title:              "Command Palette",
+		Subtitle:           "3 items",
+		BottomRight:        "1-2/3",
+		Width:              50,
+		TransparentSurface: true,
+		FooterHints:        []Hint{{Key: "enter", Desc: "run"}, {Key: "esc", Desc: "cancel"}},
+	},
+		Section{Body: "> filter"},
+		Section{Body: "Search Jenkins\nMy Runs", FullWidth: true},
+	)
+
+	if strings.Contains(out, "[48;") || strings.Contains(out, ";48;") {
+		t.Fatalf("TransparentSurface painted a background SGR:\n%q", out)
+	}
+	plain := ansi.Strip(out)
+	lines := strings.Split(plain, "\n")
+	for i, line := range lines {
+		if w := ansi.StringWidth(line); w != 50 {
+			t.Errorf("line %d width = %d, want 50 (%q)", i, w, line)
+		}
+	}
+	if !strings.HasPrefix(lines[0], "╭─ Command Palette ") || !strings.Contains(lines[len(lines)-1], "1-2/3") {
+		t.Fatalf("unexpected border formatting:\n%s", plain)
+	}
+}

@@ -89,6 +89,11 @@ type Options struct {
 	// active theme's StageFocusedBorder.
 	AccentColor color.Color
 
+	// TransparentSurface leaves borders, dividers, footer hints, and unstyled
+	// interior cells transparent so the terminal's OSC 11 BgBase shines through
+	// instead of painting DialogBackground.
+	TransparentSurface bool
+
 	// FooterHints renders a subtle divider and formatted key-hint row at the
 	// bottom of the dialog when non-empty.
 	FooterHints []Hint
@@ -119,6 +124,17 @@ func ClampHeight(naturalOuterHeight, windowHeight int) int {
 // InnerWidth returns the cell width between the left and right frame borders.
 func InnerWidth(outerWidth int) int {
 	return max(1, max(MinWidth, outerWidth)-2)
+}
+
+// EffectivePadX returns the horizontal cell inset applied to padded sections
+// inside a frame with innerW interior columns. Callers rendering FullWidth
+// sections (such as selectable list rows) can use this to align text with
+// padded sections.
+func EffectivePadX(innerW int) int {
+	if innerW >= HorizontalPadding*2+1 {
+		return HorizontalPadding
+	}
+	return max(0, (innerW-1)/2)
 }
 
 // ContentWidth returns the cell width available inside a padded section.
@@ -195,6 +211,10 @@ func HintsFromBindings(bindings []key.Binding) []Hint {
 // maxWidth cells. Complete hints are packed greedily so trailing hints are
 // never awkwardly cut mid-word when earlier ones fit.
 func FormatHints(hints []Hint, maxWidth int) string {
+	return formatHints(hints, maxWidth, false)
+}
+
+func formatHints(hints []Hint, maxWidth int, transparent bool) string {
 	if maxWidth <= 0 || len(hints) == 0 {
 		return ""
 	}
@@ -236,9 +256,17 @@ func FormatHints(hints []Hint, maxWidth int) string {
 	}
 
 	t := styles.GetTheme()
-	bg := dialogSurfaceBg(t)
-	hintStyle := lipgloss.NewStyle().Background(bg).Foreground(t.SubtleText)
-	sep := lipgloss.NewStyle().Background(bg).Foreground(t.FaintBorder).Render(sepText)
+	var hintStyle, sepStyle lipgloss.Style
+	if transparent {
+		base := t.S().Base
+		hintStyle = base.Foreground(t.SubtleText)
+		sepStyle = base.Foreground(t.FaintBorder)
+	} else {
+		bg := dialogSurfaceBg(t)
+		hintStyle = lipgloss.NewStyle().Background(bg).Foreground(t.SubtleText)
+		sepStyle = lipgloss.NewStyle().Background(bg).Foreground(t.FaintBorder)
+	}
+	sep := sepStyle.Render(sepText)
 
 	var b strings.Builder
 	for i, label := range chosen {
@@ -268,7 +296,6 @@ type sectionBlock struct {
 // key hints.
 func Render(opts Options, sections ...Section) string {
 	t := styles.GetTheme()
-	bg := dialogSurfaceBg(t)
 	accent := opts.AccentColor
 	if accent == nil {
 		accent = t.StageFocusedBorder
@@ -279,16 +306,38 @@ func Render(opts Options, sections ...Section) string {
 
 	outerW := resolveOuterWidth(opts, sections)
 	innerW := InnerWidth(outerW)
-	padX := effectivePadX(innerW)
+	padX := EffectivePadX(innerW)
 	contentW := max(1, innerW-padX*2)
 
-	bgSeq := sgrBg(bg)
-	surfaceSeq := sgrSurface(t.FgBase, bg)
-
-	borderStyle := lipgloss.NewStyle().Background(bg).Foreground(accent)
-	titleStyle := lipgloss.NewStyle().Background(bg).Foreground(accent).Bold(true)
-	noteStyle := lipgloss.NewStyle().Background(bg).Foreground(t.SubtleText)
-	space := lipgloss.NewStyle().Background(bg).Render(" ")
+	var (
+		bgSeq       string
+		surfaceSeq  string
+		borderStyle lipgloss.Style
+		titleStyle  lipgloss.Style
+		noteStyle   lipgloss.Style
+		space       string
+		divLine     string
+		blankRow    string
+	)
+	if opts.TransparentSurface {
+		base := t.S().Base
+		borderStyle = base.Foreground(accent)
+		titleStyle = base.Foreground(accent).Bold(true)
+		noteStyle = base.Foreground(t.SubtleText)
+		space = " "
+		divLine = base.Foreground(t.FaintBorder).Render(strings.Repeat("─", innerW))
+		blankRow = strings.Repeat(" ", innerW)
+	} else {
+		bg := dialogSurfaceBg(t)
+		bgSeq = sgrBg(bg)
+		surfaceSeq = sgrSurface(t.FgBase, bg)
+		borderStyle = lipgloss.NewStyle().Background(bg).Foreground(accent)
+		titleStyle = lipgloss.NewStyle().Background(bg).Foreground(accent).Bold(true)
+		noteStyle = lipgloss.NewStyle().Background(bg).Foreground(t.SubtleText)
+		space = lipgloss.NewStyle().Background(bg).Render(" ")
+		divLine = Divider(innerW)
+		blankRow = surfaceSeq + strings.Repeat(" ", innerW) + "\x1b[m"
+	}
 
 	topLine := renderTopBorder(
 		innerW,
@@ -318,13 +367,11 @@ func Render(opts Options, sections ...Section) string {
 		})
 	}
 
-	footerLine := FormatHints(opts.FooterHints, contentW)
+	footerLine := formatHints(opts.FooterHints, contentW, opts.TransparentSurface)
 	rows := clampAndPadSections(blocks, footerLine, padX, innerW, contentW, opts)
 
 	leftBar := borderStyle.Render("│")
 	rightBar := borderStyle.Render("│")
-	divLine := Divider(innerW)
-	blankRow := surfaceSeq + strings.Repeat(" ", innerW) + "\x1b[m"
 
 	out := make([]string, 0, len(rows)+2)
 	out = append(out, topLine)
@@ -364,13 +411,6 @@ func resolveOuterWidth(opts Options, sections []Section) int {
 		}
 	}
 	return ClampWidth(natural, opts.WindowWidth)
-}
-
-func effectivePadX(innerW int) int {
-	if innerW >= HorizontalPadding*2+1 {
-		return HorizontalPadding
-	}
-	return max(0, (innerW-1)/2)
 }
 
 func clampAndPadSections(blocks []sectionBlock, footerLine string, padX, innerW, contentW int, opts Options) []bodyRow {
@@ -470,7 +510,7 @@ func clampAndPadSections(blocks []sectionBlock, footerLine string, padX, innerW,
 		unpinnedBudget = availForUnpinned
 	}
 
-	fitted := fitUnpinnedBlocks(trimmed, unpinnedBudget, innerW, contentW)
+	fitted := fitUnpinnedBlocks(trimmed, unpinnedBudget, innerW, contentW, opts.TransparentSurface)
 	body = flattenBlocks(fitted, includeDividers)
 	if len(body)+len(footerRows) > maxInnerH {
 		body = flattenBlocks(fitted, false)
@@ -567,7 +607,7 @@ func countExtraDividers(blocks []sectionBlock, includeDividers bool) int {
 	return max(0, allDivs-pinnedDivs)
 }
 
-func fitUnpinnedBlocks(blocks []sectionBlock, budget, innerW, contentW int) []sectionBlock {
+func fitUnpinnedBlocks(blocks []sectionBlock, budget, innerW, contentW int, transparent bool) []sectionBlock {
 	out := make([]sectionBlock, len(blocks))
 	copy(out, blocks)
 
@@ -615,8 +655,13 @@ func fitUnpinnedBlocks(blocks []sectionBlock, budget, innerW, contentW int) []se
 			// Replace the last kept row with a muted overflow indicator so
 			// truncation is always explicit rather than silent.
 			hiddenCount := hiddenRows + 1
+			overflowStyle := Muted().Italic(true)
+			if transparent {
+				t := styles.GetTheme()
+				overflowStyle = t.S().Base.Foreground(t.SubtleText).Italic(true)
+			}
 			b.rows[len(b.rows)-1] = bodyRow{
-				text: Muted().Italic(true).Render(ansi.Truncate(moreLinesLabel(hiddenCount), maxW, "…")),
+				text: overflowStyle.Render(ansi.Truncate(moreLinesLabel(hiddenCount), maxW, "…")),
 				padX: b.padX,
 			}
 		} else if len(b.rows) == 1 {
@@ -692,8 +737,12 @@ func renderTopBorder(
 			if ansi.StringWidth(r) > 0 {
 				var styledR string
 				if strings.Contains(r, "\x1b[") {
-					painted, _ := injectSurfaceBg(r, surfaceSeq, bgSeq)
-					styledR = surfaceSeq + painted + "\x1b[m"
+					if surfaceSeq == "" && bgSeq == "" {
+						styledR = r
+					} else {
+						painted, _ := injectSurfaceBg(r, surfaceSeq, bgSeq)
+						styledR = surfaceSeq + painted + "\x1b[m"
+					}
 				} else {
 					styledR = noteStyle.Render(r)
 				}
@@ -759,8 +808,12 @@ func renderBottomBorder(
 	}
 	var styledR string
 	if strings.Contains(r, "\x1b[") {
-		painted, _ := injectSurfaceBg(r, surfaceSeq, bgSeq)
-		styledR = surfaceSeq + painted + "\x1b[m"
+		if surfaceSeq == "" && bgSeq == "" {
+			styledR = r
+		} else {
+			painted, _ := injectSurfaceBg(r, surfaceSeq, bgSeq)
+			styledR = surfaceSeq + painted + "\x1b[m"
+		}
 	} else {
 		styledR = noteStyle.Render(r)
 	}
@@ -786,6 +839,10 @@ func paintLine(text string, innerW, padX int, surfaceSeq, bgSeq string) string {
 	}
 	w := ansi.StringWidth(text)
 	rightPad := max(0, innerW-padX-w)
+
+	if surfaceSeq == "" && bgSeq == "" {
+		return strings.Repeat(" ", padX) + text + strings.Repeat(" ", rightPad)
+	}
 
 	var b strings.Builder
 	b.Grow(len(text) + len(surfaceSeq)*2 + innerW + 8)
