@@ -13,6 +13,7 @@ import (
 
 	"github.com/atm1020/jenktui/src/jobref"
 	"github.com/atm1020/jenktui/src/poll"
+	"github.com/atm1020/jenktui/src/store"
 
 	"github.com/atm1020/gojenkins"
 )
@@ -23,6 +24,14 @@ var (
 	ErrBuildFinished = errors.New("build has already finished")
 	ErrStopRefused   = errors.New("build was not stopped")
 	ErrNoRun         = errors.New("build is not available")
+)
+
+// Actor says who a front end acts for. It labels every run the service starts.
+type Actor = store.Actor
+
+const (
+	ActorHuman = store.ActorHuman
+	ActorAgent = store.ActorAgent
 )
 
 // Step names the part of an operation that failed, so each front end can word
@@ -65,12 +74,14 @@ type TriggerResult struct {
 type Service struct {
 	jenkins *gojenkins.Jenkins
 	tracker Tracker
+	actor   Actor
 }
 
 // New creates a Service. ResolveJob needs jenkins and Trigger needs tracker;
-// pass an untyped nil for one that is unavailable.
-func New(jenkins *gojenkins.Jenkins, tracker Tracker) *Service {
-	return &Service{jenkins: jenkins, tracker: tracker}
+// pass an untyped nil for one that is unavailable. Trigger and Replay refuse an
+// invalid actor before calling Jenkins.
+func New(jenkins *gojenkins.Jenkins, tracker Tracker, actor Actor) *Service {
+	return &Service{jenkins: jenkins, tracker: tracker, actor: actor}
 }
 
 // ResolveJob loads the job a URL names.
@@ -93,7 +104,7 @@ func (s *Service) Trigger(ctx context.Context, job *gojenkins.Job, params map[st
 	maps.Copy(values, params)
 	values["delay"] = "0sec"
 
-	intent, err := poll.NewTriggerIntent(job.GetDetails().URL, poll.KnownBuildBaseline(job), time.Now())
+	intent, err := poll.NewTriggerIntent(s.actor, job.GetDetails().URL, poll.KnownBuildBaseline(job), time.Now())
 	if err != nil {
 		return TriggerResult{}, &StepError{Step: StepPrepareTrigger, Err: err}
 	}
@@ -132,7 +143,7 @@ func (s *Service) Replay(ctx context.Context, job *gojenkins.Job, run *gojenkins
 		return 0, err
 	}
 
-	intent, err := poll.NewTriggerIntent(job.GetDetails().URL, poll.KnownBuildBaseline(job), time.Now())
+	intent, err := poll.NewTriggerIntent(s.actor, job.GetDetails().URL, poll.KnownBuildBaseline(job), time.Now())
 	if err != nil {
 		return TriggerResult{}, &StepError{Step: StepPrepareReplay, Err: err}
 	}

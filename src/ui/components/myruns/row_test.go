@@ -104,6 +104,10 @@ func TestRenderRunRow_SingleLineAcrossWidths(t *testing.T) {
 			Duration:  12_000,
 		},
 	}
+	for _, rec := range records[:3] {
+		rec.Actor = store.ActorAgent
+		records = append(records, rec)
+	}
 	base := styles.GetTheme().S().Base
 	widths := []int{20, 28, 40, 55, 62, 78, 90, 118, 158, 198}
 
@@ -149,5 +153,29 @@ func TestRenderStatusCell_TriggeringOverridesTerminalStatus(t *testing.T) {
 	narrow := ansi.Strip(renderStatusCell(rec, base, false, "⣾ ", "demo#42"))
 	if narrow != "⣾" {
 		t.Fatalf("icon-only triggering cell = %q, want %q", narrow, "⣾")
+	}
+}
+
+func TestAgentTag(t *testing.T) {
+	t.Parallel()
+	base := styles.GetTheme().S().Base
+	render := func(actor store.Actor, innerW int) string {
+		rec := store.RunRecord{ID: "a#7", JobName: "folder > a-rather-long-job-name", BuildID: "7", Status: "SUCCESS", EndTime: 1, Actor: actor}
+		return ansi.Strip(renderRunRow(rec, table.Row{Width: innerW, Base: base}, layoutColumns(innerW), "", ""))
+	}
+	for _, innerW := range []int{40, 62, 78, 118, 158} {
+		agent, human := render(store.ActorAgent, innerW), render(store.ActorHuman, innerW)
+		if !strings.Contains(agent, " agent #7 ") || !strings.Contains(agent, "folder") {
+			t.Errorf("innerW=%d: agent row = %q, want the job name and the tag beside the build", innerW, agent)
+		}
+		if human != render("", innerW) || strings.Contains(human, "human") || strings.Contains(human, "agent") {
+			t.Errorf("innerW=%d: human row = %q, want no label", innerW, human)
+		}
+		if ansi.StringWidth(agent) != ansi.StringWidth(human) {
+			t.Errorf("innerW=%d: the tag moved the columns", innerW)
+		}
+	}
+	if tiny := render(store.ActorAgent, 14); !strings.Contains(tiny, "folder") || strings.Contains(tiny, "agent") {
+		t.Errorf("tiny row = %q, want the job name to win", tiny)
 	}
 }

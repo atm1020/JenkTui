@@ -11,6 +11,7 @@ import (
 )
 
 type repository interface {
+	changeToken(context.Context) (store.ChangeToken, error)
 	apply(context.Context, Observation) (bool, error)
 	activeRuns(context.Context) ([]Target, error)
 	pendingCompletions(context.Context, int) ([]Completion, error)
@@ -21,6 +22,10 @@ type repository interface {
 }
 
 type storeRepository struct{ store *store.Store }
+
+func (r storeRepository) changeToken(ctx context.Context) (store.ChangeToken, error) {
+	return r.store.ChangeToken(ctx)
+}
 
 func (r storeRepository) apply(ctx context.Context, observation Observation) (bool, error) {
 	runs := make([]store.ObservedRun, len(observation.Runs))
@@ -78,7 +83,7 @@ func (r storeRepository) ackCompletions(ctx context.Context, keys []CompletionKe
 }
 
 func (r storeRepository) trackTrigger(ctx context.Context, intent TriggerIntent) error {
-	return r.store.TrackTriggerIntent(ctx, store.TriggerIntentRecord{IntentID: intent.IntentID, JobURL: intent.JobURL, BaselineBuild: int64(intent.BaselineBuild), QueueID: intent.QueueID, BuildID: persistenceBuildID(intent.BuildNumber), State: store.TriggerState(intent.State), CreatedAt: unixMillis(intent.CreatedAt), AcceptedAt: unixMillis(intent.AcceptedAt), ExpiresAt: unixMillis(intent.ExpiresAt), ResolvedAt: unixMillis(intent.ResolvedAt)})
+	return r.store.TrackTriggerIntent(ctx, store.TriggerIntentRecord{IntentID: intent.IntentID, Actor: intent.Actor, JobURL: intent.JobURL, BaselineBuild: int64(intent.BaselineBuild), QueueID: intent.QueueID, BuildID: persistenceBuildID(intent.BuildNumber), State: store.TriggerState(intent.State), CreatedAt: unixMillis(intent.CreatedAt), AcceptedAt: unixMillis(intent.AcceptedAt), ExpiresAt: unixMillis(intent.ExpiresAt), ResolvedAt: unixMillis(intent.ResolvedAt)})
 }
 
 func (r storeRepository) unresolvedTriggers(ctx context.Context) ([]TriggerIntent, error) {
@@ -89,7 +94,7 @@ func (r storeRepository) unresolvedTriggers(ctx context.Context) ([]TriggerInten
 	result := make([]TriggerIntent, len(records))
 	for i := range records {
 		record := records[i]
-		result[i] = TriggerIntent{IntentID: record.IntentID, JobURL: record.JobURL, BaselineBuild: BuildNumber(record.BaselineBuild), QueueID: record.QueueID, State: TriggerState(record.State), CreatedAt: fromUnixMillis(record.CreatedAt), AcceptedAt: fromUnixMillis(record.AcceptedAt), ExpiresAt: fromUnixMillis(record.ExpiresAt), ResolvedAt: fromUnixMillis(record.ResolvedAt)}
+		result[i] = TriggerIntent{IntentID: record.IntentID, Actor: record.Actor, JobURL: record.JobURL, BaselineBuild: BuildNumber(record.BaselineBuild), QueueID: record.QueueID, State: TriggerState(record.State), CreatedAt: fromUnixMillis(record.CreatedAt), AcceptedAt: fromUnixMillis(record.AcceptedAt), ExpiresAt: fromUnixMillis(record.ExpiresAt), ResolvedAt: fromUnixMillis(record.ResolvedAt)}
 	}
 	return result, nil
 }

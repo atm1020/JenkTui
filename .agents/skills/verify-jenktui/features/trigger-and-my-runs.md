@@ -48,6 +48,17 @@ replay, or delete them.
 - `myruns-persist`: the run is a row in `runs.db` table `runs`
   (`server_id='local'`), and its trigger intent is resolved in
   `trigger_intents`.
+- `myruns-actor`: a run started by an agent shows the tag `agent` at the right
+  end of its JOB cell, beside the build number (`… agent #42`). Runs the user
+  started, and rows from databases older than the label, show nothing extra.
+  The tag stays on narrow terminals; the job name truncates first. It is column
+  `actor` (`human`/`agent`) in `runs` and `trigger_intents`.
+- `myruns-other-process`: an open JenkTui notices what another process writes to
+  the same `runs.db`. Within one `poll_interval` a new trigger is polled and My
+  Runs reloads, without a restart or a key press.
+- `store-upgrade`: a version 1 `runs.db` becomes version 3 on start and keeps its
+  rows. A version 2 (old beta) file is refused unchanged: My Runs stays empty and
+  the footer reads `Failed to load runs: runs.db uses beta schema version 2…`.
 - `myruns-actions`: `j`/`k`/`g`/`G`/`pgup`/`pgdown`/`h`/`l` navigate, Enter
   opens the build, `ctrl+j` opens the job immediately in its loading state,
   `L` the log, `r` replay, `ctrl+b` re-trigger, `x` cancel/abort (warns
@@ -164,6 +175,24 @@ Steps:
     `CLUSTER=gcp-us-central1-k8s-01`, `NAMESPACES=default`, plus its resolved
     intent and `SUCCESS` row. This proves form loading and cascading choices
     still work after reusing the already-polled parameter definitions.
+- **Agent label and other processes (after store, poll, or My Runs row changes).**
+  - No command starts agent runs yet, so use a throwaway Go program kept in a
+    gitignored folder whose name starts with `_`, such as
+    `dist/verify/RUN/_agent/`. It opens
+    `store.NewForServer(<RUN data dir>, "local")`, passes an unstarted
+    `poll.NewManager` to `core.New(jenkins, manager, core.ActorAgent)`, calls
+    `ResolveJob` and `Trigger`, and exits. The data dir is
+    `${TMPDIR:-/tmp}/jenktui-verify/RUN/home/.local/share/JenkTui`.
+  - Leave My Runs open with every row finished, so that no poll is running that
+    could find the build by itself. Run `$J snap RUN agent-before`, start the
+    program for `webapp-build`, send no keys, then run
+    `$J wait RUN 'webapp-build .*agent +#[0-9]+' 30` and `$J snap RUN agent-after`.
+  - Run `$J db RUN "select build_id,status,actor from runs"`. The new row is
+    `agent`, and rows triggered from the TUI are `human`.
+- **Upgrade (after schema changes).**
+  - Create `runs.db` with the older binary, copy it into the RUN's data dir
+    before `$J up RUN`, and check that `select version from schema_version` is 3
+    and that every old row is still listed.
 - **Cancel path (optional).**
   - On the job page, run `$J keys RUN C-b && $J wait RUN 'Are you sure' && $J keys RUN n`.
   - Expect `$J crumb RUN 'Build trigger aborted'`; Jenkins

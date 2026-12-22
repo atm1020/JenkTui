@@ -96,7 +96,7 @@ optional external effect below.
 | Job page (master-detail `[1] builds`, `insights`, vertical `[2] stages` timeline) + poll startup/failure/replay/unsupported-kind states | [job-and-build.md](./job-and-build.md) |
 | Unified Build & inline Log page (Omaci-style framed `build`/`stages`/`steps`/`log`, 4 log scopes, zoom, `\` stages sidebar) | [job-and-build.md](./job-and-build.md) |
 | Integrated console log viewer (zoomed full log, `\` stages sidebar, chunked scroll, search, `t` timestamp modes / `log_timestamp_mode` / `key_map.log_viewer.cycle_timestamps`, 4 scopes) | [log-viewer.md](./log-viewer.md) |
-| Trigger loading feedback + confirm + My Runs | [trigger-and-my-runs.md](./trigger-and-my-runs.md) |
+| Trigger loading feedback + confirm + My Runs, `agent` tag, changes by other processes, `runs.db` upgrade | [trigger-and-my-runs.md](./trigger-and-my-runs.md) |
 | Completion footer expiry and delivery-retry deduplication | [completion-footer.md](./completion-footer.md) |
 | Favorites scope, navigation hints, result focus, and saved items | [favorites.md](./favorites.md) |
 | Build form, artifacts/open-folder confirmation, replay, cancellation | [build-actions.md](./build-actions.md) |

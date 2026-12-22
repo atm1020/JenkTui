@@ -73,9 +73,13 @@ type Manager struct {
 	deliveryWG          sync.WaitGroup
 	completionMu        sync.Mutex
 	inFlightCompletions map[CompletionKey]struct{}
+	demandLock          chan struct{} // see lockDemand
 	internalMu          sync.Mutex
 	internalWatches     map[Target]*Watch
 	queue               queueResolver
+	// seenChange is the database state demand was last loaded from. Start sets
+	// it before the change loop, its only later user, exists.
+	seenChange store.ChangeToken
 }
 
 // NewManager constructs the production manager for one initialized Jenkins server.
@@ -107,13 +111,20 @@ func newManager(cfg Config, executor jobExecutor) *Manager {
 		deliveryReady:       make(chan struct{}, 1),
 		deliveries:          make(chan Delivery, 1),
 		inFlightCompletions: make(map[CompletionKey]struct{}),
+		demandLock:          make(chan struct{}, 1),
 		internalWatches:     make(map[Target]*Watch),
 	}
 }
 
-// Start launches the scheduler and aggregate delivery loops.
+// Start loads saved work and launches the scheduler, delivery, and change loops.
 func (m *Manager) Start() {
-	m.loadDurableDemand()
+	if m.repo != nil {
+		if _, err := m.loadDurableChanges(); err != nil {
+			log.Error("poll: load saved runs and triggers", "error", err)
+		}
+		m.loopWG.Add(1)
+		go m.changeLoop()
+	}
 	m.deliveryWG.Add(1)
 	go m.deliveryLoop()
 	m.loopWG.Add(1)
@@ -128,7 +139,7 @@ func (m *Manager) Start() {
 	)
 }
 
-// Stop cancels and joins the scheduler, workers, and delivery loop.
+// Stop cancels and joins the scheduler, workers, change loop, and delivery loop.
 func (m *Manager) Stop() {
 	m.cancel()
 	m.loopWG.Wait()
