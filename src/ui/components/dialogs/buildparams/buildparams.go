@@ -32,8 +32,6 @@ const (
 	textareaMaxHeight = 6
 )
 
-var singleLineReplacer = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
-
 // Jenkins parameter classes, as ParameterDefinition.Type and
 // FormParameter.Type report them. Active Choices classes carry no
 // ParameterDefinition suffix.
@@ -82,7 +80,7 @@ func newDialog(
 	onCancel tea.Cmd,
 	keymapConf context.BuildParamsDialogKeyMapConfig,
 ) *BuildParamsDialog {
-	inputW := max(1, dialogshell.ContentWidth(dialogWidth(windowWidth))-fieldIndentWidth)
+	inputW := max(1, dialogshell.ContentWidth(dialogshell.Width(windowWidth))-fieldIndentWidth)
 	params := make([]*paramState, len(defs))
 	hasDynamic := false
 	for i, def := range defs {
@@ -169,21 +167,16 @@ func (d *BuildParamsDialog) Update(msg tea.Msg) (util.JenkTuiDialogModel, tea.Cm
 }
 
 func (d *BuildParamsDialog) View() string {
-	var baseView string
-	if d.picker != nil {
-		prevDimmed := styles.GetTheme().FocusDimmed
-		styles.SetFocusDimmed(true)
-		baseView = d.renderFormView()
-		styles.SetFocusDimmed(prevDimmed)
-	} else {
-		baseView = d.renderFormView()
-	}
-
 	if d.picker == nil {
-		return baseView
+		return d.renderFormView()
 	}
 
-	picker := d.pickerView()
+	prevDimmed := styles.GetTheme().FocusDimmed
+	styles.SetFocusDimmed(true)
+	baseView := d.renderFormView()
+	styles.SetFocusDimmed(prevDimmed)
+
+	picker := d.picker.View()
 	baseW, baseH := lipgloss.Size(baseView)
 	pickerW, pickerH := lipgloss.Size(picker)
 	col := max(0, (baseW-pickerW)/2)
@@ -199,7 +192,7 @@ func (d *BuildParamsDialog) View() string {
 
 func (d *BuildParamsDialog) renderFormView() string {
 	t := styles.GetTheme()
-	outerW := dialogWidth(d.width)
+	outerW := dialogshell.Width(d.width)
 	contentW := dialogshell.ContentWidth(outerW)
 
 	bannerBody := d.renderUnsupportedBanner(t, contentW)
@@ -239,7 +232,7 @@ func (d *BuildParamsDialog) renderFormView() string {
 	}
 
 	return dialogshell.Render(dialogshell.Options{
-		Title:        fmt.Sprintf("Build %s", safeSingleLine(d.jobName)),
+		Title:        fmt.Sprintf("Build %s", util.SanitizeSingleLine(d.jobName)),
 		Subtitle:     paramCountLabel(len(d.params)),
 		BottomRight:  bottomRight,
 		Width:        outerW,
@@ -285,7 +278,7 @@ func (d *BuildParamsDialog) resizePicker() {
 }
 
 func (d *BuildParamsDialog) pickerMaxWidth() int {
-	return max(dialogshell.MinWidth, dialogWidth(d.width)-4)
+	return max(dialogshell.MinWidth, dialogshell.Width(d.width)-4)
 }
 
 func (d *BuildParamsDialog) pickerMaxHeight() int {
@@ -460,11 +453,7 @@ func (d *BuildParamsDialog) degradeDynamicParams() tea.Cmd {
 }
 
 func (d *BuildParamsDialog) inputWidth() int {
-	return max(1, dialogshell.ContentWidth(dialogWidth(d.width))-fieldIndentWidth)
-}
-
-func dialogWidth(windowWidth int) int {
-	return dialogshell.Width(windowWidth)
+	return max(1, dialogshell.ContentWidth(dialogshell.Width(d.width))-fieldIndentWidth)
 }
 
 func isActiveChoiceParam(paramType string) bool {
@@ -534,7 +523,7 @@ func (d *BuildParamsDialog) buildParamBlocks(t *styles.Theme, contentW int) [][]
 		headerLine := renderParamHeader(p, focused, contentW, activeLabelStyle, inactiveLabelStyle, typeStyle)
 		lines := []string{headerLine}
 
-		if desc := strings.TrimSpace(safeSingleLine(p.def.Description)); desc != "" {
+		if desc := strings.TrimSpace(util.SanitizeSingleLine(p.def.Description)); desc != "" {
 			for _, dLine := range strings.Split(dialogshell.WrapText(desc, fieldW), "\n") {
 				lines = append(lines, fieldIndent+descStyle.Render(dLine))
 			}
@@ -547,10 +536,10 @@ func (d *BuildParamsDialog) buildParamBlocks(t *styles.Theme, contentW int) [][]
 			if p.def.Type == classBoolean {
 				lines = append(lines, fieldIndent+d.renderBoolToggle(t, p.boolValue, focused, fieldW))
 			} else {
-				lines = append(lines, fieldIndent+field.render(t, focused, fieldW))
+				lines = append(lines, fieldIndent+field.render(t, fieldW))
 			}
 		case *textAreaField:
-			for _, taLine := range field.renderLines(t, focused, fieldW) {
+			for _, taLine := range field.renderLines(t, fieldW) {
 				lines = append(lines, fieldIndent+taLine)
 			}
 		default:
@@ -558,7 +547,7 @@ func (d *BuildParamsDialog) buildParamBlocks(t *styles.Theme, contentW int) [][]
 		}
 
 		if p.reason != "" {
-			for _, wLine := range strings.Split(dialogshell.WrapText(safeSingleLine(p.reason), fieldW), "\n") {
+			for _, wLine := range strings.Split(dialogshell.WrapText(util.SanitizeSingleLine(p.reason), fieldW), "\n") {
 				lines = append(lines, fieldIndent+warnStyle.Render(wLine))
 			}
 		}
@@ -579,7 +568,7 @@ func renderParamHeader(
 		prefix = "▸ "
 		labelStyle = activeLabelStyle
 	}
-	name := safeSingleLine(p.name())
+	name := util.SanitizeSingleLine(p.name())
 	typeTag := paramTypeLabel(p.def.Type)
 	tagW := ansi.StringWidth(typeTag)
 	const gapW = 2
@@ -642,7 +631,7 @@ func (d *BuildParamsDialog) renderChoiceField(t *styles.Theme, field *choiceFiel
 		}
 	}
 	labelBudget := max(1, maxW-ansi.StringWidth("▾ ")-ansi.StringWidth(hintText))
-	safeLabels := safeSingleLine(strings.Join(labels, ", "))
+	safeLabels := util.SanitizeSingleLine(strings.Join(labels, ", "))
 	view := muted.Render("▾ ") + valueStyle.Render(ansi.Truncate(safeLabels, labelBudget, "…"))
 	if hintText != "" {
 		view += muted.Render(hintText)
@@ -820,10 +809,6 @@ func joinBlocks(blocks [][]string, start, end int, sep string) string {
 		out = append(out, blocks[i]...)
 	}
 	return strings.Join(out, "\n")
-}
-
-func safeSingleLine(s string) string {
-	return util.SanitizeDisplayText(singleLineReplacer.Replace(s))
 }
 
 func paramCountLabel(n int) string {

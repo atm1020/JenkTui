@@ -48,13 +48,6 @@ type SelectedMsg struct {
 	Action Action
 }
 
-type rowMetrics struct {
-	outerW   int
-	innerW   int
-	padX     int
-	contentW int
-}
-
 type Dialog struct {
 	title            string
 	input            textinput.Model
@@ -64,7 +57,7 @@ type Dialog struct {
 	matches          []int
 	cursor           int
 	windowHeight     int
-	layout           rowMetrics
+	layout           dialogshell.RowLayout
 	rowLimit         int
 	showInput        bool
 	showInputDivider bool
@@ -115,7 +108,7 @@ func (d *Dialog) View() string {
 	return dialogshell.Render(dialogshell.Options{
 		Title:        d.title,
 		BottomRight:  bottomRight,
-		Width:        d.layout.outerW,
+		Width:        d.layout.OuterW,
 		WindowHeight: d.windowHeight,
 		FooterHints:  dialogshell.HintsFromBindings(d.keys.ShortHelp()),
 	}, sections...)
@@ -134,42 +127,9 @@ func (d *Dialog) KeyMap() help.KeyMap { return d.keys }
 
 func (d *Dialog) resize(width, height int) {
 	d.windowHeight = height
-	outerW := dialogshell.ClampWidth(preferredOuterWidth, width)
-	innerW := dialogshell.InnerWidth(outerW)
-	padX := dialogshell.EffectivePadX(innerW)
-	d.layout = rowMetrics{
-		outerW:   outerW,
-		innerW:   innerW,
-		padX:     padX,
-		contentW: max(1, innerW-padX*2),
-	}
-	d.input.SetWidth(max(1, d.layout.contentW-lipgloss.Width(d.input.Prompt)-1))
-
-	if height <= 0 {
-		d.showInput = true
-		d.showInputDivider = true
-		d.rowLimit = max(1, len(d.entries))
-		return
-	}
-
-	maxInnerH := max(1, dialogshell.MaxOverlayHeight(height)-dialogshell.VerticalFrame)
-	switch {
-	case maxInnerH >= 5:
-		// input (1) + divider (1) + rows + footer divider (1) + footer (1)
-		d.showInput = true
-		d.showInputDivider = true
-		d.rowLimit = dialogshell.BodyHeightBudget(height, 2, true)
-	case maxInnerH >= 2:
-		// input (1) + active row (1); dialogshell keeps footer/divider only if space allows.
-		d.showInput = true
-		d.showInputDivider = false
-		d.rowLimit = 1
-	default:
-		// Tiny viewport: keep the active row visible.
-		d.showInput = false
-		d.showInputDivider = false
-		d.rowLimit = 1
-	}
+	d.layout = dialogshell.NewRowLayout(dialogshell.ClampWidth(preferredOuterWidth, width))
+	d.input.SetWidth(max(1, d.layout.ContentW-lipgloss.Width(d.input.Prompt)-1))
+	d.showInput, d.showInputDivider, d.rowLimit = dialogshell.InputListBudget(height, len(d.entries))
 }
 
 func (d *Dialog) filter() {
@@ -198,14 +158,14 @@ func (d *Dialog) renderInput() string {
 	st.Blurred.Text = base.Foreground(t.FgBase)
 	st.Blurred.Placeholder = base.Foreground(t.SubtleText)
 	in.SetStyles(st)
-	return ansi.Truncate(in.View(), d.layout.contentW, "…")
+	return ansi.Truncate(in.View(), d.layout.ContentW, "…")
 }
 
 func (d *Dialog) rows() (string, string) {
 	t := styles.GetTheme()
 	if len(d.matches) == 0 {
-		pad := strings.Repeat(" ", d.layout.padX)
-		return pad + t.S().Base.Foreground(t.SubtleText).Render(ansi.Truncate("No matching commands", d.layout.contentW, "…")), ""
+		pad := strings.Repeat(" ", d.layout.PadX)
+		return pad + t.S().Base.Foreground(t.SubtleText).Render(ansi.Truncate("No matching commands", d.layout.ContentW, "…")), ""
 	}
 	start := max(0, d.cursor-d.rowLimit+1)
 	end := min(len(d.matches), start+d.rowLimit)
@@ -221,7 +181,7 @@ func (d *Dialog) rows() (string, string) {
 	return strings.Join(rows, "\n"), bottomRight
 }
 
-func renderEntryRow(entry Entry, selected bool, m rowMetrics, t *styles.Theme) string {
+func renderEntryRow(entry Entry, selected bool, m dialogshell.RowLayout, t *styles.Theme) string {
 	rowBase := t.S().Base
 	titleStyle := rowBase.Foreground(t.FgBase)
 	if selected {
@@ -234,21 +194,18 @@ func renderEntryRow(entry Entry, selected bool, m rowMetrics, t *styles.Theme) s
 	shortcutW := ansi.StringWidth(entry.Shortcut)
 
 	var body string
-	if entry.Shortcut != "" && titleW+shortcutGap+shortcutW <= m.contentW {
-		gap := m.contentW - titleW - shortcutW
+	if entry.Shortcut != "" && titleW+shortcutGap+shortcutW <= m.ContentW {
+		gap := m.ContentW - titleW - shortcutW
 		body = titleStyle.Render(entry.Title) +
 			rowBase.Render(strings.Repeat(" ", gap)) +
 			shortcutStyle.Render(entry.Shortcut)
 	} else {
-		truncated := ansi.Truncate(entry.Title, m.contentW, "…")
-		trail := max(0, m.contentW-ansi.StringWidth(truncated))
+		truncated := ansi.Truncate(entry.Title, m.ContentW, "…")
+		trail := max(0, m.ContentW-ansi.StringWidth(truncated))
 		body = titleStyle.Render(truncated) + rowBase.Render(strings.Repeat(" ", trail))
 	}
 
-	leftPad := rowBase.Render(strings.Repeat(" ", m.padX))
-	rightPadW := max(0, m.innerW-m.padX-ansi.StringWidth(body))
-	rightPad := rowBase.Render(strings.Repeat(" ", rightPadW))
-	return leftPad + body + rightPad
+	return m.PadRow(body, rowBase)
 }
 
 func (d *Dialog) handleKey(msg tea.KeyPressMsg) tea.Cmd {

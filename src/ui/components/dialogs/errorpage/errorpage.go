@@ -172,23 +172,7 @@ func (m *Model) handleKeyPress(msg tea.KeyPressMsg) tea.Cmd {
 
 func (m *Model) handleScrollKey(msg tea.KeyPressMsg) {
 	maxOff, page := m.scrollBounds()
-	if maxOff <= 0 {
-		return
-	}
-	switch msg.String() {
-	case "down", "j":
-		m.scrollOffset = min(maxOff, m.scrollOffset+1)
-	case "up", "k":
-		m.scrollOffset = max(0, m.scrollOffset-1)
-	case "pgdown":
-		m.scrollOffset = min(maxOff, m.scrollOffset+page)
-	case "pgup":
-		m.scrollOffset = max(0, m.scrollOffset-page)
-	case "home", "g":
-		m.scrollOffset = 0
-	case "end", "G":
-		m.scrollOffset = maxOff
-	}
+	m.scrollOffset = dialogshell.ApplyScrollKey(m.scrollOffset, maxOff, page, msg.String())
 }
 
 func (m *Model) clampScrollOffset() {
@@ -200,7 +184,11 @@ func (m *Model) scrollBounds() (maxOff, page int) {
 	contentWidth := dialogshell.ContentWidth(m.dialogWidth)
 	warnLines := 0
 	if m.body != "" {
-		warnLines = strings.Count(m.renderHTMLWarningText(contentWidth), "\n") + 1
+		warnText, copiedText := m.htmlWarningParts(contentWidth)
+		warnLines = strings.Count(warnText, "\n") + 1
+		if copiedText != "" {
+			warnLines += strings.Count(copiedText, "\n") + 1
+		}
 	}
 	budget := m.messageBudget(warnLines, len(m.keys.ShortHelp()) > 0)
 	if budget <= 0 {
@@ -243,28 +231,23 @@ func (m *Model) messageBudget(warnLines int, hasFooter bool) int {
 	return 0
 }
 
-func (m *Model) renderHTMLWarningText(contentWidth int) string {
-	warning := "HTML may contain sensitive data. Review before sharing."
+func (m *Model) htmlWarningParts(contentWidth int) (warning, copied string) {
+	text := "HTML may contain sensitive data. Review before sharing."
 	if m.truncated {
-		warning += " Response is truncated."
+		text += " Response is truncated."
 	}
-	out := dialogshell.WrapText(warning, contentWidth)
+	warning = dialogshell.WrapText(text, contentWidth)
 	if m.copied {
-		out += "\n" + dialogshell.WrapText("HTML sent to clipboard.", contentWidth)
+		copied = dialogshell.WrapText("HTML sent to clipboard.", contentWidth)
 	}
-	return out
+	return warning, copied
 }
 
 func (m *Model) renderHTMLWarning(t *styles.Theme, contentWidth int) string {
-	warning := "HTML may contain sensitive data. Review before sharing."
-	if m.truncated {
-		warning += " Response is truncated."
-	}
-	warnStyle := dialogshell.Surface().Foreground(t.Warning)
-	out := styleWrappedLines(dialogshell.WrapText(warning, contentWidth), warnStyle)
-	if m.copied {
-		copiedStyle := dialogshell.Surface().Foreground(t.Success)
-		out += "\n" + styleWrappedLines(dialogshell.WrapText("HTML sent to clipboard.", contentWidth), copiedStyle)
+	warning, copied := m.htmlWarningParts(contentWidth)
+	out := styleWrappedLines(warning, dialogshell.Surface().Foreground(t.Warning))
+	if copied != "" {
+		out += "\n" + styleWrappedLines(copied, dialogshell.Surface().Foreground(t.Success))
 	}
 	return out
 }

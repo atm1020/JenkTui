@@ -197,8 +197,7 @@ func (d *Dialog) CleanUp() tea.Cmd {
 }
 
 func (d *Dialog) Dimensions() (int, int) {
-	view := d.View()
-	return lipgloss.Width(view), lipgloss.Height(view)
+	return lipgloss.Size(d.View())
 }
 
 func (d *Dialog) KeyMap() help.KeyMap { return d.keys }

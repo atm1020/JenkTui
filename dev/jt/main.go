@@ -56,6 +56,8 @@ Env overrides:
   JT_EVIDENCE_ROOT    (default <repo>/dist/verify)              — survives down
   JT_COLS / JT_ROWS   terminal size (default 160x45)
   JT_CONFIG_JSON      replacement config.json (JSON object; missing fields use defaults)
+  JT_EDITOR           set EDITOR in the app environment (e.g., a script for
+                      deterministic Replay/script editing without a human editor)
   JT_DEVELOPMENT=1    start the app with DEVELOPMENT=1 (pprof on localhost:6060; one
                       instance at a time) for ` + "`go run ./dev/perf live`" + `
   JT_SECOND_SERVER=1  add a second server.json entry (id local-b, name "Local B",
@@ -194,6 +196,7 @@ type config struct {
 	evidenceRoot string
 	cols, rows   int
 	configJSON   string
+	editor       string
 	secondServer bool
 	development  bool
 }
@@ -216,6 +219,7 @@ func loadConfig(ctx context.Context) (config, error) {
 		stateRoot:    envOr("JT_STATE_ROOT", filepath.Join(os.TempDir(), "jenktui-verify")),
 		evidenceRoot: envOr("JT_EVIDENCE_ROOT", filepath.Join(repo, "dist", "verify")),
 		configJSON:   envOr("JT_CONFIG_JSON", defaultConfigJSON),
+		editor:       os.Getenv("JT_EDITOR"),
 		secondServer: os.Getenv("JT_SECOND_SERVER") == "1",
 		development:  os.Getenv("JT_DEVELOPMENT") != "",
 	}

@@ -136,14 +136,6 @@ func (m *Model) runSpec() table.Spec[store.RunRecord] {
 	}
 }
 
-func (m *Model) ensureTable() {
-	if m.table != nil {
-		return
-	}
-	m.table = table.New(m.runSpec(), table.KeyMap{Up: m.keyMap.Up, Down: m.keyMap.Down})
-	m.syncTableSize()
-}
-
 func (m *Model) Init() tea.Cmd {
 	return m.loadRuns()
 }
@@ -176,7 +168,6 @@ func (m *Model) Update(msg tea.Msg) (util.JenkTuiModel, tea.Cmd) {
 // framed inline filter editor between them while filtering). On short panes,
 // secondary frames yield space so the view stays within the pane bounds.
 func (m *Model) View() string {
-	m.ensureTable()
 	summaryH, filterH, tableH := m.paneHeights()
 
 	parts := make([]string, 0, 3)
@@ -360,9 +351,6 @@ func (m *Model) paneHeights() (summaryH, filterH, tableH int) {
 }
 
 func (m *Model) desiredFilterHeight(maxH int) int {
-	if !m.filtering {
-		return 0
-	}
 	if m.filterFocus != filterFieldStatus {
 		return minFilterHeight
 	}
@@ -379,8 +367,8 @@ func (m *Model) desiredFilterHeight(maxH int) int {
 func (m *Model) renderFilterFrame(height int) string {
 	t := styles.GetTheme()
 	width := max(minFrameWidth, m.wWidth)
-	innerW := max(1, width-2)
-	innerH := max(1, height-2)
+	innerW := width - 2
+	innerH := height - 2
 
 	body := m.renderFilterEditor(t, innerW, innerH)
 	return block.RenderFrame(block.FrameOpts{
@@ -428,9 +416,6 @@ func (m *Model) setSize(width, height int) {
 }
 
 func (m *Model) syncTableSize() {
-	if m.table == nil {
-		return
-	}
 	_, _, tableH := m.paneHeights()
 	if tableH > 0 {
 		m.table.SetSize(max(minFrameWidth, m.wWidth), tableH)
@@ -508,7 +493,6 @@ func (m *Model) shouldAnimate() bool {
 }
 
 func (m *Model) setRuns(runs []store.RunRecord, preserveSelection bool) {
-	m.ensureTable()
 	prevCursor := m.table.Cursor()
 	m.runs = runs
 	m.loaded = true
@@ -558,7 +542,6 @@ func (m *Model) handleKeyPress(msg tea.KeyPressMsg) tea.Cmd {
 		return m.withSelectedRecord(m.deleteRun)
 	}
 
-	m.ensureTable()
 	_, cmd := m.table.HandleKey(msg)
 	return cmd
 }
@@ -566,9 +549,6 @@ func (m *Model) handleKeyPress(msg tea.KeyPressMsg) tea.Cmd {
 // withSelectedRecord runs a row action against the highlighted run, and does
 // nothing when the table has no selection.
 func (m *Model) withSelectedRecord(action func(store.RunRecord) tea.Cmd) tea.Cmd {
-	if m.table == nil {
-		return nil
-	}
 	rec, ok := m.table.Selected()
 	if !ok {
 		return nil
@@ -944,10 +924,9 @@ func (m *Model) renderFilterEditor(t *styles.Theme, innerW, innerH int) string {
 		if option != "" {
 			label = option.Label()
 		}
-		marker := "  "
+		marker := focusMark(i == m.statusCursor)
 		style := base
 		if i == m.statusCursor {
-			marker = base.Foreground(t.StageFocusedBorder).Bold(true).Render("▸ ")
 			style = style.Foreground(t.FgBase).Bold(true)
 		}
 		lines = append(lines, marker+style.Render(label))

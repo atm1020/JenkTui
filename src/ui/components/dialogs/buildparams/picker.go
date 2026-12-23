@@ -23,13 +23,6 @@ const (
 	pickerPickedMarkerWidth = 2
 )
 
-type pickerMetrics struct {
-	outerW   int
-	innerW   int
-	padX     int
-	contentW int
-}
-
 type choiceItem struct {
 	index  int
 	choice gojenkins.Choice
@@ -37,7 +30,7 @@ type choiceItem struct {
 }
 
 func (i choiceItem) safeLabel() string {
-	return util.SanitizeDisplayText(singleLineReplacer.Replace(i.choice.Label))
+	return util.SanitizeSingleLine(i.choice.Label)
 }
 
 type choicePicker struct {
@@ -61,7 +54,7 @@ type choicePicker struct {
 	keymap    KeyMap
 	maxWidth  int
 	maxHeight int
-	layout    pickerMetrics
+	layout    dialogshell.RowLayout
 }
 
 func newChoicePicker(
@@ -140,16 +133,8 @@ func (p *choicePicker) resize(maxWidth, maxHeight int) {
 	p.maxHeight = max(3, maxHeight)
 
 	outerW := min(p.maxWidth, max(pickerMinOuterWidth, p.naturalOuterWidth()))
-	outerW = max(dialogshell.MinWidth, outerW)
-	innerW := dialogshell.InnerWidth(outerW)
-	padX := dialogshell.EffectivePadX(innerW)
-	p.layout = pickerMetrics{
-		outerW:   outerW,
-		innerW:   innerW,
-		padX:     padX,
-		contentW: max(1, innerW-padX*2),
-	}
-	p.filterInput.SetWidth(max(1, p.layout.contentW-ansi.StringWidth(p.filterInput.Prompt)-1))
+	p.layout = dialogshell.NewRowLayout(outerW)
+	p.filterInput.SetWidth(max(1, p.layout.ContentW-ansi.StringWidth(p.filterInput.Prompt)-1))
 
 	maxInnerH := max(1, p.maxHeight-dialogshell.VerticalFrame)
 	hasFooter := len(p.footerHints()) > 0
@@ -198,7 +183,7 @@ func (p *choicePicker) resize(maxWidth, maxHeight int) {
 }
 
 func (p *choicePicker) naturalOuterWidth() int {
-	maxContentW := ansi.StringWidth(safeSingleLine(p.parameterName)) + 14
+	maxContentW := ansi.StringWidth(util.SanitizeSingleLine(p.parameterName)) + 14
 	for _, item := range p.items {
 		w := pickerPointerWidth + pickerPickedMarkerWidth + ansi.StringWidth(item.safeLabel())
 		if w > maxContentW {
@@ -241,23 +226,7 @@ func (p *choicePicker) startFiltering() tea.Cmd {
 }
 
 func (p *choicePicker) clampScroll() {
-	if len(p.matches) == 0 {
-		p.cursor = 0
-		p.scrollOffset = 0
-		return
-	}
-	p.cursor = min(max(0, p.cursor), len(p.matches)-1)
-	if p.rowLimit <= 0 {
-		p.rowLimit = 1
-	}
-	if p.cursor < p.scrollOffset {
-		p.scrollOffset = p.cursor
-	}
-	if p.cursor >= p.scrollOffset+p.rowLimit {
-		p.scrollOffset = p.cursor - p.rowLimit + 1
-	}
-	maxOffset := max(0, len(p.matches)-p.rowLimit)
-	p.scrollOffset = min(max(0, p.scrollOffset), maxOffset)
+	p.cursor, p.scrollOffset = dialogshell.ClampScroll(p.cursor, p.scrollOffset, len(p.matches), p.rowLimit)
 }
 
 func (p *choicePicker) cursorUp() {
@@ -323,10 +292,10 @@ func (p *choicePicker) View() string {
 	})
 
 	return dialogshell.Render(dialogshell.Options{
-		Title:       safeSingleLine(p.parameterName),
+		Title:       util.SanitizeSingleLine(p.parameterName),
 		Subtitle:    p.subtitle(),
 		BottomRight: bottomRight,
-		Width:       p.layout.outerW,
+		Width:       p.layout.OuterW,
 		MaxHeight:   p.maxHeight,
 		FooterHints: p.footerHints(),
 	}, sections...)
@@ -357,17 +326,17 @@ func (p *choicePicker) renderFilterInput(t *styles.Theme) string {
 	st.Blurred.Text = surface.Foreground(t.FgBase)
 	st.Blurred.Placeholder = surface.Foreground(t.SubtleText)
 	in.SetStyles(st)
-	return ansi.Truncate(in.View(), p.layout.contentW, "…")
+	return ansi.Truncate(in.View(), p.layout.ContentW, "…")
 }
 
 func (p *choicePicker) renderRows(t *styles.Theme) (string, string) {
 	if len(p.matches) == 0 {
-		pad := strings.Repeat(" ", p.layout.padX)
+		pad := strings.Repeat(" ", p.layout.PadX)
 		emptyText := "no choices"
 		if p.noMatch() {
 			emptyText = "no match"
 		}
-		return pad + dialogshell.Muted().Italic(true).Render(ansi.Truncate(emptyText, p.layout.contentW, "…")), ""
+		return pad + dialogshell.Muted().Italic(true).Render(ansi.Truncate(emptyText, p.layout.ContentW, "…")), ""
 	}
 
 	start := p.scrollOffset
@@ -385,7 +354,7 @@ func (p *choicePicker) renderRows(t *styles.Theme) (string, string) {
 	return strings.Join(rows, "\n"), bottomRight
 }
 
-func renderChoiceRow(item choiceItem, active bool, m pickerMetrics, t *styles.Theme) string {
+func renderChoiceRow(item choiceItem, active bool, m dialogshell.RowLayout, t *styles.Theme) string {
 	rowBase := dialogshell.Surface()
 	pointer := rowBase.Render("  ")
 	labelStyle := rowBase.Foreground(t.FgBase)
@@ -410,19 +379,17 @@ func renderChoiceRow(item choiceItem, active bool, m pickerMetrics, t *styles.Th
 	label := item.safeLabel()
 	var body string
 	switch {
-	case m.contentW > pickerPointerWidth+pickerPickedMarkerWidth:
-		availW := m.contentW - pickerPointerWidth - pickerPickedMarkerWidth
+	case m.ContentW > pickerPointerWidth+pickerPickedMarkerWidth:
+		availW := m.ContentW - pickerPointerWidth - pickerPickedMarkerWidth
 		body = pointer + marker + labelStyle.Render(ansi.Truncate(label, availW, "…"))
-	case m.contentW > pickerPickedMarkerWidth:
-		availW := m.contentW - pickerPickedMarkerWidth
+	case m.ContentW > pickerPickedMarkerWidth:
+		availW := m.ContentW - pickerPickedMarkerWidth
 		body = marker + labelStyle.Render(ansi.Truncate(label, availW, "…"))
 	default:
-		body = labelStyle.Render(ansi.Truncate(label, m.contentW, "…"))
+		body = labelStyle.Render(ansi.Truncate(label, m.ContentW, "…"))
 	}
 
-	left := rowBase.Render(strings.Repeat(" ", m.padX))
-	rightW := max(0, m.innerW-m.padX-ansi.StringWidth(body))
-	return left + body + rowBase.Render(strings.Repeat(" ", rightW))
+	return m.PadRow(body, rowBase)
 }
 
 func (p *choicePicker) footerHints() []dialogshell.Hint {
@@ -520,16 +487,7 @@ func (d *BuildParamsDialog) handleFilteringKey(msg tea.KeyPressMsg, field *choic
 		}
 		return nil
 	default:
-		if !picker.inputActive() {
-			return nil
-		}
-		prev := picker.filterValue()
-		var cmd tea.Cmd
-		picker.filterInput, cmd = picker.filterInput.Update(msg)
-		if picker.filterValue() != prev {
-			picker.recomputeMatches()
-		}
-		return cmd
+		return d.updatePicker(msg)
 	}
 }
 
@@ -577,11 +535,4 @@ func (d *BuildParamsDialog) applyPickerChoice(field *choiceField, replace, close
 		return d.propagateChange(parameterName)
 	}
 	return nil
-}
-
-func (d *BuildParamsDialog) pickerView() string {
-	if d.picker == nil {
-		return ""
-	}
-	return d.picker.View()
 }

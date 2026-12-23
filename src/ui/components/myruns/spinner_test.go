@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/atm1020/jenktui/src/buildstatus"
 	"github.com/atm1020/jenktui/src/store"
+	"github.com/atm1020/jenktui/src/ui/table"
 )
 
 func TestRefreshPreservesSpinnerCadence(t *testing.T) {
@@ -17,6 +18,8 @@ func TestRefreshPreservesSpinnerCadence(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			m := &Model{wWidth: 120, wHeight: 40, spinnerModel: spinner.New()}
+			m.table = table.New(m.runSpec(), table.KeyMap{})
+			m.syncTableSize()
 			refresh := func(status buildstatus.PipelineStatus) []spinner.TickMsg {
 				runs := []store.RunRecord{{ID: "job#1", JobName: "job", BuildID: "1", Status: status}}
 				if queried {

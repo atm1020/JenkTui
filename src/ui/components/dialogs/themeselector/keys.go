@@ -26,32 +26,6 @@ type ThemeSelectorKeyMap struct {
 	Close  key.Binding
 }
 
-// DefaultThemeSelectorKeyMap returns the default keybindings for the theme selector
-func DefaultThemeSelectorKeyMap() ThemeSelectorKeyMap {
-	return ThemeSelectorKeyMap{
-		Select: key.NewBinding(
-			key.WithKeys("enter"),
-			key.WithHelp("enter", "select theme"),
-		),
-		Up: key.NewBinding(
-			key.WithKeys("up", "k"),
-			key.WithHelp("↑/k", "move up"),
-		),
-		Down: key.NewBinding(
-			key.WithKeys("down", "j"),
-			key.WithHelp("↓/j", "move down"),
-		),
-		Filter: key.NewBinding(
-			key.WithKeys("/"),
-			key.WithHelp("/", "filter"),
-		),
-		Close: key.NewBinding(
-			key.WithKeys("ctrl+c"),
-			key.WithHelp("ctrl+c", "close"),
-		),
-	}
-}
-
 // ShortHelp returns keybindings to be shown in the mini help view
 func (k ThemeSelectorKeyMap) ShortHelp() []key.Binding {
 	return []key.Binding{

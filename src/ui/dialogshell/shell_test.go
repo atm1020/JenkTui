@@ -440,3 +440,451 @@ func TestBodyHeightBudget(t *testing.T) {
 		})
 	}
 }
+
+func TestDimensionHelpers(t *testing.T) {
+	t.Run("Width", func(t *testing.T) {
+		cases := []struct {
+			windowW int
+			want    int
+		}{
+			{0, 40},
+			{-10, 40},
+			{2, MinWidth},
+			{6, MinWidth},
+			{12, 8},
+			{90, 60},
+			{180, 100},
+		}
+		for _, tc := range cases {
+			if got := Width(tc.windowW); got != tc.want {
+				t.Errorf("Width(%d) = %d, want %d", tc.windowW, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("Height", func(t *testing.T) {
+		cases := []struct {
+			windowH int
+			want    int
+		}{
+			{0, 8},
+			{-5, 8},
+			{4, 3},
+			{5, 3},
+			{10, 6},
+			{24, 12},
+			{80, 30},
+		}
+		for _, tc := range cases {
+			if got := Height(tc.windowH); got != tc.want {
+				t.Errorf("Height(%d) = %d, want %d", tc.windowH, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("ClampWidth", func(t *testing.T) {
+		cases := []struct {
+			natural int
+			windowW int
+			want    int
+		}{
+			{20, 0, 40},
+			{120, 0, 120},
+			{30, 6, MinWidth},
+			{30, 20, 16},
+			{20, 80, 40},
+			{55, 80, 55},
+			{120, 80, 76},
+			{120, 140, 100},
+		}
+		for _, tc := range cases {
+			if got := ClampWidth(tc.natural, tc.windowW); got != tc.want {
+				t.Errorf("ClampWidth(%d, %d) = %d, want %d", tc.natural, tc.windowW, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("ContentWidth", func(t *testing.T) {
+		cases := []struct {
+			outerW int
+			want   int
+		}{
+			{-4, 1},
+			{0, 1},
+			{4, 1},
+			{6, 1},
+			{7, 1},
+			{8, 2},
+			{40, 34},
+		}
+		for _, tc := range cases {
+			if got := ContentWidth(tc.outerW); got != tc.want {
+				t.Errorf("ContentWidth(%d) = %d, want %d", tc.outerW, got, tc.want)
+			}
+		}
+	})
+}
+
+func TestRowLayoutAndPadRow(t *testing.T) {
+	t.Run("NewRowLayout metrics", func(t *testing.T) {
+		cases := []struct {
+			outerW int
+			want   RowLayout
+		}{
+			{40, RowLayout{OuterW: 40, InnerW: 38, PadX: 2, ContentW: 34}},
+			{7, RowLayout{OuterW: 7, InnerW: 5, PadX: 2, ContentW: 1}},
+			{6, RowLayout{OuterW: 6, InnerW: 4, PadX: 1, ContentW: 2}},
+			{4, RowLayout{OuterW: 4, InnerW: 2, PadX: 0, ContentW: 2}},
+			{2, RowLayout{OuterW: 2, InnerW: 2, PadX: 0, ContentW: 2}},
+		}
+		for _, tc := range cases {
+			if got := NewRowLayout(tc.outerW); got != tc.want {
+				t.Errorf("NewRowLayout(%d) = %+v, want %+v", tc.outerW, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("PadRow fills exact InnerW with styled inset and trailing pad", func(t *testing.T) {
+		layout := NewRowLayout(30) // InnerW=28, PadX=2, ContentW=24
+		base := lipgloss.NewStyle().Background(color.RGBA{R: 30, G: 40, B: 50, A: 255})
+		body := base.Foreground(color.RGBA{R: 255, G: 255, B: 255, A: 255}).Render("selected item")
+
+		got := layout.PadRow(body, base)
+		if w := ansi.StringWidth(got); w != layout.InnerW {
+			t.Fatalf("PadRow width = %d, want %d (%q)", w, layout.InnerW, got)
+		}
+		plain := ansi.Strip(got)
+		if !strings.HasPrefix(plain, "  selected item") {
+			t.Fatalf("PadRow missing PadX left inset: %q", plain)
+		}
+		wantRightSpaces := layout.InnerW - layout.PadX - ansi.StringWidth("selected item")
+		if !strings.HasSuffix(plain, strings.Repeat(" ", wantRightSpaces)) {
+			t.Fatalf("PadRow missing trailing spaces: %q", plain)
+		}
+		bgPrefix := base.Render("  ")
+		if !strings.HasPrefix(got, bgPrefix) {
+			t.Fatalf("PadRow left inset did not use base style: %q", got)
+		}
+		if wantRightSpaces > 0 && !strings.HasSuffix(got, base.Render(strings.Repeat(" ", wantRightSpaces))) {
+			t.Fatalf("PadRow right fill did not use base style: %q", got)
+		}
+	})
+
+	t.Run("PadRow handles body filling inner width", func(t *testing.T) {
+		layout := NewRowLayout(20) // InnerW=18, PadX=2
+		base := lipgloss.NewStyle()
+		body := strings.Repeat("x", layout.InnerW-layout.PadX)
+
+		got := layout.PadRow(body, base)
+		if w := ansi.StringWidth(got); w != layout.InnerW {
+			t.Fatalf("PadRow width = %d, want %d (%q)", w, layout.InnerW, got)
+		}
+		if ansi.Strip(got) != "  "+body {
+			t.Fatalf("PadRow = %q, want %q", ansi.Strip(got), "  "+body)
+		}
+	})
+}
+
+func TestClampScroll(t *testing.T) {
+	cases := []struct {
+		name       string
+		cursor     int
+		offset     int
+		count      int
+		limit      int
+		wantCursor int
+		wantOffset int
+	}{
+		{name: "empty list resets both", cursor: 3, offset: 2, count: 0, limit: 5, wantCursor: 0, wantOffset: 0},
+		{name: "negative cursor clamped to zero", cursor: -4, offset: 2, count: 10, limit: 5, wantCursor: 0, wantOffset: 0},
+		{name: "overflow cursor clamped to last", cursor: 25, offset: 0, count: 10, limit: 4, wantCursor: 9, wantOffset: 6},
+		{name: "cursor above viewport scrolls up", cursor: 2, offset: 5, count: 12, limit: 4, wantCursor: 2, wantOffset: 2},
+		{name: "cursor below viewport scrolls down", cursor: 7, offset: 2, count: 12, limit: 4, wantCursor: 7, wantOffset: 4},
+		{name: "cursor inside viewport keeps offset", cursor: 4, offset: 2, count: 12, limit: 4, wantCursor: 4, wantOffset: 2},
+		{name: "non-positive limit treated as one", cursor: 5, offset: 2, count: 10, limit: 0, wantCursor: 5, wantOffset: 5},
+		{name: "count smaller than limit clamps offset to zero", cursor: 2, offset: 3, count: 4, limit: 8, wantCursor: 2, wantOffset: 0},
+		{name: "offset past maxOffset clamped", cursor: 8, offset: 9, count: 10, limit: 4, wantCursor: 8, wantOffset: 6},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotCursor, gotOffset := ClampScroll(tc.cursor, tc.offset, tc.count, tc.limit)
+			if gotCursor != tc.wantCursor || gotOffset != tc.wantOffset {
+				t.Fatalf("ClampScroll(%d, %d, %d, %d) = (%d, %d), want (%d, %d)",
+					tc.cursor, tc.offset, tc.count, tc.limit,
+					gotCursor, gotOffset, tc.wantCursor, tc.wantOffset,
+				)
+			}
+		})
+	}
+}
+
+func TestApplyScrollKey(t *testing.T) {
+	cases := []struct {
+		name   string
+		offset int
+		maxOff int
+		page   int
+		key    string
+		want   int
+	}{
+		{name: "down increments", offset: 3, maxOff: 10, page: 5, key: "down", want: 4},
+		{name: "j increments", offset: 3, maxOff: 10, page: 5, key: "j", want: 4},
+		{name: "down clamps at maxOff", offset: 10, maxOff: 10, page: 5, key: "down", want: 10},
+		{name: "up decrements", offset: 3, maxOff: 10, page: 5, key: "up", want: 2},
+		{name: "k decrements", offset: 3, maxOff: 10, page: 5, key: "k", want: 2},
+		{name: "up clamps at zero", offset: 0, maxOff: 10, page: 5, key: "up", want: 0},
+		{name: "pgdown jumps page", offset: 2, maxOff: 10, page: 5, key: "pgdown", want: 7},
+		{name: "pgdown clamps at maxOff", offset: 8, maxOff: 10, page: 5, key: "pgdown", want: 10},
+		{name: "pgup jumps back page", offset: 7, maxOff: 10, page: 5, key: "pgup", want: 2},
+		{name: "pgup clamps at zero", offset: 2, maxOff: 10, page: 5, key: "pgup", want: 0},
+		{name: "home jumps to start", offset: 7, maxOff: 10, page: 5, key: "home", want: 0},
+		{name: "g jumps to start", offset: 7, maxOff: 10, page: 5, key: "g", want: 0},
+		{name: "end jumps to maxOff", offset: 2, maxOff: 10, page: 5, key: "end", want: 10},
+		{name: "G jumps to maxOff", offset: 2, maxOff: 10, page: 5, key: "G", want: 10},
+		{name: "unknown key is no-op", offset: 4, maxOff: 10, page: 5, key: "enter", want: 4},
+		{name: "zero maxOff is no-op", offset: 0, maxOff: 0, page: 5, key: "down", want: 0},
+		{name: "negative maxOff is no-op", offset: 2, maxOff: -3, page: 5, key: "end", want: 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ApplyScrollKey(tc.offset, tc.maxOff, tc.page, tc.key); got != tc.want {
+				t.Fatalf("ApplyScrollKey(%d, %d, %d, %q) = %d, want %d",
+					tc.offset, tc.maxOff, tc.page, tc.key, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestInputListBudget(t *testing.T) {
+	cases := []struct {
+		name        string
+		windowH     int
+		total       int
+		wantInput   bool
+		wantDivider bool
+		wantLimit   int
+	}{
+		{name: "unmeasured zero window empty list", windowH: 0, total: 0, wantInput: true, wantDivider: true, wantLimit: 1},
+		{name: "unmeasured negative window uses total", windowH: -2, total: 9, wantInput: true, wantDivider: true, wantLimit: 9},
+		{name: "tall terminal threshold maxInnerH=5", windowH: 10, total: 20, wantInput: true, wantDivider: true, wantLimit: BodyHeightBudget(10, 2, true)},
+		{name: "tall terminal roomy", windowH: 20, total: 50, wantInput: true, wantDivider: true, wantLimit: BodyHeightBudget(20, 2, true)},
+		{name: "tight terminal maxInnerH=2", windowH: 7, total: 20, wantInput: true, wantDivider: false, wantLimit: 1},
+		{name: "tight terminal maxInnerH=4", windowH: 9, total: 20, wantInput: true, wantDivider: false, wantLimit: 1},
+		{name: "tiny terminal maxInnerH=1", windowH: 6, total: 20, wantInput: false, wantDivider: false, wantLimit: 1},
+		{name: "tiny terminal windowHeight=4", windowH: 4, total: 20, wantInput: false, wantDivider: false, wantLimit: 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotInput, gotDiv, gotLimit := InputListBudget(tc.windowH, tc.total)
+			if gotInput != tc.wantInput || gotDiv != tc.wantDivider || gotLimit != tc.wantLimit {
+				t.Fatalf("InputListBudget(%d, %d) = (%v, %v, %d), want (%v, %v, %d)",
+					tc.windowH, tc.total, gotInput, gotDiv, gotLimit, tc.wantInput, tc.wantDivider, tc.wantLimit)
+			}
+		})
+	}
+}
+
+func TestRenderNaturalWidthResolution(t *testing.T) {
+	styles.SwitchTheme(styles.Github)
+
+	t.Run("short body expands to modal minimum width", func(t *testing.T) {
+		view := Render(Options{Title: "Hi", WindowWidth: 80}, Section{Body: "ok"})
+		firstLine := strings.Split(ansi.Strip(view), "\n")[0]
+		if got := ansi.StringWidth(firstLine); got != 40 {
+			t.Fatalf("natural width = %d, want 40", got)
+		}
+	})
+
+	t.Run("medium body sizes to content plus section frame", func(t *testing.T) {
+		paddedBody := strings.Repeat("a", 50)
+		paddedView := Render(Options{Title: "Padded", WindowWidth: 100}, Section{Body: paddedBody})
+		paddedWidth := ansi.StringWidth(strings.Split(ansi.Strip(paddedView), "\n")[0])
+		if paddedWidth != 50+HorizontalFrame {
+			t.Fatalf("padded natural width = %d, want %d", paddedWidth, 50+HorizontalFrame)
+		}
+
+		fullBody := strings.Repeat("b", 50)
+		fullView := Render(Options{Title: "Full", WindowWidth: 100}, Section{Body: fullBody, FullWidth: true})
+		fullWidth := ansi.StringWidth(strings.Split(ansi.Strip(fullView), "\n")[0])
+		if fullWidth != 50+2 {
+			t.Fatalf("full-width natural width = %d, want %d", fullWidth, 50+2)
+		}
+	})
+
+	t.Run("long body clamps to WindowWidth margin", func(t *testing.T) {
+		longBody := strings.Repeat("x", 120)
+		view := Render(Options{Title: "Long", WindowWidth: 80}, Section{Body: longBody})
+		for i, line := range strings.Split(ansi.Strip(view), "\n") {
+			if got := ansi.StringWidth(line); got != 76 {
+				t.Fatalf("line %d width = %d, want 76 (WindowWidth-4)", i, got)
+			}
+		}
+	})
+}
+
+func TestRenderClipsPinnedSectionTallerThanMaxHeight(t *testing.T) {
+	styles.SwitchTheme(styles.Github)
+
+	t.Run("padded pinned section appends or truncates with ellipsis", func(t *testing.T) {
+		// MaxHeight=5 -> maxInnerH=3. Both short and long last-kept lines are exercised.
+		shortView := Render(Options{
+			Title:     "Pinned",
+			Width:     40,
+			MaxHeight: 5,
+		}, Section{
+			Body:   "row 1\nrow 2\nrow 3\nrow 4\nrow 5",
+			Pinned: true,
+		})
+		shortLines := strings.Split(ansi.Strip(shortView), "\n")
+		if len(shortLines) != 5 {
+			t.Fatalf("short clipped height = %d, want 5:\n%s", len(shortLines), strings.Join(shortLines, "\n"))
+		}
+		if !strings.Contains(shortLines[len(shortLines)-2], "row 3…") {
+			t.Fatalf("expected short pinned row to gain trailing ellipsis, got %q", shortLines[len(shortLines)-2])
+		}
+		if strings.Contains(strings.Join(shortLines, "\n"), "row 4") {
+			t.Fatalf("overflow pinned rows should be clipped:\n%s", strings.Join(shortLines, "\n"))
+		}
+
+		wideLine := strings.Repeat("w", 40) // > ContentWidth(40)=34
+		wideView := Render(Options{
+			Title:     "Pinned Wide",
+			Width:     40,
+			MaxHeight: 5,
+		}, Section{
+			Body:   "one\ntwo\n" + wideLine + "\nfour",
+			Pinned: true,
+		})
+		wideLines := strings.Split(ansi.Strip(wideView), "\n")
+		if len(wideLines) != 5 {
+			t.Fatalf("wide clipped height = %d, want 5", len(wideLines))
+		}
+		lastRow := wideLines[len(wideLines)-2]
+		if !strings.Contains(lastRow, "…") {
+			t.Fatalf("wide pinned row should truncate with ellipsis, got %q", lastRow)
+		}
+		if w := ansi.StringWidth(lastRow); w != 40 {
+			t.Fatalf("wide clipped row outer width = %d, want 40", w)
+		}
+	})
+
+	t.Run("full-width multi-section pinned overflow drops dividers and clips", func(t *testing.T) {
+		view := Render(Options{
+			Title:     "Multi Pinned",
+			Width:     30,
+			MaxHeight: 5, // maxInnerH=3
+		},
+			Section{Body: "p1", Pinned: true, FullWidth: true},
+			Section{Body: "p2\np3\np4", Pinned: true, FullWidth: true},
+		)
+		lines := strings.Split(ansi.Strip(view), "\n")
+		if len(lines) != 5 {
+			t.Fatalf("height = %d, want 5:\n%s", len(lines), strings.Join(lines, "\n"))
+		}
+		plain := strings.Join(lines, "\n")
+		if !strings.Contains(plain, "p1") || !strings.Contains(plain, "p2") || !strings.Contains(plain, "p3…") {
+			t.Fatalf("expected p1, p2, p3… after dropping divider and clipping:\n%s", plain)
+		}
+	})
+}
+
+func TestRenderFlattensMultilineBorderLabels(t *testing.T) {
+	styles.SwitchTheme(styles.Github)
+
+	view := Render(Options{
+		Title:       "Build\r\nAlert",
+		Note:        "step\n1",
+		Subtitle:    "host\rdown",
+		BottomRight: "1\n/\r\n3",
+		Width:       60,
+	}, Section{Body: "body"})
+
+	lines := strings.Split(ansi.Strip(view), "\n")
+	if len(lines) != 5 { // top + pad + body + pad + bottom
+		t.Fatalf("multiline border labels broke frame row count: got %d lines:\n%s", len(lines), strings.Join(lines, "\n"))
+	}
+	for i, line := range lines {
+		if w := ansi.StringWidth(line); w != 60 {
+			t.Errorf("line %d width = %d, want 60 (%q)", i, w, line)
+		}
+	}
+	if !strings.Contains(lines[0], "Build Alert") || !strings.Contains(lines[0], "step 1") || !strings.Contains(lines[0], "host down") {
+		t.Fatalf("top border did not flatten labels: %q", lines[0])
+	}
+	if !strings.Contains(lines[len(lines)-1], "1 / 3") {
+		t.Fatalf("bottom border did not flatten label: %q", lines[len(lines)-1])
+	}
+}
+
+func TestRenderStyledBorderLabelsOnTransparentAndOpaqueThemes(t *testing.T) {
+	prevTheme := styles.GetCurrentThemeType()
+	styles.SwitchTheme(styles.Github)
+	theme := styles.GetTheme()
+	prevDialogBg := theme.DialogBackground
+	t.Cleanup(func() {
+		theme.DialogBackground = prevDialogBg
+		styles.SwitchTheme(prevTheme)
+	})
+
+	styledSub := lipgloss.NewStyle().Foreground(theme.Error).Render("3 errors")
+	styledBottom := lipgloss.NewStyle().Foreground(theme.Success).Render("ready") +
+		"\x1b[0m " +
+		lipgloss.NewStyle().Foreground(theme.Warning).Render("2/5")
+
+	t.Run("transparent DialogBackground preserves ANSI label without background SGR", func(t *testing.T) {
+		theme.DialogBackground = nil
+		view := Render(Options{
+			Title:       "Status",
+			Subtitle:    styledSub,
+			BottomRight: styledBottom,
+			Width:       56,
+		}, Section{Body: "details"})
+
+		if strings.Contains(view, "[48;") || strings.Contains(view, ";48;") {
+			t.Fatalf("transparent theme injected background SGR:\n%q", view)
+		}
+		lines := strings.Split(view, "\n")
+		if !strings.Contains(lines[0], styledSub) {
+			t.Fatalf("top border did not preserve pre-styled subtitle: %q", lines[0])
+		}
+		if !strings.Contains(lines[len(lines)-1], styledBottom) {
+			t.Fatalf("bottom border did not preserve pre-styled bottom-right: %q", lines[len(lines)-1])
+		}
+		for i, line := range lines {
+			if w := ansi.StringWidth(line); w != 56 {
+				t.Errorf("line %d width = %d, want 56", i, w)
+			}
+		}
+	})
+
+	t.Run("opaque DialogBackground injects surface background into styled labels", func(t *testing.T) {
+		theme.DialogBackground = color.RGBA{R: 25, G: 29, B: 36, A: 255}
+		surfaceSeq := sgrSurface(theme.FgBase, theme.DialogBackground)
+		bgCode := strings.TrimPrefix(sgrBg(theme.DialogBackground), "\x1b[")
+
+		view := Render(Options{
+			Title:       "Status",
+			Subtitle:    styledSub,
+			BottomRight: styledBottom,
+			Width:       56,
+		}, Section{Body: "details"})
+
+		lines := strings.Split(view, "\n")
+		for i, line := range lines {
+			if !strings.Contains(line, bgCode) {
+				t.Errorf("line %d missing DialogBackground %q: %q", i, bgCode, line)
+			}
+			if w := ansi.StringWidth(line); w != 56 {
+				t.Errorf("line %d width = %d, want 56", i, w)
+			}
+		}
+		top := lines[0]
+		if !strings.Contains(top, surfaceSeq) {
+			t.Fatalf("top border styled subtitle missing surface sequence %q: %q", surfaceSeq, top)
+		}
+		bot := lines[len(lines)-1]
+		if !strings.Contains(bot, "\x1b[0m"+surfaceSeq+" ") {
+			t.Fatalf("bottom border reset did not restore surface sequence %q: %q", surfaceSeq, bot)
+		}
+	})
+}

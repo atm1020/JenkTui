@@ -54,10 +54,11 @@ cancel a running build. Every action has an observable Jenkins side effect.
 - `replay-run`: in the script view, `r` replays and navigates back to the job
   page. The toast reads `Build triggered, polling started: <job>`, Jenkins
   records the cause `Replayed #N`, and the run appears in My Runs.
-- `replay-edit`: `e` opens `$EDITOR` on the script; returning with modified
-  contents updates the highlighted source, line count, and shows `edited`
-  beside the line count in the top-right border. (Interactive editors take over
-  the pane; a non-interactive `$EDITOR` script can verify the round-trip.)
+- `replay-edit`: `e` opens `$EDITOR` on the temporary Groovy script; returning
+  with modified contents updates the highlighted source, line count, and shows
+  `edited` beside the line count in the top-right border, and `r` submits the
+  edited script to Jenkins. Launch with `JT_EDITOR=<script>` to drive this
+  round-trip with a non-interactive script instead of an interactive editor.
 - `cancel`: `x` asks `Are you sure you want to cancel build #N?`, and `y`
   aborts it. The toast reads `Build #N cancelled successfully`, Jenkins
   reports `ABORTED`, and My Runs gets the `ABORTED` row.
@@ -126,6 +127,30 @@ Steps:
     lists `Replayed #N`, and
     `$J db RUN "select build_id,status from runs where job_name like '%artifact-generator%'"`
     reaches `SUCCESS`.
+- **Replay edit (`JT_EDITOR`).**
+  - Create a disposable executable script in `${TMPDIR:-/tmp}` (e.g.
+    `EDIT_SCRIPT=$(mktemp "${TMPDIR:-/tmp}/jt-replay-edit.XXXXXX.sh")`) that
+    appends a harmless comment (`printf '\n// verify-replay-edit\n' >> "$1"`) or
+    injects an `echo 'verify-replay-edit'` line inside a `steps` block, `chmod +x`
+    it, and start the RUN with `JT_EDITOR="$EDIT_SCRIPT" $J up RUN`.
+  - Open `DevTeam/Backend/artifact-generator` → a completed build `#N` (wait for
+    `Started by:`), then run
+    `$J keys RUN r && $J crumb RUN 'mainScript.groovy' && $J wait RUN '[0-9]+ lines?'`.
+  - Snap `replay-edit-before`, run `$J keys RUN e && $J wait RUN 'edited'`, and
+    verify the top-right border displays `<M> lines  edited` and the source
+    shows the added line; snap `replay-edit-after`.
+  - Press `r` (`$J keys RUN r && $J crumb RUN 'Build triggered, polling started' 10`),
+    wait for the correlated replay build `<NEW>` to finish, and verify via
+    `$J jenkins RUN '/job/DevTeam/job/Backend/job/artifact-generator/<NEW>/replay/'`
+    (or `/consoleText` if an `echo` was inserted inside `steps`) that the
+    replayed build on Jenkins contains `verify-replay-edit`. Remove
+    `$EDIT_SCRIPT` after `down`.
+- **Narrow-terminal dialogs (`JT_COLS=60 JT_ROWS=20`).**
+  - Launch `JT_COLS=60 JT_ROWS=20 $J up RUN`. Open `Build Parameters` (`p` on a
+    completed build page of a parameterized job such as `deploy-service` or
+    `all-param-types`) and `Download artifacts` (`d` on `artifact-generator`),
+    and verify `j`/`k` scrolling, `first-last/total` readouts, and frame/line
+    clamping with zero horizontal overflow.
 - **Cancel.**
   - On long-running-scan, run
     `$J keys RUN C-b && $J wait RUN 'Are you sure you want to trigger' && $J keys RUN y && $J crumb RUN 'Build triggered' 10`.
@@ -154,6 +179,11 @@ ABORTED. Re-verified 2026-12-21 (`dist/verify/maint-main/`).
     `-jtv` produces `-tv`).
   - `enter` (`OpenPicker`) is matched unconditionally before `updateFocusedField`,
     so `enter` cannot insert newlines in multiline `text` fields.
+- **Large choice pickers auto-activate filtering:** On large choice pickers
+  (`filterable-service-matrix`, 40 choices), the choice picker opens with
+  `/ Filter choices...` already active (`startsFiltering=true`). Typing
+  characters filters immediately without pressing `/`, and pressing `/` inserts
+  a literal `/` into the filter box.
 - **Stale fixture:** older seeded `QA/all-param-types` jobs can have
   `REGION` with `choices: []`, causing Jenkins `500` on submit. This was
   still present in the local instance on 2026-11-08; the dialog showed

@@ -25,15 +25,6 @@ const (
 	emptyArtifactsText     = "No artifacts available"
 )
 
-var singleLineReplacer = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
-
-type rowMetrics struct {
-	outerW   int
-	innerW   int
-	padX     int
-	contentW int
-}
-
 // Dialog lets the user choose a subset of a build's artifacts to download.
 type Dialog struct {
 	artifacts []gojenkins.Artifact
@@ -42,7 +33,7 @@ type Dialog struct {
 	offset    int
 
 	width, height     int
-	layout            rowMetrics
+	layout            dialogshell.RowLayout
 	keymap            KeyMap
 	onDownload        func([]gojenkins.Artifact) tea.Cmd
 	selectionRequired bool
@@ -90,7 +81,7 @@ func (d *Dialog) View() string {
 
 	if len(d.artifacts) == 0 {
 		empty := dialogshell.Muted().Italic(true).Render(
-			dialogshell.WrapText(emptyArtifactsText, d.layout.contentW),
+			dialogshell.WrapText(emptyArtifactsText, d.layout.ContentW),
 		)
 		sections = append(sections, dialogshell.Section{Body: empty})
 	} else {
@@ -106,7 +97,7 @@ func (d *Dialog) View() string {
 	if d.selectionRequired {
 		warning := dialogshell.Surface().
 			Foreground(t.Warning).
-			Render(dialogshell.WrapText(selectionRequiredText, d.layout.contentW))
+			Render(dialogshell.WrapText(selectionRequiredText, d.layout.ContentW))
 		sections = append(sections, dialogshell.Section{
 			Body:   warning,
 			Pinned: true,
@@ -117,7 +108,7 @@ func (d *Dialog) View() string {
 		Title:        "Download artifacts",
 		Subtitle:     d.subtitle(t),
 		BottomRight:  bottomRight,
-		Width:        d.layout.outerW,
+		Width:        d.layout.OuterW,
 		WindowHeight: d.height,
 		FooterHints:  d.footerHints(),
 	}, sections...)
@@ -225,16 +216,7 @@ func (d *Dialog) selectedCount() int {
 func (d *Dialog) setSize(width, height int) {
 	d.width = width
 	d.height = height
-
-	outerW := dialogshell.ClampWidth(d.naturalOuterWidth(), width)
-	innerW := dialogshell.InnerWidth(outerW)
-	padX := dialogshell.EffectivePadX(innerW)
-	d.layout = rowMetrics{
-		outerW:   outerW,
-		innerW:   innerW,
-		padX:     padX,
-		contentW: max(1, innerW-padX*2),
-	}
+	d.layout = dialogshell.NewRowLayout(dialogshell.ClampWidth(d.naturalOuterWidth(), width))
 }
 
 func (d *Dialog) naturalOuterWidth() int {
@@ -243,7 +225,7 @@ func (d *Dialog) naturalOuterWidth() int {
 		maxContentW = w
 	}
 	for _, art := range d.artifacts {
-		w := pointerWidth + checkboxWidth + ansi.StringWidth(safeArtifactName(art.FileName))
+		w := pointerWidth + checkboxWidth + ansi.StringWidth(util.SanitizeSingleLine(art.FileName))
 		if w > maxContentW {
 			maxContentW = w
 		}
@@ -276,7 +258,7 @@ func (d *Dialog) renderRows(t *styles.Theme) (string, string) {
 	rows := make([]string, 0, end-start)
 	for i := start; i < end; i++ {
 		rows = append(rows, renderArtifactRow(
-			safeArtifactName(d.artifacts[i].FileName),
+			util.SanitizeSingleLine(d.artifacts[i].FileName),
 			d.selected[i],
 			i == d.cursor,
 			d.layout,
@@ -291,7 +273,7 @@ func (d *Dialog) renderRows(t *styles.Theme) (string, string) {
 	return strings.Join(rows, "\n"), bottomRight
 }
 
-func renderArtifactRow(name string, checked, active bool, m rowMetrics, t *styles.Theme) string {
+func renderArtifactRow(name string, checked, active bool, m dialogshell.RowLayout, t *styles.Theme) string {
 	rowBase := dialogshell.Surface()
 	pointer := rowBase.Render("  ")
 	nameStyle := rowBase.Foreground(t.FgBase)
@@ -313,21 +295,19 @@ func renderArtifactRow(name string, checked, active bool, m rowMetrics, t *style
 
 	var body string
 	switch {
-	case m.contentW > pointerWidth+checkboxWidth:
-		availW := m.contentW - pointerWidth - checkboxWidth
-		truncName := truncateMiddle(name, availW)
+	case m.ContentW > pointerWidth+checkboxWidth:
+		availW := m.ContentW - pointerWidth - checkboxWidth
+		truncName := util.TruncateMiddle(name, availW)
 		body = pointer + checkboxStyle.Render(rawCheckbox) + nameStyle.Render(truncName)
-	case m.contentW > checkboxWidth:
-		availW := m.contentW - checkboxWidth
-		truncName := truncateMiddle(name, availW)
+	case m.ContentW > checkboxWidth:
+		availW := m.ContentW - checkboxWidth
+		truncName := util.TruncateMiddle(name, availW)
 		body = checkboxStyle.Render(rawCheckbox) + nameStyle.Render(truncName)
 	default:
-		body = nameStyle.Render(ansi.Truncate(rawCheckbox+name, m.contentW, "…"))
+		body = nameStyle.Render(ansi.Truncate(rawCheckbox+name, m.ContentW, "…"))
 	}
 
-	left := rowBase.Render(strings.Repeat(" ", m.padX))
-	rightW := max(0, m.innerW-m.padX-ansi.StringWidth(body))
-	return left + body + rowBase.Render(strings.Repeat(" ", rightW))
+	return m.PadRow(body, rowBase)
 }
 
 func (d *Dialog) visibleRowCount() int {
@@ -339,7 +319,7 @@ func (d *Dialog) visibleRowCount() int {
 	}
 	reserved := 0
 	if d.selectionRequired {
-		warningLines := strings.Count(dialogshell.WrapText(selectionRequiredText, d.layout.contentW), "\n") + 1
+		warningLines := strings.Count(dialogshell.WrapText(selectionRequiredText, d.layout.ContentW), "\n") + 1
 		reserved = warningLines + 1 // warning rows + divider
 	}
 	budget := dialogshell.BodyHeightBudget(d.height, reserved, len(d.footerHints()) > 0)
@@ -370,28 +350,4 @@ func (d *Dialog) ensureCursorVisible() {
 		d.offset = d.cursor - rowCount + 1
 	}
 	d.offset = min(max(d.offset, 0), max(0, len(d.artifacts)-rowCount))
-}
-
-func safeArtifactName(name string) string {
-	return util.SanitizeDisplayText(singleLineReplacer.Replace(name))
-}
-
-func truncateMiddle(s string, maxWidth int) string {
-	if maxWidth <= 0 {
-		return ""
-	}
-	width := ansi.StringWidth(s)
-	if width <= maxWidth {
-		return s
-	}
-
-	const ellipsis = "…"
-	if maxWidth == 1 {
-		return ellipsis
-	}
-
-	rem := maxWidth - 1
-	headW := (rem + 1) / 2
-	tailW := rem - headW
-	return ansi.Truncate(s, headW, "") + ellipsis + ansi.Cut(s, width-tailW, width)
 }

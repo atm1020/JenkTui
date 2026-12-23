@@ -77,15 +77,15 @@ func TestNodeSelectorRendersInFramedDialogShell(t *testing.T) {
 func TestRenderNodeRowMiddleTruncatesLongNameAndSanitizesMultilineStages(t *testing.T) {
 	t.Run("long node name fits in two lines within width", func(t *testing.T) {
 		item := NewNodeItem("jenkins-agent-from-template-with-a-very-long-pod-suffix-lz8kq", []string{"Build", "Integration"})
-		m := rowMetrics{outerW: 20, innerW: 18, padX: 1, contentW: 16}
+		m := dialogshell.RowLayout{OuterW: 20, InnerW: 18, PadX: 1, ContentW: 16}
 		rendered := ansi.Strip(renderNodeRow(item, true, false, m, styles.GetTheme()))
 		if got := lipgloss.Height(rendered); got != 2 {
 			t.Fatalf("row height = %d, want 2:\n%q", got, rendered)
 		}
 		lines := strings.Split(rendered, "\n")
 		for i, line := range lines {
-			if got := ansi.StringWidth(line); got != m.innerW {
-				t.Fatalf("line %d width = %d, want %d: %q", i, got, m.innerW, line)
+			if got := ansi.StringWidth(line); got != m.InnerW {
+				t.Fatalf("line %d width = %d, want %d: %q", i, got, m.InnerW, line)
 			}
 		}
 		if !strings.Contains(lines[0], "…") || !strings.Contains(lines[0], "lz8kq") {
@@ -95,7 +95,7 @@ func TestRenderNodeRowMiddleTruncatesLongNameAndSanitizesMultilineStages(t *test
 
 	t.Run("multiline stage names sanitize into single stages line", func(t *testing.T) {
 		item := NewNodeItem("linux-1", []string{"Build\nline2\nline3"})
-		m := rowMetrics{outerW: 64, innerW: 62, padX: 2, contentW: 58}
+		m := dialogshell.RowLayout{OuterW: 64, InnerW: 62, PadX: 2, ContentW: 58}
 		rendered := ansi.Strip(renderNodeRow(item, false, false, m, styles.GetTheme()))
 		lines := strings.Split(rendered, "\n")
 		if len(lines) != 2 {

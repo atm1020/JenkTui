@@ -224,18 +224,8 @@ func renderFitted(fs styles.FooterStyles, totalW int, user, server, page, msg st
 	leftW := 0
 	if idBudget := maxLeftW - 2; idBudget >= minBadgeBudgetW {
 		if badge, bw := renderIdentityBadge(fs, user, server, idBudget); bw > 0 {
-			afterBadge := availBeforeHelp - bw
-			switch {
-			case afterBadge >= 3:
-				leftRendered = badge + fs.Divider.Render(footerDivider) + fs.Bar.Render(" ")
-				leftW = bw + 2
-			case afterBadge >= 1:
-				leftRendered = badge + fs.Divider.Render(footerDivider)
-				leftW = bw + 1
-			default:
-				leftRendered = badge
-				leftW = bw
-			}
+			leftRendered = badge + fs.Divider.Render(footerDivider) + fs.Bar.Render(" ")
+			leftW = bw + 2
 		}
 	}
 
@@ -261,12 +251,8 @@ func renderFitted(fs styles.FooterStyles, totalW int, user, server, page, msg st
 			}
 
 			toastBudget := min(pillFullW, maxToastW)
-			if toastBudget < minToastPillW {
-				if midW >= minToastPillW {
-					toastBudget = min(pillFullW, midW)
-				} else {
-					toastBudget = 0
-				}
+			if toastBudget < minToastPillW && midW >= minToastPillW {
+				toastBudget = min(pillFullW, midW)
 			}
 
 			if toastBudget >= minToastPillW {
@@ -357,76 +343,45 @@ func renderIdentityBadge(fs styles.FooterStyles, user, server string, maxW int) 
 		return "", 0
 	}
 
-	userIconW := ansi.StringWidth(styles.UserIcon)
-	serverIconW := ansi.StringWidth(styles.ConnectedServerIcon)
-	sepW := ansi.StringWidth(badgeSepText)
 	pad := fs.Badge.Render(" ")
-
 	innerMax := maxW - 2
 	unlimited := maxW <= 0
 	if !unlimited && innerMax <= 0 {
 		return "", 0
 	}
 
-	if user != "" {
-		userW := ansi.StringWidth(user)
-		if server != "" {
-			serverW := ansi.StringWidth(server)
-			fullW := userIconW + userW + sepW + serverW
-			if unlimited || fullW <= innerMax {
-				rendered := pad +
-					fs.BadgeIcon.Render(styles.UserIcon) +
-					fs.BadgeUser.Render(user) +
-					fs.BadgeSep.Render(badgeSepText) +
-					fs.Badge.Render(server) +
-					pad
-				return rendered, fullW + 2
-			}
-		}
-
-		userOnlyW := userIconW + userW
-		if unlimited || userOnlyW <= innerMax {
+	if user != "" && server != "" {
+		userIconW := ansi.StringWidth(styles.UserIcon)
+		fullW := userIconW + ansi.StringWidth(user) + ansi.StringWidth(badgeSepText) + ansi.StringWidth(server)
+		if unlimited || fullW <= innerMax {
 			rendered := pad +
 				fs.BadgeIcon.Render(styles.UserIcon) +
 				fs.BadgeUser.Render(user) +
+				fs.BadgeSep.Render(badgeSepText) +
+				fs.Badge.Render(server) +
 				pad
-			return rendered, userOnlyW + 2
+			return rendered, fullW + 2
 		}
-
-		if innerMax >= userIconW+2 {
-			u := fitWidth(user, innerMax-userIconW)
-			if uw := ansi.StringWidth(u); uw > 0 {
-				rendered := pad +
-					fs.BadgeIcon.Render(styles.UserIcon) +
-					fs.BadgeUser.Render(u) +
-					pad
-				return rendered, userIconW + uw + 2
-			}
-		}
-		return "", 0
 	}
 
-	// Server-only identity when username is absent.
-	serverW := ansi.StringWidth(server)
-	srvOnlyW := serverIconW + serverW
-	if unlimited || srvOnlyW <= innerMax {
-		rendered := pad +
-			fs.BadgeIcon.Render(styles.ConnectedServerIcon) +
-			fs.BadgeUser.Render(server) +
-			pad
-		return rendered, srvOnlyW + 2
+	icon, label := styles.ConnectedServerIcon, server
+	if user != "" {
+		icon, label = styles.UserIcon, user
 	}
-	if innerMax >= serverIconW+2 {
-		s := fitWidth(server, innerMax-serverIconW)
-		if sw := ansi.StringWidth(s); sw > 0 {
-			rendered := pad +
-				fs.BadgeIcon.Render(styles.ConnectedServerIcon) +
-				fs.BadgeUser.Render(s) +
-				pad
-			return rendered, serverIconW + sw + 2
+	iconW := ansi.StringWidth(icon)
+	labelW := ansi.StringWidth(label)
+	if !unlimited && iconW+labelW > innerMax {
+		if innerMax < iconW+2 {
+			return "", 0
+		}
+		label = fitWidth(label, innerMax-iconW)
+		labelW = ansi.StringWidth(label)
+		if labelW == 0 {
+			return "", 0
 		}
 	}
-	return "", 0
+	rendered := pad + fs.BadgeIcon.Render(icon) + fs.BadgeUser.Render(label) + pad
+	return rendered, iconW + labelW + 2
 }
 
 func renderRoute(fs styles.FooterStyles, route string) (string, int) {
@@ -464,29 +419,32 @@ func truncateBreadcrumb(route string, maxW int) string {
 		return route
 	}
 
-	if sep := detectPathSeparator(route); sep != "" {
-		parts := strings.Split(route, sep)
-		last := parts[len(parts)-1]
-		if last != "" {
-			prefix := ellipsis + sep
-			candidate := last
-			if ansi.StringWidth(prefix+candidate) <= maxW {
-				for i := len(parts) - 2; i >= 0; i-- {
-					next := parts[i] + sep + candidate
-					if ansi.StringWidth(prefix+next) > maxW {
-						break
-					}
-					candidate = next
-				}
-				return prefix + candidate
-			}
-			if ansi.StringWidth(ellipsis+last) <= maxW {
-				return ellipsis + last
-			}
-			return fitWidth(last, maxW)
-		}
+	sep := detectPathSeparator(route)
+	if sep == "" {
+		return fitWidth(route, maxW)
 	}
-	return fitWidth(route, maxW)
+	parts := strings.Split(route, sep)
+	last := parts[len(parts)-1]
+	if last == "" {
+		return fitWidth(route, maxW)
+	}
+
+	prefix := ellipsis + sep
+	candidate := last
+	if ansi.StringWidth(prefix+candidate) <= maxW {
+		for i := len(parts) - 2; i >= 0; i-- {
+			next := parts[i] + sep + candidate
+			if ansi.StringWidth(prefix+next) > maxW {
+				break
+			}
+			candidate = next
+		}
+		return prefix + candidate
+	}
+	if ansi.StringWidth(ellipsis+last) <= maxW {
+		return ellipsis + last
+	}
+	return fitWidth(last, maxW)
 }
 
 func fitWidth(s string, maxW int) string {

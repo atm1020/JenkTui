@@ -3,6 +3,7 @@ package themeselector
 import (
 	"strings"
 
+	"github.com/atm1020/jenktui/src/ui/dialogshell"
 	"github.com/atm1020/jenktui/src/ui/styles"
 
 	"github.com/charmbracelet/x/ansi"
@@ -17,13 +18,6 @@ const (
 	currentGlyph   = "●"
 	availableGlyph = "○"
 )
-
-type rowMetrics struct {
-	outerW   int
-	innerW   int
-	padX     int
-	contentW int
-}
 
 // ThemeItem represents one selectable entry in the theme catalog.
 type ThemeItem struct {
@@ -40,7 +34,7 @@ func NewThemeItem(themeType styles.ThemeType, isCurrent bool) ThemeItem {
 	}
 }
 
-func renderThemeRow(item ThemeItem, selected bool, m rowMetrics, t *styles.Theme) string {
+func renderThemeRow(item ThemeItem, selected bool, m dialogshell.RowLayout, t *styles.Theme) string {
 	rowBase := t.S().Base
 	nameStyle := rowBase.Foreground(t.FgBase)
 	pointer := rowBase.Render("  ")
@@ -58,20 +52,14 @@ func renderThemeRow(item ThemeItem, selected bool, m rowMetrics, t *styles.Theme
 	}
 	currentStyle := rowBase.Foreground(t.Success)
 
-	pad := func(body string) string {
-		left := rowBase.Render(strings.Repeat(" ", m.padX))
-		rightW := max(0, m.innerW-m.padX-ansi.StringWidth(body))
-		return left + body + rowBase.Render(strings.Repeat(" ", rightW))
-	}
-
-	if m.contentW <= pointerWidth+markerWidth {
-		truncName := ansi.Truncate(item.name, m.contentW, "…")
-		trail := max(0, m.contentW-ansi.StringWidth(truncName))
-		return pad(nameStyle.Render(truncName) + rowBase.Render(strings.Repeat(" ", trail)))
+	if m.ContentW <= pointerWidth+markerWidth {
+		truncName := ansi.Truncate(item.name, m.ContentW, "…")
+		trail := max(0, m.ContentW-ansi.StringWidth(truncName))
+		return m.PadRow(nameStyle.Render(truncName)+rowBase.Render(strings.Repeat(" ", trail)), rowBase)
 	}
 
 	prefix := pointer + markerStyle.Render(glyph+" ")
-	availW := m.contentW - pointerWidth - markerWidth
+	availW := m.ContentW - pointerWidth - markerWidth
 
 	tagW := ansi.StringWidth(currentLabel)
 	showTag := item.isCurrent && availW >= minNameForTag+currentTagGap+tagW
@@ -84,8 +72,8 @@ func renderThemeRow(item ThemeItem, selected bool, m rowMetrics, t *styles.Theme
 	nameW := ansi.StringWidth(truncName)
 	if showTag {
 		gap := max(currentTagGap, availW-nameW-tagW)
-		return pad(prefix + nameStyle.Render(truncName) + rowBase.Render(strings.Repeat(" ", gap)) + currentStyle.Render(currentLabel))
+		return m.PadRow(prefix+nameStyle.Render(truncName)+rowBase.Render(strings.Repeat(" ", gap))+currentStyle.Render(currentLabel), rowBase)
 	}
 	trail := max(0, availW-nameW)
-	return pad(prefix + nameStyle.Render(truncName) + rowBase.Render(strings.Repeat(" ", trail)))
+	return m.PadRow(prefix+nameStyle.Render(truncName)+rowBase.Render(strings.Repeat(" ", trail)), rowBase)
 }

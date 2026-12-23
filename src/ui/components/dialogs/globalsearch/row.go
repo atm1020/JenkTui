@@ -38,7 +38,7 @@ type rowMetadata struct {
 }
 
 // renderResultRow renders one 2-line result entry spanning exactly width cells
-// on the opaque dialog surface (or SelectedBackground when selected).
+// on the dialog surface (or SelectedBackground when selected).
 func renderResultRow(item resultItem, width int, selected bool) string {
 	if width <= 0 {
 		return ""
@@ -133,8 +133,7 @@ func renderResultRow(item resultItem, width int, selected bool) string {
 		}
 	}
 
-	crumbMaxW := max(0, width-prefixW-rightPadW)
-	crumb := truncateLeft(meta.breadcrumb, crumbMaxW, "…")
+	crumb := truncateLeft(meta.breadcrumb, bodyW, "…")
 	crumbW := ansi.StringWidth(crumb)
 	trail2W := max(0, width-prefixW-crumbW)
 

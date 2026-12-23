@@ -239,24 +239,8 @@ func (c *ConfirmDialog) handleKeyPress(msg tea.KeyPressMsg) tea.Cmd {
 
 func (c *ConfirmDialog) handleScrollKey(msg tea.KeyPressMsg) {
 	maxOff := c.maxScrollOffset()
-	if maxOff <= 0 {
-		return
-	}
 	page := max(1, c.questionBudget(len(c.footerHints(false)) > 0))
-	switch msg.String() {
-	case "down", "j":
-		c.scrollOffset = min(maxOff, c.scrollOffset+1)
-	case "up", "k":
-		c.scrollOffset = max(0, c.scrollOffset-1)
-	case "pgdown":
-		c.scrollOffset = min(maxOff, c.scrollOffset+page)
-	case "pgup":
-		c.scrollOffset = max(0, c.scrollOffset-page)
-	case "home", "g":
-		c.scrollOffset = 0
-	case "end", "G":
-		c.scrollOffset = maxOff
-	}
+	c.scrollOffset = dialogshell.ApplyScrollKey(c.scrollOffset, maxOff, page, msg.String())
 }
 
 func (c *ConfirmDialog) submit(confirm bool) tea.Cmd {

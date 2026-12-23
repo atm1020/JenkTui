@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -26,6 +27,7 @@ func isolate(t *testing.T) string {
 	t.Setenv("JT_EVIDENCE_ROOT", filepath.Join(root, "evidence"))
 	t.Setenv("JT_JENKINS_URL", "")
 	t.Setenv("JT_CONFIG_JSON", "")
+	t.Setenv("JT_EDITOR", "")
 	t.Setenv("JT_COLS", "")
 	return root
 }
@@ -292,5 +294,73 @@ func TestDownWithoutInstanceIsSafe(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "evidence", "never-started", "transcript.log")); err != nil {
 		t.Error("down should leave a transcript")
+	}
+}
+
+func TestLoadConfigEditorAndAppCommand(t *testing.T) {
+	isolate(t)
+	cfg, err := loadConfig(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.editor != "" {
+		t.Errorf("default cfg.editor = %q, want empty", cfg.editor)
+	}
+	in := newInstance(cfg, "demo", nil, nil)
+	for _, arg := range in.appCommand() {
+		if strings.HasPrefix(arg, "EDITOR=") {
+			t.Errorf("appCommand unexpectedly sets %q when JT_EDITOR is unset", arg)
+		}
+	}
+
+	t.Setenv("JT_EDITOR", "/tmp/fake-editor.sh")
+	cfg, err = loadConfig(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.editor != "/tmp/fake-editor.sh" {
+		t.Errorf("cfg.editor = %q, want %q", cfg.editor, "/tmp/fake-editor.sh")
+	}
+	in = newInstance(cfg, "demo", nil, nil)
+	cmd := in.appCommand()
+	if !slices.Contains(cmd, "EDITOR=/tmp/fake-editor.sh") {
+		t.Errorf("appCommand = %v, want EDITOR=/tmp/fake-editor.sh", cmd)
+	}
+	if cmd[len(cmd)-1] != in.bin {
+		t.Errorf("appCommand last arg = %q, want binary %q", cmd[len(cmd)-1], in.bin)
+	}
+}
+
+func TestHasRouterBug(t *testing.T) {
+	tests := []struct {
+		name string
+		log  string
+		want bool
+	}{
+		{
+			name: "empty",
+			log:  "",
+			want: false,
+		},
+		{
+			name: "benign router evictions",
+			log: "2026/01/01 00:00:00 INFO Starting JenkTui\n" +
+				"2026/01/01 00:00:05 ERRO evicting oldest history entry id=job:a\n",
+			want: false,
+		},
+		{
+			name: "router bug",
+			log: "2026/01/01 00:00:00 INFO Starting JenkTui\n" +
+				"2026/01/01 00:00:05 ERRO evicting oldest history entry id=job:a\n" +
+				"2026/01/01 00:00:06 ERRO router bug: evicting the current view from history evicted=job:b\n",
+			want: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := hasRouterBug([]byte(tt.log)); got != tt.want {
+				t.Errorf("hasRouterBug() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

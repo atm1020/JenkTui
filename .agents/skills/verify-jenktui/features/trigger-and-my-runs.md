@@ -54,9 +54,11 @@ replay, or delete them.
   `Build #<id> has already finished` on terminal rows; confirms on active rows),
   `o`/`O` open build/job in browser, `d` deletes the row immediately from
   `runs.db` (no confirm dialog or toast), `/` opens the framed inline `filter`
-  panel (`tab next · enter apply · esc cancel`) for Name/Build/Status, `s`/`S`
-  sort, `t` opens the filter panel focused on Status (`j`/`k`/`Up`/`Down`
-  select), and `R` resets filter/sort.
+  panel (`tab next · enter apply · esc cancel`) for Name/Build/Status, `s`
+  cycles the sort field (`Date` → `Duration` → `Status`) and `S` toggles sort
+  direction (`↓` ↔ `↑`, e.g. `Order: Duration ↓` → `Order: Duration ↑`), `t`
+  opens the filter panel focused on Status (`j`/`k`/`Up`/`Down` select), and
+  `R` resets filter/sort.
 
 ## How to get to it (user POV)
 
@@ -166,6 +168,13 @@ Steps:
   - On the job page, run `$J keys RUN C-b && $J wait RUN 'Are you sure' && $J keys RUN n`.
   - Expect `$J crumb RUN 'Build trigger aborted'`; Jenkins
     `lastBuild.number` and the trigger-intent count remain unchanged.
+- **My Runs sort toggle (`myruns-actions`).**
+  - On My Runs with at least one row (`$J wait RUN '#[0-9]+'`), cycle the sort
+    field to Duration with `$J keys RUN s && $J wait RUN 'Order: Duration ↓'`
+    and snap `myruns-sort-desc`.
+  - Toggle sort direction with `$J keys RUN S` and wait for the updated screen
+    (`$J wait RUN 'Order: Duration ↑'`), then snap `myruns-sort-asc`. Reset
+    with `$J keys RUN R && $J wait RUN 'Order: Date ↓'` if continuing.
 
 ## Gotchas
 

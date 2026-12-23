@@ -29,7 +29,7 @@ type Dialog struct {
 	wWidth       int
 	wHeight      int
 	keyMap       NodeSelectorKeyMap
-	layout       rowMetrics
+	layout       dialogshell.RowLayout
 	itemLimit    int
 	compactRows  bool
 }
@@ -69,7 +69,7 @@ func (m *Dialog) View() string {
 		Title:        "Select node to copy",
 		Subtitle:     nodeCountLabel(len(m.nodes)),
 		BottomRight:  bottomRight,
-		Width:        m.layout.outerW,
+		Width:        m.layout.OuterW,
 		WindowHeight: m.wHeight,
 		FooterHints:  dialogshell.HintsFromBindings(m.keyMap.ShortHelp()),
 	}, dialogshell.Section{
@@ -97,16 +97,7 @@ func (m *Dialog) KeyMap() help.KeyMap {
 
 func (m *Dialog) resize(width, height int) {
 	m.wWidth, m.wHeight = width, height
-
-	outerW := dialogshell.ClampWidth(m.naturalOuterWidth(), width)
-	innerW := dialogshell.InnerWidth(outerW)
-	padX := dialogshell.EffectivePadX(innerW)
-	m.layout = rowMetrics{
-		outerW:   outerW,
-		innerW:   innerW,
-		padX:     padX,
-		contentW: max(1, innerW-padX*2),
-	}
+	m.layout = dialogshell.NewRowLayout(dialogshell.ClampWidth(m.naturalOuterWidth(), width))
 
 	if height <= 0 {
 		m.compactRows = false
@@ -135,30 +126,14 @@ func (m *Dialog) naturalOuterWidth() int {
 }
 
 func (m *Dialog) clampScroll() {
-	if len(m.nodes) == 0 {
-		m.cursor = 0
-		m.scrollOffset = 0
-		return
-	}
-	m.cursor = min(max(0, m.cursor), len(m.nodes)-1)
-	if m.itemLimit <= 0 {
-		m.itemLimit = 1
-	}
-	if m.cursor < m.scrollOffset {
-		m.scrollOffset = m.cursor
-	}
-	if m.cursor >= m.scrollOffset+m.itemLimit {
-		m.scrollOffset = m.cursor - m.itemLimit + 1
-	}
-	maxOffset := max(0, len(m.nodes)-m.itemLimit)
-	m.scrollOffset = min(max(0, m.scrollOffset), maxOffset)
+	m.cursor, m.scrollOffset = dialogshell.ClampScroll(m.cursor, m.scrollOffset, len(m.nodes), m.itemLimit)
 }
 
 func (m *Dialog) rows() (string, string) {
 	t := styles.GetTheme()
 	if len(m.nodes) == 0 {
-		pad := strings.Repeat(" ", m.layout.padX)
-		empty := ansi.Truncate("No nodes available", m.layout.contentW, "…")
+		pad := strings.Repeat(" ", m.layout.PadX)
+		empty := ansi.Truncate("No nodes available", m.layout.ContentW, "…")
 		return pad + t.S().Base.Foreground(t.SubtleText).Render(empty), ""
 	}
 
@@ -219,7 +194,7 @@ func CopyNotification(name string) util.FooterNotiMsg {
 		}
 	}
 	return util.FooterNotiMsg{
-		Message: fmt.Sprintf("Copied node: %s", truncateMiddle(safe, maxCopiedNodeNotiWidth)),
+		Message: fmt.Sprintf("Copied node: %s", util.TruncateMiddle(safe, maxCopiedNodeNotiWidth)),
 		Type:    util.NotiSuccess,
 	}
 }
