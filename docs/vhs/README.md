@@ -30,6 +30,17 @@ The job-page waits use the `[1] builds` pane and its selected row (`▸ … #123
 not the old boxed build-number layout. Keep these selectors aligned with the UI
 when changing the design; a full `task demo` run checks every scripted wait.
 
-> **Note:** The scripted tour triggers one `mobile-app` build and replays that
-> same run (which may still be running) on the configured Jenkins controller.
+The tour uses the seeded `complex-parallel-pipeline` job (5 parallel waves, 25
+branches). If your local Jenkins predates that fixture, or its recent builds are
+all failures from earlier renders, seed just that job and let its builds finish:
+
+```bash
+go run ./dev/seed -only complex-parallel-pipeline jobs
+```
+
+Jenkins takes its built-in node offline when less than 1 GiB of disk is free. The
+triggered build then stays `queued` and the tape times out.
+
+> **Note:** The scripted tour triggers one `complex-parallel-pipeline` build with
+> `SCENARIO=fail-parallel`, so it fails on purpose, then opens that failed run.
 > Use the disposable local controller rather than a production server.

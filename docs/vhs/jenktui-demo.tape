@@ -7,8 +7,8 @@
 #   - Use JenkTui's default keybindings.
 #   - Do not trigger other jobs concurrently during the recording.
 #
-# Existing My Runs history is OK: replay the run created by this recording,
-# not a second row that may not exist. Log waits support full/medium headers.
+# The tape triggers one failing build of `complex-parallel-pipeline` (~30s) and
+# opens it from the top row of the job-scoped My Runs view.
 #
 # Render from the repository root with `task demo`.
 
@@ -41,96 +41,107 @@ Sleep 500ms
 Show
 Sleep 1s
 
-# Find the seeded mobile pipeline and open its job page.
+# Find the seeded parallel release pipeline and open its job page: build list,
+# insights, and the stage timeline with its nested parallel branches.
 Ctrl+P
 Wait+Screen /Global Search/
 Ctrl+R
 Wait+Screen /Global Search/
-Type@50ms "mobile-app"
+Type@50ms "complex-parallel"
 Enter
-Wait+Screen /‣ .*mobile-app/
+Wait+Screen /‣ .*complex-parallel-pipeline/
+Sleep 500ms
 Enter
 Wait+Screen /\[1\] builds/
 Wait+Screen /▸ .*#[0-9]+/
-Sleep 700ms
+Wait+Screen /Go Lint/
+Sleep 2s
 
-# Trigger mobile-app, then show its live row in the job-scoped My Runs view.
-# Open that row rather than relying on the job page's selected build.
+# Preview other builds; the timeline and insights follow the selection.
+Type "j"
+Sleep 1s
+Type "j"
+Sleep 1s
+
+# Trigger a run that fails in one parallel branch, chosen in the picker.
 Ctrl+B
-Wait+Screen /Are you sure you want to trigger/
-Sleep 300ms
-Type "y"
+Wait+Screen /╭─ Build complex/
+Sleep 1s
+Enter
+Wait+Screen /fail-late/
+Sleep 500ms
+Type "j"
+Sleep 500ms
+Enter
+Wait+Screen /▾ fail-parallel/
+Sleep 500ms
+
+# A short BUILD_NAME keeps Status: visible; the fixture's default name is long.
+Tab 3
+Type@50ms "release-2.14"
+Wait+Screen /> release-2.14/
+Sleep 700ms
+Ctrl+S
 Wait+Screen /Build triggered/
+Wait+Screen /[0-9]+ running/
+
+# The selection stays on the previous build, so jump to the new live row.
+Type "g"
+Wait+Screen /\[2\] stages .*running/
 Sleep 3s
-Type "m"
-Wait+Screen /My Runs/
-Wait+Screen /In progress/
-Sleep 1500ms
+
+# Open the live build, then zoom the stages while parallel branches progress.
 Enter
 Wait+Screen /Status: In progress/
-Sleep 2500ms
+Wait+Screen /LIVE/
+Sleep 2s
+Type "1"
+# Stage data refreshes on the poll interval; zoom once the next wave has begun.
+Wait+Screen /API Server/
+Type "z"
+Wait+Screen /zoomed/
+Sleep 7s
 
-# Return to My Runs and replay this recording's run. Jenkins exposes the
-# replay script even while it is running; no older completed row is needed.
+# Cut the remaining build time out of the recording.
+Hide
+Wait+Screen@90s /\[1\] stages .*failed/
+Type "z"
+Sleep 500ms
 Type "m"
 Wait+Screen /My Runs/
-Wait+Screen /In progress/
-Sleep 1500ms
-Type "r"
-Wait+Screen /pipeline/
-Sleep 700ms
-Type "r"
-Wait+Screen /Build triggered/
-Wait+Screen /\[1\] builds/
-Wait+Screen /▸ .*#[0-9]+/
+Wait+Screen@60s /▸ .*Failed/
+Show
 Sleep 1500ms
 
-# Find the seeded large-log pipeline.
-Ctrl+P
-Wait+Screen /Global Search/
-Ctrl+R
-Wait+Screen /Global Search/
-Type@50ms "log-heavy-job"
+# Opening the failed run focuses the failed branch and its log.
 Enter
-Wait+Screen /‣ .*log-heavy-job/
-Enter
-Wait+Screen /\[1\] builds/
-Wait+Screen /▸ .*#[0-9]+/
-Sleep 700ms
+Wait+Screen /Status: Failed/
+Wait+Screen /Stage: Integration: Postgres/
+Sleep 2500ms
 
-# Open its console log, jump to the end and back to the beginning,
-# then search, move through three matches, and jump back to the top.
-# Medium-width layouts omit Loaded: and Scroll:, but retain Line: and percent.
-Type "L"
-Wait+Screen /log-heavy-job.*console/
-Wait+Screen /Line: 1([ \/]).*\| (Scroll: )?0%/
-Sleep 700ms
-Type "G"
-Wait+Screen /\| (Scroll: )?100%/
-Sleep 700ms
-Type@70ms "gg"
-Wait+Screen /Line: 1([ \/]).*\| (Scroll: )?0%/
-Sleep 700ms
-
-# Page down three times and back up three times using the default { / } bindings.
-Type@50ms "{{{"
-Sleep 300ms
-Type@50ms "}}}"
-Wait+Screen /Line: 1([ \/]).*\| (Scroll: )?0%/
+# Zoom the log and search for the failing tests.
+Type "3"
+Type "z"
+Wait+Screen /zoomed/
 Sleep 500ms
-
 Type "/"
-Type@50ms "Processing batch"
-Sleep 500ms
-Enter
-Wait+Screen /1\/500/
-Sleep 700ms
-Type@30ms "nnn"
-Wait+Screen /4\/500/
+Type@50ms "FAIL Test"
 Sleep 300ms
-Type@70ms "gg"
-Wait+Screen /Line: 1([ \/]).*\| (Scroll: )?0%/
-Sleep 700ms
+Enter
+Wait+Screen /Matches: [0-9]+\//
+Sleep 1s
+Type@400ms "nn"
+Sleep 1s
+Type "z"
+Sleep 300ms
+Type "1"
+Sleep 300ms
+
+# Show the replay script page without starting another build.
+Type "r"
+Wait+Screen /mainScript\.groovy/
+Wait+Screen /pipeline/
+Sleep 2s
 
 # Exit without exposing the shell prompt in the recording.
 Hide
