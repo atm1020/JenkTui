@@ -185,7 +185,7 @@ func (d *ParamsDialog) measureColumns() (maxNameW, maxValW int) {
 		if w := ansi.StringWidth(util.SanitizeSingleLine(p.Name)); w > maxNameW {
 			maxNameW = w
 		}
-		for _, line := range strings.Split(safeParamValue(p.Value), "\n") {
+		for line := range strings.SplitSeq(safeParamValue(p.Value), "\n") {
 			if w := ansi.StringWidth(line); w > maxValW {
 				maxValW = w
 			}

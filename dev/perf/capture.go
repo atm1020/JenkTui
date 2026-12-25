@@ -212,7 +212,7 @@ func (a *app) prepareSide(ctx context.Context, wt *worktrees, s *side) error {
 	if err != nil {
 		return fmt.Errorf("listing tests in %s: %w", bin, err)
 	}
-	for _, name := range strings.Fields(string(listed)) {
+	for name := range strings.FieldsSeq(string(listed)) {
 		switch {
 		case name == p.profileTest:
 			s.hasProfile = true

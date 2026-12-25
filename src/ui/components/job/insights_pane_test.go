@@ -71,16 +71,16 @@ func TestComputeJobInsightsMetricsAndStageAnalytics(t *testing.T) {
 							Name: "BRANCH",
 							Type: "StringParameterDefinition",
 							DefaultParameterValue: struct {
-								Name  string      `json:"name"`
-								Value interface{} `json:"value"`
+								Name  string `json:"name"`
+								Value any    `json:"value"`
 							}{Name: "BRANCH", Value: "main"},
 						},
 						{
 							Name: "API_TOKEN",
 							Type: "PasswordParameterDefinition",
 							DefaultParameterValue: struct {
-								Name  string      `json:"name"`
-								Value interface{} `json:"value"`
+								Name  string `json:"name"`
+								Value any    `json:"value"`
 							}{Name: "API_TOKEN", Value: "super-secret-value"},
 						},
 						{

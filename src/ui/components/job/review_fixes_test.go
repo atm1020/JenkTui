@@ -309,8 +309,8 @@ func TestRunParamsScopedByRequestIDAndFallbackOnBulkErrorAndRetryTransient(t *te
 				ParameterDefinitions: []gojenkins.ParameterDefinition{{
 					Name: "ENV", Type: "StringParameterDefinition",
 					DefaultParameterValue: struct {
-						Name  string      `json:"name"`
-						Value interface{} `json:"value"`
+						Name  string `json:"name"`
+						Value any    `json:"value"`
 					}{Name: "ENV", Value: "staging"},
 				}},
 			}},
@@ -448,15 +448,15 @@ func TestInsightsAnalyticsParamDiffSanitizationAndBudget(t *testing.T) {
 				{
 					Name: "NOTES", Type: "TextParameterDefinition",
 					DefaultParameterValue: struct {
-						Name  string      `json:"name"`
-						Value interface{} `json:"value"`
+						Name  string `json:"name"`
+						Value any    `json:"value"`
 					}{Name: "NOTES", Value: "a\nb"},
 				},
 				{
 					Name: "TAG", Type: "StringParameterDefinition",
 					DefaultParameterValue: struct {
-						Name  string      `json:"name"`
-						Value interface{} `json:"value"`
+						Name  string `json:"name"`
+						Value any    `json:"value"`
 					}{Name: "TAG", Value: "v1"},
 				},
 			},

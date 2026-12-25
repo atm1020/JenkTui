@@ -31,7 +31,7 @@ func newTestDialog(nodes []NodeItem, width, height int) *Dialog {
 }
 
 func findLineContaining(s, substr string) string {
-	for _, line := range strings.Split(s, "\n") {
+	for line := range strings.SplitSeq(s, "\n") {
 		if strings.Contains(line, substr) {
 			return line
 		}
@@ -243,7 +243,7 @@ func TestNodeSelectorKeepsTransparentCanvasExceptSelectedNode(t *testing.T) {
 
 	d := newTestDialog(testNodes(), 100, 30)
 	bgLines := 0
-	for _, line := range strings.Split(d.View(), "\n") {
+	for line := range strings.SplitSeq(d.View(), "\n") {
 		if strings.Contains(line, "[48;") || strings.Contains(line, ";48;") {
 			bgLines++
 		}

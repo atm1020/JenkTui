@@ -241,7 +241,7 @@ func TestDialogKeepsTransparentCanvasExceptCursorRow(t *testing.T) {
 
 	d := New(testArtifacts("one.zip", "two.zip", "three.zip"), 100, 24, nil, testKeyMapConfig())
 	bgLines := 0
-	for _, line := range strings.Split(d.View(), "\n") {
+	for line := range strings.SplitSeq(d.View(), "\n") {
 		if strings.Contains(line, "[48;") || strings.Contains(line, ";48;") {
 			bgLines++
 		}
@@ -253,7 +253,7 @@ func TestDialogKeepsTransparentCanvasExceptCursorRow(t *testing.T) {
 	// Trigger warning banner and verify transparency still holds.
 	_, _ = d.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	bgLines = 0
-	for _, line := range strings.Split(d.View(), "\n") {
+	for line := range strings.SplitSeq(d.View(), "\n") {
 		if strings.Contains(line, "[48;") || strings.Contains(line, ";48;") {
 			bgLines++
 		}

@@ -149,7 +149,7 @@ func (f *choiceField) SetValue(value string) {
 	wanted := map[string]bool{value: true}
 	if f.multiple {
 		wanted = make(map[string]bool)
-		for _, item := range strings.Split(value, ",") {
+		for item := range strings.SplitSeq(value, ",") {
 			wanted[item] = true
 		}
 	}

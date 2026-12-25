@@ -2,6 +2,7 @@ package confirm
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -21,7 +22,7 @@ var ansi = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 // share that one line.
 func buttonRowGaps(t *testing.T, view string) (left, right int) {
 	t.Helper()
-	for _, line := range strings.Split(ansi.ReplaceAllString(view, ""), "\n") {
+	for line := range strings.SplitSeq(ansi.ReplaceAllString(view, ""), "\n") {
 		if !strings.Contains(line, "Yes") {
 			continue
 		}
@@ -260,7 +261,7 @@ func TestConfirmDialogKeepsTransparentCanvasExceptButtons(t *testing.T) {
 	dialog.SetWindowWidth(120)
 
 	bgLines := 0
-	for _, line := range strings.Split(dialog.View(), "\n") {
+	for line := range strings.SplitSeq(dialog.View(), "\n") {
 		if strings.Contains(line, "[48;") || strings.Contains(line, ";48;") {
 			bgLines++
 			plain := ansi.ReplaceAllString(line, "")
@@ -301,10 +302,8 @@ func batchContains[T any](cmd tea.Cmd) bool {
 		return true
 	}
 	if batch, ok := msg.(tea.BatchMsg); ok {
-		for _, sub := range batch {
-			if batchContains[T](sub) {
-				return true
-			}
+		if slices.ContainsFunc(batch, batchContains[T]) {
+			return true
 		}
 	}
 	return false

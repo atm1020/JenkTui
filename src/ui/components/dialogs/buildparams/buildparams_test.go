@@ -1067,7 +1067,7 @@ func TestBuildParamsFormAndPickerKeepTransparentCanvas(t *testing.T) {
 	field := d.params[3].field.(*choiceField)
 	picker := newChoicePicker(3, "ENV", field, 56, 16, false, d.keymap)
 	bgLines := 0
-	for _, line := range strings.Split(picker.View(), "\n") {
+	for line := range strings.SplitSeq(picker.View(), "\n") {
 		if strings.Contains(line, "[48;") || strings.Contains(line, ";48;") {
 			bgLines++
 		}

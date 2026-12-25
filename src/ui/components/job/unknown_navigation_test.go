@@ -94,7 +94,7 @@ func TestUnknownContainerRedirectReplacesHistory(t *testing.T) {
 			if view := app.View().Content; !strings.Contains(view, "0 items") {
 				t.Fatalf("did not redirect:\n%s", view)
 			}
-			for i := 0; i < 3; i++ {
+			for i := range 3 {
 				_, cmd := app.Update(router.BackMsg{})
 				deliverNavigation(t, app, cmd)
 				if view := app.View().Content; !strings.Contains(view, "Server") || strings.Contains(view, "0 items") || strings.Contains(view, "Loading job") {
@@ -103,7 +103,7 @@ func TestUnknownContainerRedirectReplacesHistory(t *testing.T) {
 			}
 			// Execute Forward's Init, not only its first frame: a throwaway loading
 			// page must not reappear or re-classify on either trip through history.
-			for i := 0; i < 2; i++ {
+			for i := range 2 {
 				before := requests.Load()
 				_, cmd := app.Update(router.ForwardMsg{})
 				deliverNavigation(t, app, cmd)

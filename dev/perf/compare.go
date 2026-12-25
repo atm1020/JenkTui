@@ -88,7 +88,7 @@ func (a *app) benchstat(ctx context.Context, before, after *Summary) (out, note 
 		return "", fmt.Sprintf("benchstat failed: %v: %s", err, raw)
 	}
 	var kept []string
-	for _, line := range strings.Split(strings.TrimRight(string(raw), "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.TrimRight(string(raw), "\n"), "\n") {
 		if !strings.HasPrefix(line, "goos:") && !strings.HasPrefix(line, "goarch:") &&
 			!strings.HasPrefix(line, "pkg:") && !strings.HasPrefix(line, "cpu:") {
 			kept = append(kept, line)

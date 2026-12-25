@@ -44,7 +44,7 @@ func TestPaneRenderHeaderMatchesJobAndBuildContract(t *testing.T) {
 		Active:     true,
 	}))
 
-	firstLine := strings.Split(rendered, "\n")[0]
+	firstLine, _, _ := strings.Cut(rendered, "\n")
 	for _, want := range []string{"[1] stages", "#18 · 2 passed", "1m 1s"} {
 		if !strings.Contains(firstLine, want) {
 			t.Fatalf("stages top border missing %q:\n%s", want, firstLine)
@@ -84,7 +84,7 @@ func TestPaneRenderSpecialStates(t *testing.T) {
 		}
 		pane := NewPane(100, FitHeight(100, 11, state))
 		plain := ansi.Strip(pane.Render(state))
-		firstLine := strings.Split(plain, "\n")[0]
+		firstLine, _, _ := strings.Cut(plain, "\n")
 		if !strings.Contains(firstLine, "#42 · 1 paused") || !strings.Contains(firstLine, "Waiting for approval") {
 			t.Fatalf("paused pane header missing expected text:\n%s", firstLine)
 		}
@@ -248,7 +248,7 @@ func TestPaneZoomedNoteInTopBorder(t *testing.T) {
 	}
 	p := NewPane(100, 20)
 	plain := ansi.Strip(p.Render(state))
-	topBorder := strings.Split(plain, "\n")[0]
+	topBorder, _, _ := strings.Cut(plain, "\n")
 	if !strings.Contains(topBorder, "#21 · 1 passed · zoomed") {
 		t.Fatalf("zoomed stages top border = %q, want zoomed note", topBorder)
 	}
