@@ -35,14 +35,21 @@ func isolateEnv(t *testing.T) string {
 
 func TestIsLocalURL(t *testing.T) {
 	for url, want := range map[string]bool{
-		"http://127.0.0.1:8080":       true,
-		"http://localhost:8081":       true,
-		"https://127.0.0.1:8443":      true,
-		"https://localhost:8443":      true,
-		"http://127.0.0.1.evil:8080":  false,
-		"https://127.0.0.1.evil:8443": false,
-		"http://10.0.0.5:8080":        false,
-		"https://jenkins.corp:443":    false,
+		"http://127.0.0.1:8080":           true,
+		"http://localhost:8081":           true,
+		"https://127.0.0.1:8443":          true,
+		"https://localhost:8443":          true,
+		"http://localhost:8080@evil.com/": false,
+		"http://127.0.0.1:80@evil.com":    false,
+		"http://user:pw@localhost:8080":   false,
+		"http://localhost":                false,
+		"http://127.0.0.1":                false,
+		"http://localhost:":               false,
+		"http://127.0.0.1.evil:8080":      false,
+		"https://127.0.0.1.evil:8443":     false,
+		"http://10.0.0.5:8080":            false,
+		"https://jenkins.corp:443":        false,
+		"ftp://127.0.0.1:8080":            false,
 	} {
 		if got := IsLocalURL(url); got != want {
 			t.Errorf("IsLocalURL(%q) = %v, want %v", url, got, want)

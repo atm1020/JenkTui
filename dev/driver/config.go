@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -89,17 +90,27 @@ func ValidateRunID(runID string) error {
 	return nil
 }
 
-// IsLocalURL allows http and https on loopback so the plain and TLS dev stacks
-// can be driven while refusing any non-disposable Jenkins host.
+// IsLocalURL allows http and https on loopback with an explicit port and no
+// userinfo so the plain and TLS dev stacks can be driven while refusing any
+// non-disposable Jenkins host or userinfo bypass.
 func IsLocalURL(u string) bool {
-	for _, scheme := range []string{"http://", "https://"} {
-		for _, host := range []string{"127.0.0.1:", "localhost:"} {
-			if strings.HasPrefix(u, scheme+host) {
-				return true
-			}
-		}
+	parsed, err := url.Parse(u)
+	if err != nil || parsed.Opaque != "" || parsed.User != nil {
+		return false
 	}
-	return false
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return false
+	}
+	host := parsed.Hostname()
+	if host != "127.0.0.1" && host != "localhost" {
+		return false
+	}
+	port := parsed.Port()
+	if port == "" {
+		return false
+	}
+	n, err := strconv.Atoi(port)
+	return err == nil && n >= 1 && n <= 65535
 }
 
 // FindRepoRoot returns the git repository root for the current working directory.
