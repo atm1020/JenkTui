@@ -49,28 +49,48 @@ type SnapResult struct {
 // SendKeys sends tmux key names (or single characters) to the live session.
 // It fails with ErrPaneDead if the app process in the pane has already exited.
 func (s *Session) SendKeys(ctx context.Context, keys ...string) error {
+	start := time.Now()
 	if len(keys) == 0 {
-		return fmt.Errorf("%w: keys requires at least one key", ErrInvalidArg)
+		err := fmt.Errorf("%w: keys requires at least one key", ErrInvalidArg)
+		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "keys", Outcome: OutcomeFailed, Error: err.Error(), DurationMS: time.Since(start).Milliseconds()})
+		return err
 	}
+	joined := strings.Join(keys, " ")
 	if err := s.needRunning(ctx); err != nil {
+		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "keys", Input: joined, Outcome: outcomeForError(err), Error: err.Error(), DurationMS: time.Since(start).Milliseconds()})
 		return err
 	}
 	if _, err := s.tmux(ctx, append([]string{"send-keys", "-t", "jt"}, keys...)...); err != nil {
+		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "keys", Input: joined, Outcome: outcomeForError(err), Error: err.Error(), DurationMS: time.Since(start).Milliseconds()})
 		return err
 	}
-	return s.transcriptf("keys: %s", strings.Join(keys, " "))
+	err := s.transcriptf("keys: %s", joined)
+	s.recordEvent(RecordedEvent{Kind: EventAction, Name: "keys", Input: joined, Outcome: outcomeForError(err), Error: errString(err), DurationMS: time.Since(start).Milliseconds()})
+	return err
 }
 
 // Type sends literal text to the live session without tmux key-name parsing.
 // It fails with ErrPaneDead if the app process in the pane has already exited.
 func (s *Session) Type(ctx context.Context, text string) error {
+	start := time.Now()
 	if err := s.needRunning(ctx); err != nil {
+		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "type", Input: text, Outcome: outcomeForError(err), Error: err.Error(), DurationMS: time.Since(start).Milliseconds()})
 		return err
 	}
 	if _, err := s.tmux(ctx, "send-keys", "-t", "jt", "-l", "--", text); err != nil {
+		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "type", Input: text, Outcome: outcomeForError(err), Error: err.Error(), DurationMS: time.Since(start).Milliseconds()})
 		return err
 	}
-	return s.transcriptf("type: %s", text)
+	err := s.transcriptf("type: %s", text)
+	s.recordEvent(RecordedEvent{Kind: EventAction, Name: "type", Input: text, Outcome: outcomeForError(err), Error: errString(err), DurationMS: time.Since(start).Milliseconds()})
+	return err
+}
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }
 
 // Wait polls the entire screen until pattern matches, returning the matched screen.
@@ -85,14 +105,24 @@ func (s *Session) WaitCrumb(ctx context.Context, pattern *regexp.Regexp, timeout
 }
 
 func (s *Session) waitNamed(ctx context.Context, name string, pattern *regexp.Regexp, timeout time.Duration, footerOnly bool) (string, error) {
+	start := time.Now()
 	if err := s.needAlive(ctx); err != nil {
+		s.recordEvent(RecordedEvent{Kind: EventWait, Name: name, Outcome: outcomeForError(err), Error: err.Error(), DurationMS: time.Since(start).Milliseconds()})
 		return "", err
 	}
 	if pattern == nil {
-		return "", fmt.Errorf("%w: pattern must not be nil", ErrInvalidArg)
+		err := fmt.Errorf("%w: pattern must not be nil", ErrInvalidArg)
+		s.recordEvent(RecordedEvent{Kind: EventWait, Name: name, Outcome: OutcomeFailed, Error: err.Error(), DurationMS: time.Since(start).Milliseconds()})
+		return "", err
 	}
 	if timeout <= 0 {
-		return "", fmt.Errorf("%w: timeout must be positive", ErrInvalidArg)
+		err := fmt.Errorf("%w: timeout must be positive", ErrInvalidArg)
+		s.recordEvent(RecordedEvent{Kind: EventWait, Name: name, Expected: "/" + pattern.String() + "/", Outcome: OutcomeFailed, Error: err.Error(), DurationMS: time.Since(start).Milliseconds()})
+		return "", err
+	}
+	target := "screen"
+	if footerOnly {
+		target = "footer"
 	}
 	screen, err := s.waitFor(ctx, pattern, timeout, footerOnly)
 	if err != nil {
@@ -109,11 +139,23 @@ func (s *Session) waitNamed(ctx context.Context, name string, pattern *regexp.Re
 		default:
 			tErr = s.transcriptf("%s ERROR: /%s/: %v", name, pattern.String(), err)
 		}
-		return "", errors.Join(err, tErr)
+		joined := errors.Join(err, tErr)
+		s.recordEvent(RecordedEvent{
+			Kind:       EventWait,
+			Name:       name,
+			Target:     target,
+			Expected:   "/" + pattern.String() + "/",
+			Outcome:    outcomeForError(err),
+			Error:      joined.Error(),
+			DurationMS: time.Since(start).Milliseconds(),
+		})
+		return "", joined
 	}
 	if err := s.transcriptf("%s ok: /%s/", name, pattern.String()); err != nil {
+		s.recordEvent(RecordedEvent{Kind: EventWait, Name: name, Target: target, Expected: "/" + pattern.String() + "/", Outcome: OutcomeFailed, Error: err.Error(), DurationMS: time.Since(start).Milliseconds()})
 		return "", err
 	}
+	s.recordEvent(RecordedEvent{Kind: EventWait, Name: name, Target: target, Expected: "/" + pattern.String() + "/", Outcome: OutcomeOK, DurationMS: time.Since(start).Milliseconds()})
 	return screen, nil
 }
 
@@ -229,29 +271,38 @@ func (s *Session) Snap(ctx context.Context, name string) (SnapResult, error) {
 		return SnapResult{}, err
 	}
 	if err := s.transcriptf("snap: %s", name); err != nil {
+		s.recordEvent(RecordedEvent{Kind: EventSnap, Name: "snap", Target: name, Outcome: OutcomeFailed, Error: err.Error()})
 		return SnapResult{}, err
 	}
+	s.recordEvent(RecordedEvent{Kind: EventSnap, Name: "snap", Target: name, Outcome: OutcomeOK})
 	return SnapResult{TxtPath: txt, ANSIPath: ansi}, nil
 }
 
 // Note appends a timestamped note line to the evidence transcript.
 func (s *Session) Note(text string) error {
-	return s.transcriptf("note: %s", text)
+	err := s.transcriptf("note: %s", text)
+	s.recordEvent(RecordedEvent{Kind: EventNote, Name: "note", Input: text, Outcome: outcomeForError(err), Error: errString(err)})
+	return err
 }
 
 // QueryDB executes a read-only SQL query against the session's runs.db, appends
 // the query and formatted table to the transcript, and returns the formatted output.
 func (s *Session) QueryDB(ctx context.Context, query string) (string, error) {
+	start := time.Now()
 	if _, err := os.Stat(s.DBPath()); err != nil {
-		return "", fmt.Errorf("no runs.db yet at %s", s.DBPath())
+		err = fmt.Errorf("no runs.db yet at %s", s.DBPath())
+		s.recordEvent(RecordedEvent{Kind: EventDB, Name: "db", Input: query, Outcome: OutcomeFailed, Error: err.Error(), DurationMS: time.Since(start).Milliseconds()})
+		return "", err
 	}
 	db, err := openReadOnly(s.DBPath())
 	if err != nil {
+		s.recordEvent(RecordedEvent{Kind: EventDB, Name: "db", Input: query, Outcome: OutcomeFailed, Error: err.Error(), DurationMS: time.Since(start).Milliseconds()})
 		return "", err
 	}
 	defer db.Close()
 	var out bytes.Buffer
 	if err := queryTable(ctx, db, query, &out); err != nil {
+		s.recordEvent(RecordedEvent{Kind: EventDB, Name: "db", Input: query, Outcome: outcomeForError(err), Error: err.Error(), DurationMS: time.Since(start).Milliseconds()})
 		return "", err
 	}
 	var entry strings.Builder
@@ -262,8 +313,10 @@ func (s *Session) QueryDB(ctx context.Context, query string) (string, error) {
 		}
 	}
 	if err := s.appendTranscript(entry.String()); err != nil {
+		s.recordEvent(RecordedEvent{Kind: EventDB, Name: "db", Input: query, Outcome: OutcomeFailed, Error: err.Error(), DurationMS: time.Since(start).Milliseconds()})
 		return "", err
 	}
+	s.recordEvent(RecordedEvent{Kind: EventDB, Name: "db", Input: query, Outcome: OutcomeOK, DurationMS: time.Since(start).Milliseconds()})
 	return out.String(), nil
 }
 
@@ -309,16 +362,23 @@ func queryTable(ctx context.Context, db *sql.DB, query string, w io.Writer) erro
 // Jenkins performs an authenticated GET for path (which must start with /)
 // against the configured local Jenkins and fails on non-2xx responses.
 func (s *Session) Jenkins(ctx context.Context, path string) ([]byte, error) {
+	start := time.Now()
 	if !strings.HasPrefix(path, "/") {
-		return nil, fmt.Errorf("%w: PATH %q must start with /", ErrInvalidArg, path)
+		err := fmt.Errorf("%w: PATH %q must start with /", ErrInvalidArg, path)
+		s.recordEvent(RecordedEvent{Kind: EventJenkins, Name: "jenkins_get", Target: path, Outcome: OutcomeFailed, Error: err.Error(), DurationMS: time.Since(start).Milliseconds()})
+		return nil, err
 	}
 	code, body, err := s.JenkinsGet(ctx, path)
 	if err != nil {
+		s.recordEvent(RecordedEvent{Kind: EventJenkins, Name: "jenkins_get", Target: path, Outcome: outcomeForError(err), Error: err.Error(), DurationMS: time.Since(start).Milliseconds()})
 		return nil, err
 	}
 	if code < 200 || code > 299 {
-		return nil, fmt.Errorf("GET %s: HTTP %d", path, code)
+		err = fmt.Errorf("GET %s: HTTP %d", path, code)
+		s.recordEvent(RecordedEvent{Kind: EventJenkins, Name: "jenkins_get", Target: path, Actual: fmt.Sprintf("HTTP %d", code), Outcome: OutcomeFailed, Error: err.Error(), DurationMS: time.Since(start).Milliseconds()})
+		return nil, err
 	}
+	s.recordEvent(RecordedEvent{Kind: EventJenkins, Name: "jenkins_get", Target: path, Actual: fmt.Sprintf("HTTP %d", code), Outcome: OutcomeOK, DurationMS: time.Since(start).Milliseconds()})
 	return body, nil
 }
 

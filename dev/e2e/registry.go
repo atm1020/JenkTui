@@ -35,6 +35,7 @@ var scenarioIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,47}$`)
 // with a stable ID, suite name, seed profile, description, and Run function.
 type Scenario struct {
 	ID          string
+	RecipeID    string
 	Suite       string
 	SeedProfile SeedProfile
 	Description string

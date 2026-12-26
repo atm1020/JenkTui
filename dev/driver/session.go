@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/atm1020/jenktui/src/jenkinshttp"
@@ -40,14 +41,15 @@ var ansiEscape = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 // the jt CLI) can construct a Session for the same StateRoot, EvidenceRoot, and
 // RunID to operate the same live terminal instance.
 type Session struct {
-	cfg   Config
-	run   string
-	state string
-	home  string
-	bin   string
-	evid  string
-	data  string
-	sock  string
+	cfg      Config
+	run      string
+	state    string
+	home     string
+	bin      string
+	evid     string
+	data     string
+	sock     string
+	recorder atomic.Pointer[eventRecorderBox]
 }
 
 // UpResult describes a newly launched and ready JenkTui session.

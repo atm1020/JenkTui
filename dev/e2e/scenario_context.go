@@ -109,9 +109,60 @@ type ScenarioContext struct {
 	stderr         io.Writer
 
 	session      DriverSession
+	recorder     *driver.MemoryRecorder
 	started      bool
 	restartCount int
 	cleanups     []func(context.Context) error
+	lastCfg      driver.Config
+	startedAt    time.Time
+}
+
+type recorderSetter interface {
+	SetRecorder(r driver.EventRecorder)
+}
+
+func (sc *ScenarioContext) ensureRecorder() *driver.MemoryRecorder {
+	if sc.recorder == nil {
+		sc.recorder = driver.NewMemoryRecorder(DefaultBundleSizeLimits().MaxEvents)
+	}
+	return sc.recorder
+}
+
+// Recorder returns the scenario's bounded in-memory event recorder.
+func (sc *ScenarioContext) Recorder() *driver.MemoryRecorder {
+	return sc.ensureRecorder()
+}
+
+// RecordPrecondition records a declarative precondition check with optional expected/actual values.
+func (sc *ScenarioContext) RecordPrecondition(name, expected, actual string, err error) {
+	ev := driver.RecordedEvent{
+		Kind:     driver.EventPrecondition,
+		Name:     name,
+		Expected: expected,
+		Actual:   actual,
+		Outcome:  driver.OutcomeOK,
+	}
+	if err != nil {
+		ev.Outcome = driver.OutcomeFailed
+		ev.Error = err.Error()
+	}
+	sc.ensureRecorder().Record(ev)
+}
+
+// RecordAssertion records a declarative assertion check with expected/actual values.
+func (sc *ScenarioContext) RecordAssertion(name, expected, actual string, err error) {
+	ev := driver.RecordedEvent{
+		Kind:     driver.EventAssert,
+		Name:     name,
+		Expected: expected,
+		Actual:   actual,
+		Outcome:  driver.OutcomeOK,
+	}
+	if err != nil {
+		ev.Outcome = driver.OutcomeFailed
+		ev.Error = err.Error()
+	}
+	sc.ensureRecorder().Record(ev)
 }
 
 // RunID returns the scenario's unique isolated RUN identifier (used for the
@@ -151,16 +202,41 @@ func (sc *ScenarioContext) DeferCleanup(fn func(context.Context) error) {
 // VerifyBaseline runs dev/smoke verification against the suite's owned Jenkins
 // instance to confirm readiness and clean fixture state without mutating builds.
 func (sc *ScenarioContext) VerifyBaseline(ctx context.Context) error {
+	start := time.Now()
 	if sc.envBackend == nil {
-		return errors.New("environment backend is not configured")
+		err := errors.New("environment backend is not configured")
+		sc.ensureRecorder().Record(driver.RecordedEvent{
+			Kind:       driver.EventPrecondition,
+			Name:       "verify_baseline",
+			Expected:   "clean smoke fixture baseline",
+			Outcome:    driver.OutcomeFailed,
+			Error:      err.Error(),
+			DurationMS: time.Since(start).Milliseconds(),
+		})
+		return err
 	}
-	return sc.envBackend.Verify(ctx, sc.envOpts)
+	err := sc.envBackend.Verify(ctx, sc.envOpts)
+	ev := driver.RecordedEvent{
+		Kind:       driver.EventPrecondition,
+		Name:       "verify_baseline",
+		Target:     string(sc.Scenario.SeedProfile),
+		Expected:   "clean smoke fixture baseline",
+		Outcome:    driver.OutcomeOK,
+		DurationMS: time.Since(start).Milliseconds(),
+	}
+	if err != nil {
+		ev.Outcome = driver.OutcomeFailed
+		ev.Error = err.Error()
+	}
+	sc.ensureRecorder().Record(ev)
+	return err
 }
 
 // Start launches a fresh isolated JenkTui process in a private terminal, runs
 // the mandatory pre-drive health check (Doctor), and captures "before" screen
 // evidence. To restart while retaining this scenario's state, call Restart.
 func (sc *ScenarioContext) Start(ctx context.Context, opts ...StartOption) (driver.UpResult, error) {
+	start := time.Now()
 	if sc.started {
 		return driver.UpResult{}, errors.New("scenario session already started; use Restart to relaunch retaining state")
 	}
@@ -183,19 +259,44 @@ func (sc *ScenarioContext) Start(ctx context.Context, opts ...StartOption) (driv
 			opt(&cfg)
 		}
 	}
+	sc.lastCfg = cfg
 
 	sess, err := factory(cfg, sc.runID)
 	if err != nil {
+		sc.ensureRecorder().Record(driver.RecordedEvent{
+			Kind:       driver.EventLifecycle,
+			Name:       "up",
+			Outcome:    driver.OutcomeFailed,
+			Error:      err.Error(),
+			DurationMS: time.Since(start).Milliseconds(),
+		})
 		return driver.UpResult{}, fmt.Errorf("creating isolated session: %w", err)
 	}
 	sc.session = sess
 	sc.started = true
 	sc.evidDir = sess.EvidenceDir()
+	if setter, ok := sess.(recorderSetter); ok {
+		setter.SetRecorder(sc.ensureRecorder())
+	}
 
 	res, err := sess.Up(ctx)
 	if err != nil {
+		sc.ensureRecorder().Record(driver.RecordedEvent{
+			Kind:       driver.EventLifecycle,
+			Name:       "up",
+			Outcome:    eventOutcomeFromErr(err),
+			Error:      err.Error(),
+			DurationMS: time.Since(start).Milliseconds(),
+		})
 		return driver.UpResult{}, fmt.Errorf("starting isolated session: %w", err)
 	}
+	sc.ensureRecorder().Record(driver.RecordedEvent{
+		Kind:       driver.EventLifecycle,
+		Name:       "up",
+		Actual:     res.State,
+		Outcome:    driver.OutcomeOK,
+		DurationMS: time.Since(start).Milliseconds(),
+	})
 
 	if _, err := sc.VerifyHealth(ctx, "before"); err != nil {
 		return driver.UpResult{}, fmt.Errorf("pre-drive health check failed: %w", err)
@@ -239,6 +340,7 @@ func (sc *ScenarioContext) Restart(ctx context.Context) (driver.UpResult, error)
 // evidence directory (doctor-<phase>.txt), and fails if any check failed
 // (including process crashes, panics, or router invariant violations).
 func (sc *ScenarioContext) VerifyHealth(ctx context.Context, phase string) (driver.DoctorReport, error) {
+	start := time.Now()
 	if sc.session == nil {
 		return driver.DoctorReport{}, errors.New("cannot verify health before Start")
 	}
@@ -253,18 +355,34 @@ func (sc *ScenarioContext) VerifyHealth(ctx context.Context, phase string) (driv
 		}
 	}
 
+	ev := driver.RecordedEvent{
+		Kind:       driver.EventPrecondition,
+		Name:       "doctor",
+		Target:     phase,
+		Expected:   "all doctor health checks passing",
+		Outcome:    driver.OutcomeOK,
+		DurationMS: time.Since(start).Milliseconds(),
+	}
 	if err != nil {
+		ev.Outcome = driver.OutcomeFailed
+		ev.Error = err.Error()
+		sc.ensureRecorder().Record(ev)
 		return report, fmt.Errorf("health check (%s): %w\n%s", phase, err, strings.TrimSpace(buf.String()))
 	}
 	if report.Failed() {
+		ev.Outcome = driver.OutcomeFailed
+		ev.Error = "doctor found failures"
+		sc.ensureRecorder().Record(ev)
 		return report, fmt.Errorf("health check (%s) failed:\n%s", phase, strings.TrimSpace(buf.String()))
 	}
+	sc.ensureRecorder().Record(ev)
 	return report, nil
 }
 
 // WaitUntilAbsent polls the live screen until pattern no longer matches.
 // Useful for confirming a dialog closed before issuing the next keypress.
 func (sc *ScenarioContext) WaitUntilAbsent(ctx context.Context, pattern *regexp.Regexp, timeout time.Duration) (string, error) {
+	start := time.Now()
 	if sc.session == nil {
 		return "", errors.New("cannot wait before Start")
 	}
@@ -280,24 +398,81 @@ func (sc *ScenarioContext) WaitUntilAbsent(ctx context.Context, pattern *regexp.
 
 	for {
 		if err := ctx.Err(); err != nil {
+			sc.ensureRecorder().Record(driver.RecordedEvent{
+				Kind:       driver.EventWait,
+				Name:       "wait_absent",
+				Expected:   "absent /" + pattern.String() + "/",
+				Outcome:    driver.OutcomeCanceled,
+				Error:      err.Error(),
+				DurationMS: time.Since(start).Milliseconds(),
+			})
 			return "", err
 		}
 		screen, err := sc.session.Screen(ctx)
 		if err != nil {
+			sc.ensureRecorder().Record(driver.RecordedEvent{
+				Kind:       driver.EventWait,
+				Name:       "wait_absent",
+				Expected:   "absent /" + pattern.String() + "/",
+				Outcome:    eventOutcomeFromErr(err),
+				Error:      err.Error(),
+				DurationMS: time.Since(start).Milliseconds(),
+			})
 			return "", err
 		}
 		if !pattern.MatchString(screen) {
 			_ = sc.session.Note(fmt.Sprintf("absent ok: /%s/", pattern.String()))
+			sc.ensureRecorder().Record(driver.RecordedEvent{
+				Kind:       driver.EventWait,
+				Name:       "wait_absent",
+				Expected:   "absent /" + pattern.String() + "/",
+				Outcome:    driver.OutcomeOK,
+				DurationMS: time.Since(start).Milliseconds(),
+			})
 			return screen, nil
 		}
 		if time.Now().After(deadline) {
-			return "", fmt.Errorf("timed out after %s waiting for /%s/ to disappear", timeout, pattern.String())
+			err := fmt.Errorf("timed out after %s waiting for /%s/ to disappear", timeout, pattern.String())
+			sc.ensureRecorder().Record(driver.RecordedEvent{
+				Kind:       driver.EventWait,
+				Name:       "wait_absent",
+				Expected:   "absent /" + pattern.String() + "/",
+				Actual:     "pattern still visible",
+				Outcome:    driver.OutcomeTimeout,
+				Error:      err.Error(),
+				DurationMS: time.Since(start).Milliseconds(),
+			})
+			return "", err
 		}
 		select {
 		case <-ctx.Done():
-			return "", ctx.Err()
+			err := ctx.Err()
+			sc.ensureRecorder().Record(driver.RecordedEvent{
+				Kind:       driver.EventWait,
+				Name:       "wait_absent",
+				Expected:   "absent /" + pattern.String() + "/",
+				Outcome:    driver.OutcomeCanceled,
+				Error:      err.Error(),
+				DurationMS: time.Since(start).Milliseconds(),
+			})
+			return "", err
 		case <-ticker.C:
 		}
+	}
+}
+
+func eventOutcomeFromErr(err error) driver.EventOutcome {
+	switch {
+	case err == nil:
+		return driver.OutcomeOK
+	case errors.Is(err, driver.ErrPaneDead):
+		return driver.OutcomeDead
+	case errors.Is(err, driver.ErrTimeout):
+		return driver.OutcomeTimeout
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return driver.OutcomeCanceled
+	default:
+		return driver.OutcomeFailed
 	}
 }
 
@@ -345,6 +520,7 @@ func newIsolatedScenarioExecutor(factory SessionFactory) ScenarioExecutor {
 }
 
 func executeScenarioWithLifecycle(ctx context.Context, sc *ScenarioContext) (retErr error) {
+	sc.startedAt = time.Now().UTC()
 	defer func() {
 		if r := recover(); r != nil {
 			retErr = errors.Join(retErr, fmt.Errorf("scenario panicked: %v", r))
