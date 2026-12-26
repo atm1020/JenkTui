@@ -92,8 +92,10 @@ func TestCoverageRouteReferences(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reg := NewRegistry()
-			reg.MustRegister(Scenario{ID: "test", Suite: "smoke", SeedProfile: SeedProfileSmoke, Routes: tc.routes,
-				Run: func(context.Context, *ScenarioContext) error { return nil }})
+			reg.MustRegister(Scenario{
+				ID: "test", Suite: "smoke", SeedProfile: SeedProfileSmoke, Routes: tc.routes,
+				Run: func(context.Context, *ScenarioContext) error { return nil },
+			})
 			byRoute, err := m.scenariosByRoute(reg)
 			if tc.diagnostic != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.diagnostic) {

@@ -57,6 +57,9 @@ func runCLIWithDeps(ctx context.Context, args []string, reg *Registry, deps cliD
 		suiteFlag    = fs.String("suite", "", "Suite name to run (default: smoke when -scenario is unset)")
 		scenarioFlag stringSliceFlag
 		listFlag     = fs.Bool("list", false, "List registered suites and scenario IDs without starting Jenkins")
+		coverageFlag = fs.Bool("coverage", false, "Report the route inventory without starting Jenkins")
+		formatFlag   = fs.String("format", "text", "Coverage output format: text or json")
+		summaryFlag  = fs.String("summary", "", "Optional suite summary.json to overlay on the coverage inventory")
 		portFlag     = fs.Int("port", 0, "Disposable loopback port for Jenkins (0 allocates a free port)")
 		imageFlag    = fs.String("image", "", "Optional local Jenkins LTS Docker image override")
 		timeoutFlag  = fs.Duration("timeout", defaultSuiteTimeout, "Timeout for Jenkins startup and fixture preparation")
@@ -75,6 +78,8 @@ Jenkins LTS instance (never touches developer jenkins-lts on :8080).
 
 Examples:
   go run ./dev/e2e -list
+  go run ./dev/e2e -coverage
+  go run ./dev/e2e -coverage -format json -summary dist/e2e/<run-id>/summary.json
   go run ./dev/e2e -suite smoke
   go run ./dev/e2e -scenario home-authenticated
   go run ./dev/e2e -scenario home-restart-state,home-authenticated
@@ -95,17 +100,37 @@ Flags:
 		return 2
 	}
 
+	var suiteSet, coverageOptions bool
+	var nonCoverageFlag string
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "coverage":
+		case "format", "summary":
+			coverageOptions = true
+		default:
+			nonCoverageFlag = f.Name
+			suiteSet = suiteSet || f.Name == "suite"
+		}
+	})
+	if *coverageFlag {
+		if nonCoverageFlag != "" || (*formatFlag != "text" && *formatFlag != "json") {
+			fmt.Fprintln(stderr, "e2e: -coverage accepts only -format text|json and -summary path")
+			return 2
+		}
+		if err := writeCoverageReport(stdout, *formatFlag, *summaryFlag, reg); err != nil {
+			fmt.Fprintf(stderr, "e2e: coverage: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	if coverageOptions {
+		fmt.Fprintln(stderr, "e2e: -format and -summary require -coverage")
+		return 2
+	}
 	if *listFlag {
 		printScenarioList(stdout, reg)
 		return 0
 	}
-
-	suiteSet := false
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "suite" {
-			suiteSet = true
-		}
-	})
 
 	sel := Selection{
 		Suite:       *suiteFlag,
@@ -157,8 +182,12 @@ Flags:
 		return 1
 	}
 
-	fmt.Fprintf(stdout, "e2e: PASSED %d scenario(s) in %s (evidence: %s)\n",
-		len(report.Scenarios), (time.Duration(report.DurationMS) * time.Millisecond).Round(time.Millisecond), report.EvidenceDir)
+	counts := make(map[coverageStatus]int)
+	for _, result := range report.Scenarios {
+		counts[result.status()]++
+	}
+	fmt.Fprintf(stdout, "e2e: completed in %s (passed=%d, skipped=%d, expected-failure=%d; evidence: %s)\n",
+		time.Duration(report.DurationMS)*time.Millisecond, counts[coveragePassed], counts[coverageSkipped], counts[coverageExpectedFailure], report.EvidenceDir)
 	return 0
 }
 

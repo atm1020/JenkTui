@@ -74,13 +74,15 @@ type SuiteConfig struct {
 
 // ScenarioResult records the outcome of one scenario execution.
 type ScenarioResult struct {
-	ID          string `json:"id"`
-	Suite       string `json:"suite"`
-	Passed      bool   `json:"passed"`
-	Skipped     bool   `json:"skipped,omitempty"`
-	Error       string `json:"error,omitempty"`
-	DurationMS  int64  `json:"duration_ms"`
-	EvidenceDir string `json:"evidence_dir,omitempty"`
+	ID              string   `json:"id"`
+	Suite           string   `json:"suite"`
+	Routes          []string `json:"routes,omitempty"`
+	Passed          bool     `json:"passed"`
+	Skipped         bool     `json:"skipped,omitempty"`
+	ExpectedFailure bool     `json:"expected_failure,omitempty"` // Explicit executor classification, never inferred from an error.
+	Error           string   `json:"error,omitempty"`
+	DurationMS      int64    `json:"duration_ms"`
+	EvidenceDir     string   `json:"evidence_dir,omitempty"`
 }
 
 // SuiteReport summarizes one suite invocation and is written to summary.json
@@ -317,15 +319,18 @@ func (r *SuiteRunner) Run(ctx context.Context) (report SuiteReport, retErr error
 			Stdout:          out,
 			Stderr:          errOut,
 		})
+		res.Routes = slices.Clone(sc.Routes)
 		report.Scenarios = append(report.Scenarios, res)
-		if res.Passed {
-			fmt.Fprintf(out, "e2e: PASS %s (%dms)\n", sc.ID, res.DurationMS)
-		} else {
-			fmt.Fprintf(errOut, "e2e: FAIL %s (%dms): %s\n", sc.ID, res.DurationMS, res.Error)
-			runErrs = append(runErrs, fmt.Errorf("scenario %s failed: %s", sc.ID, res.Error))
-			if r.cfg.FailFast {
-				break
-			}
+		status := res.status()
+		switch status {
+		case coveragePassed, coverageSkipped, coverageExpectedFailure:
+			fmt.Fprintf(out, "e2e: %s %s (%dms)\n", status, sc.ID, res.DurationMS)
+		default:
+			fmt.Fprintf(errOut, "e2e: %s %s (%dms): %s\n", status, sc.ID, res.DurationMS, res.Error)
+			runErrs = append(runErrs, fmt.Errorf("scenario %s: %s: %s", sc.ID, status, res.Error))
+		}
+		if r.cfg.FailFast && len(runErrs) > 0 {
+			break
 		}
 	}
 
