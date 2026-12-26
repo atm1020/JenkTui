@@ -348,7 +348,7 @@ func TestFavoritesWrongSelectionFailsUsefullyOffline(t *testing.T) {
 	sess.resultsFocused = true
 	sess.render()
 
-	err := waitAssert(context.Background(), sess, driver.CheckSpec{
+	_, err := sess.WaitAssert(context.Background(), driver.CheckSpec{
 		Region:  driver.DialogRegion(favoritesTitle),
 		Clauses: []driver.Clause{driver.Selected(favoritesJobName)},
 	}, 150*time.Millisecond)

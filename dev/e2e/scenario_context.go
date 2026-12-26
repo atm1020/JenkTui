@@ -30,6 +30,9 @@ type DriverSession interface {
 	Snap(ctx context.Context, name string) (driver.SnapResult, error)
 	Wait(ctx context.Context, pattern *regexp.Regexp, timeout time.Duration) (string, error)
 	WaitCrumb(ctx context.Context, pattern *regexp.Regexp, timeout time.Duration) (string, error)
+	AssertNow(ctx context.Context, spec driver.CheckSpec) (driver.CheckResult, error)
+	WaitAssert(ctx context.Context, spec driver.CheckSpec, timeout time.Duration) (driver.CheckResult, error)
+	WaitRegionGone(ctx context.Context, region driver.RegionSpec, timeout time.Duration) error
 	SendKeys(ctx context.Context, keys ...string) error
 	Type(ctx context.Context, text string) error
 	QueryDB(ctx context.Context, query string) (string, error)

@@ -27,12 +27,6 @@ var (
 	favoritesBookmarkIcon = strings.TrimSpace(styles.BookmarkIcon)
 )
 
-type assertCapableSession interface {
-	AssertNow(ctx context.Context, spec driver.CheckSpec) (driver.CheckResult, error)
-	WaitAssert(ctx context.Context, spec driver.CheckSpec, timeout time.Duration) (driver.CheckResult, error)
-	WaitRegionGone(ctx context.Context, region driver.RegionSpec, timeout time.Duration) error
-}
-
 // runFavoritesLifecycle exercises the Favorites entry point (`f`) end to end
 // against the disposable smoke Jenkins instance.
 func runFavoritesLifecycle(ctx context.Context, sc *ScenarioContext) error {
@@ -55,35 +49,31 @@ func runFavoritesLifecycle(ctx context.Context, sc *ScenarioContext) error {
 	if err := assertTableRowCount(ctx, sess, "favorites", 0); err != nil {
 		return fmt.Errorf("expected empty favorites at start: %w", err)
 	}
-	if _, err := sess.Snap(ctx, "favorites-empty-home"); err != nil {
-		return fmt.Errorf("capturing favorites-empty-home snap: %w", err)
+	if err := snap(ctx, sess, "favorites-empty-home"); err != nil {
+		return err
 	}
 
 	if err := openMobileAppViaGlobalSearch(ctx, sess); err != nil {
 		return err
 	}
-	if _, err := sess.Snap(ctx, "favorites-before-add"); err != nil {
-		return fmt.Errorf("capturing favorites-before-add snap: %w", err)
+	if err := snap(ctx, sess, "favorites-before-add"); err != nil {
+		return err
 	}
 
 	// Add the job to favorites and verify the footer toast and header bookmark.
 	if err := sess.SendKeys(ctx, "F"); err != nil {
 		return fmt.Errorf("pressing F to add favorite: %w", err)
 	}
-	if err := waitAssert(ctx, sess, driver.CheckSpec{
-		Region:  driver.FooterRegion(),
-		Clauses: []driver.Clause{driver.Present("Added to favorites")},
-	}, driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("waiting for added-to-favorites toast: %w", err)
+	if err := mustWait(ctx, sess, "waiting for added-to-favorites toast", driver.FooterRegion(),
+		driver.Present("Added to favorites")); err != nil {
+		return err
 	}
-	if err := waitAssert(ctx, sess, driver.CheckSpec{
-		Region:  driver.ScreenRegion(),
-		Clauses: []driver.Clause{driver.Present(favoritesBookmarkIcon)},
-	}, driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("waiting for bookmark icon on %s job header: %w", favoritesJobPath, err)
+	if err := mustWait(ctx, sess, "waiting for bookmark icon on "+favoritesJobPath+" job header", driver.ScreenRegion(),
+		driver.Present(favoritesBookmarkIcon)); err != nil {
+		return err
 	}
-	if _, err := sess.Snap(ctx, "favorites-after-add"); err != nil {
-		return fmt.Errorf("capturing favorites-after-add snap: %w", err)
+	if err := snap(ctx, sess, "favorites-after-add"); err != nil {
+		return err
 	}
 
 	if err := verifyFavoritesOpenAndSelect(ctx, sess); err != nil {
@@ -122,11 +112,7 @@ func runFavoritesLifecycle(ctx context.Context, sc *ScenarioContext) error {
 		return fmt.Errorf("after restart: %w", err)
 	}
 
-	if err := verifyFavoritePersistsAndRemove(ctx, sess); err != nil {
-		return err
-	}
-
-	return nil
+	return verifyFavoritePersistsAndRemove(ctx, sess)
 }
 
 func verifyFavoritePersistsAndRemove(ctx context.Context, sess DriverSession) error {
@@ -137,53 +123,42 @@ func verifyFavoritePersistsAndRemove(ctx context.Context, sess DriverSession) er
 	if err := waitDialogRightMeta(ctx, sess, favoritesTitle, "1 item", driver.DefaultWaitTimeout); err != nil {
 		return fmt.Errorf("verifying Favorites item count after restart: %w", err)
 	}
-	if err := waitAssert(ctx, sess, driver.CheckSpec{
-		Region: favDialog,
-		Clauses: []driver.Clause{
-			driver.Present("Search Favorites..."),
-			driver.Present(favoritesJobName),
-			driver.NoSelection(),
-		},
-	}, driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("verifying favorite persisted after restart: %w", err)
+	if err := mustWait(ctx, sess, "verifying favorite persisted after restart", favDialog,
+		driver.Present("Search Favorites..."),
+		driver.Present(favoritesJobName),
+		driver.NoSelection(),
+	); err != nil {
+		return err
 	}
-	if _, err := sess.Snap(ctx, "favorites-persisted-after-restart"); err != nil {
-		return fmt.Errorf("capturing favorites-persisted-after-restart snap: %w", err)
+	if err := snap(ctx, sess, "favorites-persisted-after-restart"); err != nil {
+		return err
 	}
 
 	// Select the favorite row and delete it with `d`.
 	if err := sess.SendKeys(ctx, "Enter"); err != nil {
 		return fmt.Errorf("focusing persisted favorite row: %w", err)
 	}
-	if err := waitAssert(ctx, sess, driver.CheckSpec{
-		Region: favDialog,
-		Clauses: []driver.Clause{
-			driver.Selected(favoritesJobName),
-			driver.Present("d remove favorite"),
-		},
-	}, driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("waiting for persisted favorite row selection: %w", err)
+	if err := mustWait(ctx, sess, "waiting for persisted favorite row selection", favDialog,
+		driver.Selected(favoritesJobName),
+		driver.Present("d remove favorite"),
+	); err != nil {
+		return err
 	}
 	if err := sess.SendKeys(ctx, "d"); err != nil {
 		return fmt.Errorf("pressing d to remove favorite: %w", err)
 	}
-	if err := waitAssert(ctx, sess, driver.CheckSpec{
-		Region:  driver.FooterRegion(),
-		Clauses: []driver.Clause{driver.Present("Removed from favorites")},
-	}, driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("waiting for removed-from-favorites toast: %w", err)
+	if err := mustWait(ctx, sess, "waiting for removed-from-favorites toast", driver.FooterRegion(),
+		driver.Present("Removed from favorites")); err != nil {
+		return err
 	}
-	if err := waitAssert(ctx, sess, driver.CheckSpec{
-		Region: favDialog,
-		Clauses: []driver.Clause{
-			driver.Present("No saved favorites"),
-			driver.Absent(favoritesJobName),
-		},
-	}, driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("verifying empty Favorites list after removal: %w", err)
+	if err := mustWait(ctx, sess, "verifying empty Favorites list after removal", favDialog,
+		driver.Present("No saved favorites"),
+		driver.Absent(favoritesJobName),
+	); err != nil {
+		return err
 	}
-	if _, err := sess.Snap(ctx, "favorites-after-remove"); err != nil {
-		return fmt.Errorf("capturing favorites-after-remove snap: %w", err)
+	if err := snap(ctx, sess, "favorites-after-remove"); err != nil {
+		return err
 	}
 
 	if err := assertTableRowCount(ctx, sess, "favorites", 0); err != nil {
@@ -194,29 +169,26 @@ func verifyFavoritePersistsAndRemove(ctx context.Context, sess DriverSession) er
 	if err := sess.SendKeys(ctx, "C-c"); err != nil {
 		return fmt.Errorf("closing Favorites picker after removal: %w", err)
 	}
-	if err := waitRegionGone(ctx, sess, favDialog, driver.DefaultWaitTimeout); err != nil {
+	if err := sess.WaitRegionGone(ctx, favDialog, driver.DefaultWaitTimeout); err != nil {
 		return fmt.Errorf("waiting for Favorites picker to close: %w", err)
 	}
 	if err := sess.SendKeys(ctx, "f"); err != nil {
 		return fmt.Errorf("reopening Favorites picker to confirm deletion: %w", err)
 	}
-	if err := waitAssert(ctx, sess, driver.CheckSpec{
-		Region: favDialog,
-		Clauses: []driver.Clause{
-			driver.Present("Search Favorites..."),
-			driver.Present("No saved favorites"),
-			driver.Absent(favoritesJobName),
-		},
-	}, driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("verifying Favorites remains empty after reopen: %w", err)
+	if err := mustWait(ctx, sess, "verifying Favorites remains empty after reopen", favDialog,
+		driver.Present("Search Favorites..."),
+		driver.Present("No saved favorites"),
+		driver.Absent(favoritesJobName),
+	); err != nil {
+		return err
 	}
-	if _, err := sess.Snap(ctx, "favorites-reopened-empty"); err != nil {
-		return fmt.Errorf("capturing favorites-reopened-empty snap: %w", err)
+	if err := snap(ctx, sess, "favorites-reopened-empty"); err != nil {
+		return err
 	}
 	if err := sess.SendKeys(ctx, "C-c"); err != nil {
 		return fmt.Errorf("closing empty Favorites picker: %w", err)
 	}
-	if err := waitRegionGone(ctx, sess, favDialog, driver.DefaultWaitTimeout); err != nil {
+	if err := sess.WaitRegionGone(ctx, favDialog, driver.DefaultWaitTimeout); err != nil {
 		return fmt.Errorf("waiting for empty Favorites picker to close: %w", err)
 	}
 	return nil
@@ -273,41 +245,31 @@ func verifyFavoritesOpenAndSelect(ctx context.Context, sess DriverSession) error
 	if err := waitDialogRightMeta(ctx, sess, favoritesTitle, "1 item", driver.DefaultWaitTimeout); err != nil {
 		return fmt.Errorf("verifying Favorites item count on open: %w", err)
 	}
-	if err := waitAssert(ctx, sess, driver.CheckSpec{
-		Region: favDialog,
-		Clauses: []driver.Clause{
-			driver.Present("Search Favorites..."),
-			driver.Present("S switch scope"),
-			driver.Present("enter focus results"),
-			driver.NoSelection(),
-		},
-	}, driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("verifying Favorites initial open state: %w", err)
+	if err := mustWait(ctx, sess, "verifying Favorites initial open state", favDialog,
+		driver.Present("Search Favorites..."),
+		driver.Present("S switch scope"),
+		driver.Present("enter focus results"),
+		driver.NoSelection(),
+	); err != nil {
+		return err
 	}
-
-	if _, err := sess.Snap(ctx, "favorites-open-input-focused"); err != nil {
-		return fmt.Errorf("capturing favorites-open-input-focused snap: %w", err)
+	if err := snap(ctx, sess, "favorites-open-input-focused"); err != nil {
+		return err
 	}
 
 	// Enter focuses and highlights the first row without navigating away.
 	if err := sess.SendKeys(ctx, "Enter"); err != nil {
 		return fmt.Errorf("pressing Enter to focus Favorites results: %w", err)
 	}
-	if err := waitAssert(ctx, sess, driver.CheckSpec{
-		Region: favDialog,
-		Clauses: []driver.Clause{
-			driver.Selected(favoritesJobName),
-			driver.Present("enter navigate"),
-			driver.Present("d remove favorite"),
-			driver.Present("r go to run history"),
-		},
-	}, driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("verifying Favorites selection and updated help after Enter: %w", err)
+	if err := mustWait(ctx, sess, "verifying Favorites selection and updated help after Enter", favDialog,
+		driver.Selected(favoritesJobName),
+		driver.Present("enter navigate"),
+		driver.Present("d remove favorite"),
+		driver.Present("r go to run history"),
+	); err != nil {
+		return err
 	}
-	if _, err := sess.Snap(ctx, "favorites-row-selected"); err != nil {
-		return fmt.Errorf("capturing favorites-row-selected snap: %w", err)
-	}
-	return nil
+	return snap(ctx, sess, "favorites-row-selected")
 }
 
 // verifyFavoritesRejectsUnderlyingJob proves that checking inside the Favorites
@@ -317,37 +279,29 @@ func verifyFavoritesRejectsUnderlyingJob(ctx context.Context, sess DriverSession
 	if err := sess.SendKeys(ctx, "Tab"); err != nil {
 		return fmt.Errorf("returning focus to Favorites input: %w", err)
 	}
-	if err := waitAssert(ctx, sess, driver.CheckSpec{
-		Region: favDialog,
-		Clauses: []driver.Clause{
-			driver.Present("enter focus results"),
-			driver.NoSelection(),
-		},
-	}, driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("waiting for Favorites input focus after Tab: %w", err)
+	if err := mustWait(ctx, sess, "waiting for Favorites input focus after Tab", favDialog,
+		driver.Present("enter focus results"),
+		driver.NoSelection(),
+	); err != nil {
+		return err
 	}
 	if err := sess.Type(ctx, "zzz-no-such-favorite"); err != nil {
 		return fmt.Errorf("typing non-matching filter in Favorites: %w", err)
 	}
-	if err := waitAssert(ctx, sess, driver.CheckSpec{
-		Region: favDialog,
-		Clauses: []driver.Clause{
-			driver.Present("No matching favorites"),
-			driver.Absent(favoritesJobName),
-		},
-	}, driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("verifying Favorites overlay excludes underlying %s job: %w", favoritesJobName, err)
+	if err := mustWait(ctx, sess, "verifying Favorites overlay excludes underlying "+favoritesJobName+" job", favDialog,
+		driver.Present("No matching favorites"),
+		driver.Absent(favoritesJobName),
+	); err != nil {
+		return err
 	}
 	// Prove DialogRegion scoping is active: the underlying screen still contains
 	// mobile-app, while Present(mobile-app) scoped to the dialog must fail.
-	if err := waitAssert(ctx, sess, driver.CheckSpec{
-		Region:  driver.ScreenRegion(),
-		Clauses: []driver.Clause{driver.Present(favoritesJobName)},
-	}, driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("verifying underlying screen still renders %s behind Favorites overlay: %w", favoritesJobName, err)
+	if err := mustWait(ctx, sess, "verifying underlying screen still renders "+favoritesJobName+" behind Favorites overlay", driver.ScreenRegion(),
+		driver.Present(favoritesJobName)); err != nil {
+		return err
 	}
 	var assertErr *driver.AssertError
-	if err := assertNow(ctx, sess, driver.CheckSpec{
+	if _, err := sess.AssertNow(ctx, driver.CheckSpec{
 		Region:  favDialog,
 		Clauses: []driver.Clause{driver.Present(favoritesJobName)},
 	}); err == nil {
@@ -362,15 +316,8 @@ func verifyFavoritesRejectsUnderlyingJob(ctx context.Context, sess DriverSession
 	if err := waitDialogRightMeta(ctx, sess, favoritesTitle, "1 item", driver.DefaultWaitTimeout); err != nil {
 		return fmt.Errorf("waiting for Favorites item count after clearing filter: %w", err)
 	}
-	if err := waitAssert(ctx, sess, driver.CheckSpec{
-		Region: favDialog,
-		Clauses: []driver.Clause{
-			driver.Present(favoritesJobName),
-		},
-	}, driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("waiting for Favorites list to restore after clearing filter: %w", err)
-	}
-	return nil
+	return mustWait(ctx, sess, "waiting for Favorites list to restore after clearing filter", favDialog,
+		driver.Present(favoritesJobName))
 }
 
 func openMobileAppViaGlobalSearch(ctx context.Context, sess DriverSession) error {
@@ -378,38 +325,30 @@ func openMobileAppViaGlobalSearch(ctx context.Context, sess DriverSession) error
 	if err := sess.SendKeys(ctx, "C-p"); err != nil {
 		return fmt.Errorf("opening Global Search: %w", err)
 	}
-	if err := waitAssert(ctx, sess, driver.CheckSpec{
-		Region:  searchDialog,
-		Clauses: []driver.Clause{driver.Present("Global Search")},
-	}, driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("waiting for Global Search dialog: %w", err)
+	if err := mustWait(ctx, sess, "waiting for Global Search dialog", searchDialog,
+		driver.Present("Global Search")); err != nil {
+		return err
 	}
 	if err := sess.SendKeys(ctx, "C-r"); err != nil {
 		return fmt.Errorf("clearing Global Search input: %w", err)
 	}
-	if err := waitAssert(ctx, sess, driver.CheckSpec{
-		Region:  searchDialog,
-		Clauses: []driver.Clause{driver.Present("Global Search")},
-	}, driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("waiting for Global Search dialog after clear: %w", err)
+	if err := mustWait(ctx, sess, "waiting for Global Search dialog after clear", searchDialog,
+		driver.Present("Global Search")); err != nil {
+		return err
 	}
 	if err := sess.Type(ctx, favoritesJobName); err != nil {
 		return fmt.Errorf("typing %q in Global Search: %w", favoritesJobName, err)
 	}
-	if err := waitAssert(ctx, sess, driver.CheckSpec{
-		Region:  searchDialog,
-		Clauses: []driver.Clause{driver.Present(favoritesJobName)},
-	}, driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("waiting for %s result in Global Search: %w", favoritesJobPath, err)
+	if err := mustWait(ctx, sess, "waiting for "+favoritesJobPath+" result in Global Search", searchDialog,
+		driver.Present(favoritesJobName)); err != nil {
+		return err
 	}
 	if err := sess.SendKeys(ctx, "Enter"); err != nil {
 		return fmt.Errorf("focusing Global Search results: %w", err)
 	}
-	if err := waitAssert(ctx, sess, driver.CheckSpec{
-		Region:  searchDialog,
-		Clauses: []driver.Clause{driver.Selected(favoritesJobName)},
-	}, driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("waiting for %s row selection in Global Search: %w", favoritesJobPath, err)
+	if err := mustWait(ctx, sess, "waiting for "+favoritesJobPath+" row selection in Global Search", searchDialog,
+		driver.Selected(favoritesJobName)); err != nil {
+		return err
 	}
 	if err := sess.SendKeys(ctx, "Enter"); err != nil {
 		return fmt.Errorf("opening %s from Global Search: %w", favoritesJobPath, err)
@@ -423,98 +362,22 @@ func openMobileAppViaGlobalSearch(ctx context.Context, sess DriverSession) error
 	return nil
 }
 
-func assertNow(ctx context.Context, sess DriverSession, spec driver.CheckSpec) error {
-	if ac, ok := sess.(assertCapableSession); ok {
-		_, err := ac.AssertNow(ctx, spec)
-		return err
-	}
-	ansi, err := sess.ScreenANSI(ctx)
+func mustWait(ctx context.Context, sess DriverSession, what string, region driver.RegionSpec, clauses ...driver.Clause) error {
+	_, err := sess.WaitAssert(ctx, driver.CheckSpec{
+		Region:  region,
+		Clauses: clauses,
+	}, driver.DefaultWaitTimeout)
 	if err != nil {
-		return err
+		return fmt.Errorf("%s: %w", what, err)
 	}
-	frame := driver.ParseFrame(ansi)
-	res := driver.Evaluate(frame, spec)
-	if res.OK {
-		return nil
-	}
-	var rect *driver.Rect
-	if res.HasRegion {
-		r := res.Region.Outer
-		rect = &r
-	}
-	return &driver.AssertError{
-		Err:           res.RegionErr,
-		Spec:          spec,
-		ResolvedRect:  rect,
-		Mode:          "now",
-		FramesChecked: 1,
-		Failures:      res.Failures,
-		LastFrame:     frame,
-	}
+	return nil
 }
 
-func waitAssert(ctx context.Context, sess DriverSession, spec driver.CheckSpec, timeout time.Duration) error {
-	if ac, ok := sess.(assertCapableSession); ok {
-		_, err := ac.WaitAssert(ctx, spec, timeout)
-		return err
+func snap(ctx context.Context, sess DriverSession, name string) error {
+	if _, err := sess.Snap(ctx, name); err != nil {
+		return fmt.Errorf("capturing %s snap: %w", name, err)
 	}
-	if timeout <= 0 {
-		timeout = driver.DefaultWaitTimeout
-	}
-	deadline := time.Now().Add(timeout)
-	ticker := time.NewTicker(50 * time.Millisecond)
-	defer ticker.Stop()
-
-	start := time.Now()
-	frames := 0
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		ansi, err := sess.ScreenANSI(ctx)
-		if err != nil {
-			return err
-		}
-		frames++
-		frame := driver.ParseFrame(ansi)
-		res := driver.Evaluate(frame, spec)
-		if res.OK {
-			return nil
-		}
-		if time.Now().After(deadline) {
-			var rect *driver.Rect
-			if res.HasRegion {
-				r := res.Region.Outer
-				rect = &r
-			}
-			return &driver.AssertError{
-				Err:           res.RegionErr,
-				Spec:          spec,
-				ResolvedRect:  rect,
-				Mode:          "wait",
-				Timeout:       timeout,
-				Elapsed:       time.Since(start),
-				FramesChecked: frames,
-				Failures:      res.Failures,
-				LastFrame:     frame,
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-		}
-	}
-}
-
-func waitRegionGone(ctx context.Context, sess DriverSession, region driver.RegionSpec, timeout time.Duration) error {
-	if ac, ok := sess.(assertCapableSession); ok {
-		return ac.WaitRegionGone(ctx, region, timeout)
-	}
-	return waitAssert(ctx, sess, driver.CheckSpec{
-		Region:     region,
-		RegionGone: true,
-	}, timeout)
+	return nil
 }
 
 func waitDialogRightMeta(ctx context.Context, sess DriverSession, title, wantRight string, timeout time.Duration) error {
