@@ -324,3 +324,29 @@ destinations.
 task test:e2e -- -scenario search-job-build-log
 task test:e2e -- -scenario search-job-build-log,home-authenticated
 ```
+
+### Live replay control
+
+`replay-build-navigation` (opt-in suite `replay-proof`) drives Global Search →
+`DevTeam/Frontend/mobile-app` → the exact successful build from the fixture.
+To test replay itself, keep the same assertions in both controls. In a Go
+build overlay outside the repo, substitute only the rendered build headline
+in `src/ui/components/build/build.go`: change
+`accent.Render("Build " + runName)` to `accent.Render("Build #999999")`.
+Use an absolute overlay path and do not edit the fixture or scenario. From the
+repo root, with `OVERLAY` set to that generated JSON:
+
+```bash
+GOFLAGS="-overlay=$OVERLAY" go run ./dev/e2e -scenario replay-build-navigation
+# Expect failure at exact-build-header. Set B to that run's failure-bundle path.
+GOFLAGS="-overlay=$OVERLAY" go run ./dev/e2e -replay "$B"
+go run ./dev/e2e -replay "$B"
+```
+
+Expect `reproduced` with the overlay, then `not reproduced` with the corrected
+binary, both at `exact-build-header`. Check `replay.json` for distinct fresh
+run IDs and the fixture build number. The first run's sanitized failure pane
+should show `Build #999999`; the second run's sanitized `after.ansi` should
+show the fixture's exact number. Compare a file checksum inventory of `$B`
+before and after, and check that only the published evidence remains under
+both replay output directories. Follow [owned-run cleanup and timing limits](../../../../docs/e2e.md#replay-a-recorded-failure).

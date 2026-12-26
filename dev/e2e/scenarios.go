@@ -81,6 +81,7 @@ func registerDefaultScenarios(reg *Registry) error {
 			return err
 		}
 	}
+	registerReplayBuild(reg)
 	return nil
 }
 

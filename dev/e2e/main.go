@@ -57,6 +57,7 @@ func runCLIWithDeps(ctx context.Context, args []string, reg *Registry, deps cliD
 		scenarioFlag stringSliceFlag
 		listFlag     = fs.Bool("list", false, "List registered suites and scenario IDs without starting Jenkins")
 		validateFlag = fs.Bool("validate", false, "Validate scenario registrations offline (standalone)")
+		replayFlag   = fs.String("replay", "", "Replay a supported failure bundle directory against new disposable Jenkins")
 		coverageFlag = fs.Bool("coverage", false, "Report the route inventory without starting Jenkins")
 		formatFlag   = fs.String("format", "text", "Coverage output format: text or json")
 		summaryFlag  = fs.String("summary", "", "Optional suite summary.json to overlay on the coverage inventory")
@@ -81,6 +82,7 @@ Examples:
   go run ./dev/e2e -validate
   go run ./dev/e2e -coverage
   go run ./dev/e2e -coverage -format json -summary dist/e2e/<run-id>/summary.json
+  go run ./dev/e2e -replay dist/e2e/<run-id>/scenarios/<scenario-run-id>/failure-bundle
   go run ./dev/e2e -suite full
   go run ./dev/e2e -scenario home-authenticated
   go run ./dev/e2e -scenario home-restart-state,home-authenticated
@@ -112,6 +114,16 @@ Flags:
 		}
 		fmt.Fprintln(stdout, "e2e: scenario registrations valid")
 		return 0
+	}
+
+	var replaySet bool
+	fs.Visit(func(f *flag.Flag) { replaySet = replaySet || f.Name == "replay" })
+	if replaySet {
+		if fs.NFlag() != 1 || *replayFlag == "" {
+			fmt.Fprintln(stderr, "e2e: -replay requires a bundle directory and cannot be combined with other options")
+			return 2
+		}
+		return runReplayCLI(ctx, *replayFlag, reg, deps, stdout, stderr)
 	}
 
 	var suiteSet, coverageOptions bool

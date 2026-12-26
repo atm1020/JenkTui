@@ -4,10 +4,10 @@
       "scenario": "favorites-lifecycle",
       "suite": "smoke",
       "routes": [
-        "favorites/open-key",
         "favorites/add-from-job",
-        "favorites/focus-results",
         "favorites/filter",
+        "favorites/focus-results",
+        "favorites/open-key",
         "favorites/remove-from-picker",
         "favorites/restart",
         "job-and-build/job-from-search",
@@ -31,17 +31,27 @@
       ]
     },
     {
+      "scenario": "replay-build-navigation",
+      "suite": "full",
+      "routes": [
+        "job-and-build/build-from-job",
+        "job-and-build/job-from-search",
+        "search-and-browse/open-key",
+        "search-and-browse/query-job"
+      ]
+    },
+    {
       "scenario": "search-job-build-log",
       "suite": "smoke",
       "routes": [
         "home-theme-help/return-home",
-        "job-and-build/job-from-search",
-        "job-and-build/job-from-build-back",
         "job-and-build/build-from-job",
         "job-and-build/build-select-stage",
+        "job-and-build/job-from-build-back",
+        "job-and-build/job-from-search",
         "log-viewer/full-from-build",
-        "log-viewer/unzoom-from-log",
         "log-viewer/search",
+        "log-viewer/unzoom-from-log",
         "search-and-browse/open-key",
         "search-and-browse/query-job"
       ]
@@ -53,8 +63,8 @@
         "job-and-build/job-from-search",
         "search-and-browse/open-key",
         "search-and-browse/query-job",
-        "trigger-and-my-runs/trigger-from-job",
-        "trigger-and-my-runs/my-runs-key"
+        "trigger-and-my-runs/my-runs-key",
+        "trigger-and-my-runs/trigger-from-job"
       ]
     }
   ],

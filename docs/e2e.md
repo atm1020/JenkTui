@@ -96,8 +96,28 @@ A summary with a removed scenario or changed suite/route set is rejected rather 
 
 [`coverage_routes.json`](../dev/e2e/coverage_routes.json) owns stable `feature/entry` IDs, entry points and observable outcomes. A feature ID is the file stem of its [live recipe](../.agents/skills/verify-jenktui/features/README.md). Add new routes there, then reference the exact IDs in the scenario `Routes` field in [`scenarios.go`](../dev/e2e/scenarios.go); the executable registry selects suite members, and the baseline records reviewed membership. Use a new ID when the route contract materially changes. For example, `favorites/open-key` is registered by `favorites-lifecycle`, but `favorites/open-palette` and `favorites/open-scope-switch` are gaps. `trigger-my-runs` submits from the job page and observes My Runs afterward; it does not cover `trigger-and-my-runs/trigger-from-my-runs`.
 
+## Replay a recorded failure
+
+Use `go run ./dev/jt inspect <failure-bundle>` for offline triage. To check whether a supported failure recurs against fresh Jenkins and the current checkout:
+
+```bash
+task test:e2e -- -replay 'dist/e2e/<suite-run-id>/scenarios/<scenario-run-id>/failure-bundle'
+```
+
+Replay is opt-in. The v1 recipe supports only `replay-build-navigation` (full suite), not arbitrary v1 bundles or Jenkins' own Replay Script feature. The runner validates the manifest, fixture fingerprint, terminal profile and complete allowlisted trace through the first failing step before starting Docker. It does not execute recorded commands, use the recorded controller or recover arbitrary redacted inputs. The only typed text is the checked-in fixture job name. The fresh fixture must have the same seed digest; its successful `lastCompletedBuild` number is used to assert the exact selected build row and build header.
+
+| Verdict | Meaning | Exit |
+| --- | --- | --- |
+| `reproduced` | The same step failed with the same supported observation class (e.g. a resolved pane whose contents did not match). | 0 |
+| `not reproduced` | The originally failing step passed; steps beyond it were not run. | 0 |
+| `divergent failure` | A different step failed first, or the same step failed differently or inconclusively. Lifecycle, cleanup or evidence failures can also make the run divergent. | 1 |
+| `unmet precondition` | Input validation, startup or a required fixture/terminal condition prevented comparison. | 2 |
+
+Replay prints the differing/failing step (or setup phase) and writes `dist/e2e-replay/replay-*/replay.json` with the original failure reference, observed steps and fresh run IDs once execution is attempted. Input rejected before setup has a diagnostic only; handled interruption exits 130. The report points to a new sanitized failure bundle or a sanitized passing capture when available. The input bundle is read-only. Same-class failure does not establish the same root cause; use both bundles to investigate. Replay uses bounded readiness polling rather than recorded sleeps or timestamps. It does not restore Jenkins build history, queues, prior terminal state, or original scheduling, so timing-dependent failures may not recur.
+
+The shared runner removes its private tmux server, isolated state, Docker container and volume on success, failure and handled cancellation. It discards raw scratch output, retaining only the published evidence. After an abrupt kill, identify the exact owned IDs from `replay.json`, or from the replay directory's `.work-*/evidence/` suite and scenario directory names if no report was written. Use `go run ./dev/smoke down -id <suite-run-id>` for that controller and `tmux -L jtv-<scenario-run-id> kill-server` for that private terminal, then remove only that run's `.work-*` directory. Never reset a developer controller. See the [fault/correction control](../.agents/skills/verify-jenktui/features/job-and-build.md#live-replay-control).
+
 ## Implementation roadmap (future)
 
-1. Add offline bundle inspection, then replay tooling. Use the existing versioned bundle and recorded actions/observations to reproduce and diagnose failures without Jenkins where feasible. Today's bundle can be read by hand; neither offline inspect nor automated replay is available.
-2. Expand route automation by risk: state-changing and persistence regressions first, then alternate paths and layout variants. Add minimal separate seed profiles only when an existing fixture cannot represent the contract.
-3. Pilot opt-in live CI using the same `task test:e2e` entry point as local runs. Provision the LTS image and tmux on a Docker-capable runner, use isolated run resources, bound runtime, and upload reviewed sanitized failure diagnostics. Keep offline checks fast and Docker-free. After measuring reliability and runtime, consider gating changes on the small smoke suite and putting broader coverage on a scheduled or on-demand job. Do not retry failing scenarios into a green result. No live E2E CI job is wired today.
+1. Expand route automation by risk: state-changing and persistence regressions first, then alternate paths and layout variants. Add minimal separate seed profiles only when an existing fixture cannot represent the contract.
+2. Pilot opt-in live CI using the same `task test:e2e` entry point as local runs. Provision the LTS image and tmux on a Docker-capable runner, use isolated run resources, bound runtime, and upload reviewed sanitized failure diagnostics. Keep offline checks fast and Docker-free. After measuring reliability and runtime, consider gating changes on the small smoke suite and putting broader coverage on a scheduled or on-demand job. Do not retry failing scenarios into a green result. No live E2E CI job is wired today.

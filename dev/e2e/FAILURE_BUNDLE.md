@@ -19,7 +19,7 @@ original failure.
 | --- | --- |
 | `manifest.json` | Versioned machine-readable manifest (`schema_version: "1.0.0"`). |
 | `summary.md` | Human/agent-readable Markdown investigation summary. |
-| `events.json` | Ordered, timestamped, sanitized replay events (preconditions, actions, waits, assertions, lifecycle). |
+| `events.json` | Ordered, timestamped, sanitized diagnostic events (preconditions, actions, waits, assertions, lifecycle). Only an opt-in versioned recipe can replay a trace. |
 | `screens/before.txt` / `.ansi` | Initial before screen (when captured). |
 | `screens/failure.txt` / `.ansi` | Failure screen captured before teardown. |
 | `screens/failure-cells.json` | Bounded cell/style summary parsed via `driver.ParseFrame`. |
@@ -38,6 +38,16 @@ frame. Use `--assertions` to find recorded assertion sequence numbers and
 [offline recipe](../../.agents/skills/verify-jenktui/SKILL.md#inspect-an-e2e-failure-bundle-offline).
 The v1 writer may encode the event array as a JSON string; the inspector also
 accepts a direct array. It does not recover the original assertion-time frames.
+
+## Live replay
+
+See [replay prerequisites, verdicts and cleanup](../../docs/e2e.md#replay-a-recorded-failure).
+`replay-build-navigation` records `replay-v1:<step-id>` assertion markers with
+an outcome and, on failure, a coarse observation class (`mismatch`, `region`,
+or `error`). The runner validates the ordered trace and original failure
+reference, then uses the checked-in implementation of those steps. The bundle
+is not an executable script. Recorded timestamps and assertion diagnostic
+strings do not control replay.
 
 ## Manifest Schema (`v1.0.0`)
 
