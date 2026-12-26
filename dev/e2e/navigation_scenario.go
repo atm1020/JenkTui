@@ -24,13 +24,14 @@ const (
 )
 
 var (
-	navJobCrumbRe    = regexp.MustCompile(`DevTeam.*Frontend.*mobile-app`)
+	navJobCrumbRe    = navCrumbRegex("")
+	navBuildHeaderRe = regexp.MustCompile(`Build #[0-9]+\b`)
 	navBuildsRe      = regexp.MustCompile(navBuildsTitle)
 	navStagesRe      = regexp.MustCompile(navStagesTitle)
 	navStepsRe       = regexp.MustCompile(navStepsTitle)
 	navLogRe         = regexp.MustCompile(navLogTitle)
 	navLoadingRe     = regexp.MustCompile(`Loading (?:job|build|stages|\S+ stage)\.\.\.|Loading .* stage…`)
-	navLogMatchRe    = regexp.MustCompile(`[1-9][0-9]*/[1-9][0-9]*`)
+	navLogMatchRe    = regexp.MustCompile(`Matches: [1-9][0-9]*/[1-9][0-9]*`)
 	navHomeCrumbRe   = regexp.MustCompile(`(?i)Local.*home`)
 )
 
@@ -81,6 +82,9 @@ func runSearchJobBuildLog(ctx context.Context, sc *ScenarioContext) error {
 		return err
 	}
 
+	if err := sess.Note(fmt.Sprintf("Jenkins fixture %s lastCompletedBuild #%d (%s)", navJobPath, buildInfo.Number, buildInfo.Result)); err != nil {
+		return err
+	}
 	if err := openExactJobViaGlobalSearch(ctx, sess, navJobName, navJobParent, navJobCrumbRe, buildInfo.Number); err != nil {
 		return err
 	}
@@ -92,7 +96,7 @@ func runSearchJobBuildLog(ctx context.Context, sc *ScenarioContext) error {
 	if err != nil {
 		return err
 	}
-	if err := openBuildAndVerifyStages(ctx, sess, navJobName, buildInfo.Number, stages); err != nil {
+	if err := openBuildAndVerifyStages(ctx, sess, buildInfo.Number, stages); err != nil {
 		return err
 	}
 
@@ -100,11 +104,11 @@ func runSearchJobBuildLog(ctx context.Context, sc *ScenarioContext) error {
 	if err != nil {
 		return err
 	}
-	if err := openLogAndVerifyLine(ctx, sess, navJobName, buildInfo.Number, knownLogLine); err != nil {
+	if err := openLogAndVerifyLine(ctx, sess, buildInfo.Number, knownLogLine); err != nil {
 		return err
 	}
 
-	return navigateBackAndVerifyDestinations(ctx, sess, sc.Env.JenkinsURL, navJobName, buildInfo.Number)
+	return navigateBackAndVerifyDestinations(ctx, sess, sc.Env.JenkinsURL, buildInfo.Number)
 }
 
 // fetchFixtureLogLine verifies that wantMarker appears in Jenkins' read-only
@@ -115,37 +119,41 @@ func fetchFixtureLogLine(ctx context.Context, sess DriverSession, jobURLPath str
 	if err != nil {
 		return "", fmt.Errorf("fetching console log from %s: %w", apiPath, err)
 	}
-	logText := string(raw)
-	if !strings.Contains(logText, wantMarker) {
+	if !regexp.MustCompile(`(?m)` + regexp.QuoteMeta(wantMarker) + `[\t \r]*$`).Match(raw) {
 		return "", fmt.Errorf("Jenkins console log %s missing expected line %q", apiPath, wantMarker)
+	}
+	if err := sess.Note(fmt.Sprintf("Jenkins GET %s contains line %q", apiPath, wantMarker)); err != nil {
+		return "", err
 	}
 	return wantMarker, nil
 }
 
-// openLogAndVerifyLine opens the zoomed full console log (`L`), searches for
+// openLogAndVerifyLine opens and zooms the full console log, searches for
 // the Jenkins-verified line, and asserts it is rendered inside the [3] log pane
 // with a non-zero match counter and loaded status line.
 func openLogAndVerifyLine(
 	ctx context.Context,
 	sess DriverSession,
-	jobName string,
 	buildNum int,
 	knownLine string,
 ) error {
 	if err := sess.SendKeys(ctx, "L"); err != nil {
-		return fmt.Errorf("opening zoomed console log for build #%d: %w", buildNum, err)
+		return fmt.Errorf("focusing full console log for build #%d: %w", buildNum, err)
 	}
-	logCrumbRe := regexp.MustCompile(regexp.QuoteMeta(jobName) + `.*console`)
+	logCrumbRe := navCrumbRegex(fmt.Sprintf("  %d  console", buildNum))
 	if _, err := sess.WaitCrumb(ctx, logCrumbRe, driver.DefaultWaitTimeout); err != nil {
 		return fmt.Errorf("waiting for console log breadcrumb for build #%d: %w", buildNum, err)
 	}
 	logPane := driver.PaneRegionRegex(navLogRe)
-	if err := mustWait(ctx, sess, fmt.Sprintf("waiting for zoomed console log to load for build #%d", buildNum),
+	if err := mustWait(ctx, sess, fmt.Sprintf("waiting for full console log to load for build #%d", buildNum),
 		logPane,
 		driver.Present("Loaded:"),
 		driver.AbsentRegex(navLoadingRe),
 	); err != nil {
 		return err
+	}
+	if err := sess.SendKeys(ctx, "z"); err != nil {
+		return fmt.Errorf("zooming the full console: %w", err)
 	}
 	if err := mustWait(ctx, sess, "waiting for zoomed log border indicator",
 		driver.ScreenRegion(),
@@ -157,6 +165,9 @@ func openLogAndVerifyLine(
 	if err := sess.SendKeys(ctx, "/"); err != nil {
 		return fmt.Errorf("focusing log search input: %w", err)
 	}
+	if err := mustWait(ctx, sess, "waiting for log search input", logPane, driver.Present("Search in logs...")); err != nil {
+		return err
+	}
 	if err := sess.Type(ctx, knownLine); err != nil {
 		return fmt.Errorf("typing known log line %q in log search: %w", knownLine, err)
 	}
@@ -165,7 +176,7 @@ func openLogAndVerifyLine(
 	}
 	if err := mustWait(ctx, sess, fmt.Sprintf("verifying Jenkins log line %q inside [3] log pane", knownLine),
 		logPane,
-		driver.Present(knownLine),
+		driver.PresentRegex(regexp.MustCompile(regexp.QuoteMeta(knownLine)+`\s*$`)),
 		driver.PresentRegex(navLogMatchRe),
 	); err != nil {
 		return err
@@ -180,36 +191,31 @@ func navigateBackAndVerifyDestinations(
 	ctx context.Context,
 	sess DriverSession,
 	serverURL string,
-	jobName string,
 	buildNum int,
 ) error {
 	// 1. Unzoom log back to split build page.
 	if err := sess.SendKeys(ctx, "z"); err != nil {
 		return fmt.Errorf("unzooming console log back to build #%d: %w", buildNum, err)
 	}
-	buildCrumbRe := regexp.MustCompile(regexp.QuoteMeta(jobName) + `.*\b` + fmt.Sprintf("%d", buildNum) + `\b`)
-	if _, err := sess.WaitCrumb(ctx, buildCrumbRe, driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("waiting for build #%d breadcrumb after unzoom: %w", buildNum, err)
-	}
-	if err := mustWait(ctx, sess, "verifying console breadcrumb cleared after unzoom",
-		driver.FooterRegion(), driver.Absent("console")); err != nil {
+	if err := mustWait(ctx, sess, "waiting for split build layout after unzoom", driver.ScreenRegion(),
+		driver.Present("[1] stages"), driver.Absent("zoomed")); err != nil {
 		return err
 	}
-	if err := mustWait(ctx, sess, fmt.Sprintf("verifying split build #%d active after unzoom", buildNum),
-		driver.ScreenRegion(),
-		driver.Present(fmt.Sprintf("Build #%d", buildNum)),
-		driver.Present("Stage ID:"),
-		driver.Absent("zoomed"),
-		driver.AbsentRegex(navLoadingRe),
-	); err != nil {
+	if err := sess.SendKeys(ctx, "1"); err != nil {
+		return fmt.Errorf("returning focus to build stages: %w", err)
+	}
+	if _, err := sess.WaitCrumb(ctx, navCrumbRegex(fmt.Sprintf("  %d", buildNum)), driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("waiting for build #%d breadcrumb after focusing stages: %w", buildNum, err)
+	}
+	if err := waitBuildLoaded(ctx, sess, buildNum); err != nil {
 		return err
 	}
 	if err := snap(ctx, sess, "nav-07-back-build"); err != nil {
 		return err
 	}
 
-	// 2. Return from build page to job page via Ctrl+J.
-	if err := sess.SendKeys(ctx, "C-j"); err != nil {
+	// 2. Back to the same job in router history.
+	if err := sess.SendKeys(ctx, "b"); err != nil {
 		return fmt.Errorf("returning from build #%d to %s job page: %w", buildNum, navJobPath, err)
 	}
 	if _, err := sess.WaitCrumb(ctx, navJobCrumbRe, driver.DefaultWaitTimeout); err != nil {
@@ -218,11 +224,7 @@ func navigateBackAndVerifyDestinations(
 	if err := waitJobBuildSelected(ctx, sess, buildNum); err != nil {
 		return fmt.Errorf("after returning to job page: %w", err)
 	}
-	if err := mustWait(ctx, sess, fmt.Sprintf("verifying Build #%d is no longer active on job page", buildNum),
-		driver.ScreenRegion(),
-		driver.Absent(fmt.Sprintf("Build #%d", buildNum)),
-		driver.AbsentRegex(navLoadingRe),
-	); err != nil {
+	if err := waitNavCheck(ctx, sess, "checking for stale build content on job page", backJobScreenCheck()); err != nil {
 		return err
 	}
 	if err := snap(ctx, sess, "nav-08-back-job"); err != nil {
@@ -248,51 +250,39 @@ func navigateBackAndVerifyDestinations(
 	return snap(ctx, sess, "nav-09-back-home")
 }
 
-// Immediate assertion helpers used by offline negative tests to prove that
-// wrong build numbers, loading spinners, wrong panes, and stale backgrounds fail.
-
-func assertJobBuildSelectedNow(ctx context.Context, sess DriverSession, wantBuildNum int) error {
-	_, err := sess.AssertNow(ctx, driver.CheckSpec{
-		Region:  driver.PaneRegionRegex(navBuildsRe),
-		Clauses: []driver.Clause{driver.SelectedRegex(buildTokenRegex(wantBuildNum))},
-	})
-	return err
+func waitNavCheck(ctx context.Context, sess DriverSession, what string, spec driver.CheckSpec) error {
+	return mustWait(ctx, sess, what, spec.Region, spec.Clauses...)
 }
 
-func assertBuildLoadedNow(ctx context.Context, sess DriverSession, buildNum int) error {
-	_, err := sess.AssertNow(ctx, driver.CheckSpec{
+func jobSelectionCheck(buildNum int) driver.CheckSpec {
+	return driver.CheckSpec{
+		Region:  driver.PaneRegionRegex(navBuildsRe),
+		Clauses: []driver.Clause{driver.SelectedRegex(buildTokenRegex(buildNum))},
+	}
+}
+
+func buildLoadedCheck(buildNum int) driver.CheckSpec {
+	return driver.CheckSpec{
 		Region: driver.ScreenRegion(),
 		Clauses: []driver.Clause{
-			driver.Present(fmt.Sprintf("Build #%d", buildNum)),
+			driver.PresentRegex(regexp.MustCompile(fmt.Sprintf(`Build #%d\b`, buildNum))),
 			driver.Present("Stage ID:"),
 			driver.AbsentRegex(navLoadingRe),
 		},
-	})
-	return err
-}
-
-func assertStageInPaneNow(ctx context.Context, sess DriverSession, stageName string) error {
-	_, err := sess.AssertNow(ctx, driver.CheckSpec{
-		Region:  driver.PaneRegionRegex(navStagesRe),
-		Clauses: []driver.Clause{driver.Selected(stageName)},
-	})
-	return err
-}
-
-func assertJobDestinationActiveNow(ctx context.Context, sess DriverSession, buildNum int) error {
-	if _, err := sess.AssertNow(ctx, driver.CheckSpec{
-		Region:  driver.FooterRegion(),
-		Clauses: []driver.Clause{driver.PresentRegex(navJobCrumbRe), driver.Absent("console")},
-	}); err != nil {
-		return err
 	}
-	if _, err := sess.AssertNow(ctx, driver.CheckSpec{
+}
+
+// The timeline highlights only the stage label, not a full row. Match its
+// selection caret together with the stage name inside the stages pane.
+func selectedStage(stageName string) driver.Clause {
+	return driver.PresentRegex(regexp.MustCompile(`^\s*▸\s+\S+\s+` + regexp.QuoteMeta(stageName) + `\s*(?:│|$)`))
+}
+
+func backJobScreenCheck() driver.CheckSpec {
+	return driver.CheckSpec{
 		Region:  driver.ScreenRegion(),
-		Clauses: []driver.Clause{driver.Absent(fmt.Sprintf("Build #%d", buildNum))},
-	}); err != nil {
-		return err
+		Clauses: []driver.Clause{driver.AbsentRegex(navBuildHeaderRe), driver.AbsentRegex(navLoadingRe)},
 	}
-	return assertJobBuildSelectedNow(ctx, sess, buildNum)
 }
 
 // fetchFixtureStages reads the wfapi stage list for a specific build number
@@ -321,15 +311,13 @@ func fetchFixtureStages(ctx context.Context, sess DriverSession, jobURLPath stri
 func openBuildAndVerifyStages(
 	ctx context.Context,
 	sess DriverSession,
-	jobName string,
 	buildNum int,
 	stages []fixtureStage,
 ) error {
 	if err := sess.SendKeys(ctx, "Enter"); err != nil {
 		return fmt.Errorf("opening build #%d from [1] builds: %w", buildNum, err)
 	}
-	buildCrumbRe := regexp.MustCompile(regexp.QuoteMeta(jobName) + `.*\b` + fmt.Sprintf("%d", buildNum) + `\b`)
-	if _, err := sess.WaitCrumb(ctx, buildCrumbRe, driver.DefaultWaitTimeout); err != nil {
+	if _, err := sess.WaitCrumb(ctx, navCrumbRegex(fmt.Sprintf("  %d", buildNum)), driver.DefaultWaitTimeout); err != nil {
 		return fmt.Errorf("waiting for build #%d breadcrumb: %w", buildNum, err)
 	}
 	if err := waitBuildLoaded(ctx, sess, buildNum); err != nil {
@@ -341,7 +329,7 @@ func openBuildAndVerifyStages(
 	for _, st := range stages {
 		clauses = append(clauses, driver.Present(st.Name))
 	}
-	clauses = append(clauses, driver.Selected(stages[0].Name))
+	clauses = append(clauses, selectedStage(stages[0].Name))
 	if err := mustWait(ctx, sess, fmt.Sprintf("verifying build #%d stages and initial selection %q in [1] stages pane", buildNum, stages[0].Name),
 		stagesPane, clauses...); err != nil {
 		return err
@@ -355,7 +343,7 @@ func openBuildAndVerifyStages(
 		return fmt.Errorf("moving stage selection to %q: %w", stages[1].Name, err)
 	}
 	if err := mustWait(ctx, sess, fmt.Sprintf("verifying %q selected in [1] stages pane", stages[1].Name),
-		stagesPane, driver.Selected(stages[1].Name)); err != nil {
+		stagesPane, selectedStage(stages[1].Name)); err != nil {
 		return err
 	}
 	stepsPane := driver.PaneRegionRegex(navStepsRe)
@@ -369,12 +357,7 @@ func openBuildAndVerifyStages(
 // waitBuildLoaded waits until the build header matches buildNum, loaded stage
 // metadata ("Stage ID:") is visible, and no loading placeholder remains.
 func waitBuildLoaded(ctx context.Context, sess DriverSession, buildNum int) error {
-	return mustWait(ctx, sess, fmt.Sprintf("waiting for build #%d loaded details", buildNum),
-		driver.ScreenRegion(),
-		driver.Present(fmt.Sprintf("Build #%d", buildNum)),
-		driver.Present("Stage ID:"),
-		driver.AbsentRegex(navLoadingRe),
-	)
+	return waitNavCheck(ctx, sess, fmt.Sprintf("waiting for build #%d loaded details", buildNum), buildLoadedCheck(buildNum))
 }
 
 // fetchFixtureBuild reads the latest completed build for jobURLPath from Jenkins'
@@ -428,27 +411,26 @@ func openExactJobViaGlobalSearch(
 	if err := sess.Type(ctx, jobName); err != nil {
 		return fmt.Errorf("typing %q in Global Search: %w", jobName, err)
 	}
+	if err := sess.SendKeys(ctx, "Enter"); err != nil {
+		return fmt.Errorf("submitting Global Search for %q: %w", jobName, err)
+	}
 	if err := waitDialogRightMeta(ctx, sess, navSearchTitle, "1 item", driver.DefaultWaitTimeout); err != nil {
 		return fmt.Errorf("waiting for unambiguous 1 item result for %s: %w", navJobPath, err)
 	}
-	if err := mustWait(ctx, sess, "waiting for exact "+navJobPath+" result in Global Search", searchDialog,
-		driver.Present(jobName),
-		driver.Present(parentPath),
-	); err != nil {
+	leafRe := regexp.MustCompile(`\s` + regexp.QuoteMeta(jobName) + `(?:\s|$)`)
+	parentRe := regexp.MustCompile(`^\s*` + regexp.QuoteMeta(parentPath) + `\s*$`)
+	if err := mustWait(ctx, sess, "waiting for exact "+navJobPath+" row selection in Global Search", searchDialog,
+		driver.SelectedRegex(leafRe), driver.PresentRegex(parentRe)); err != nil {
 		return err
 	}
 	if err := snap(ctx, sess, "nav-02-search-results"); err != nil {
 		return err
 	}
 	if err := sess.SendKeys(ctx, "Enter"); err != nil {
-		return fmt.Errorf("focusing Global Search results: %w", err)
-	}
-	if err := mustWait(ctx, sess, "waiting for "+navJobPath+" row selection in Global Search", searchDialog,
-		driver.Selected(jobName)); err != nil {
-		return err
-	}
-	if err := sess.SendKeys(ctx, "Enter"); err != nil {
 		return fmt.Errorf("opening %s from Global Search: %w", navJobPath, err)
+	}
+	if err := sess.WaitRegionGone(ctx, searchDialog, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("waiting for Global Search to close: %w", err)
 	}
 	if _, err := sess.WaitCrumb(ctx, crumbRe, driver.DefaultWaitTimeout); err != nil {
 		return fmt.Errorf("waiting for %s breadcrumb: %w", navJobPath, err)
@@ -462,10 +444,12 @@ func openExactJobViaGlobalSearch(
 // waitJobBuildSelected waits for the [1] builds pane to highlight the exact
 // correlated fixture build number (#N).
 func waitJobBuildSelected(ctx context.Context, sess DriverSession, wantBuildNum int) error {
-	buildRe := buildTokenRegex(wantBuildNum)
-	buildsPane := driver.PaneRegionRegex(navBuildsRe)
-	return mustWait(ctx, sess, fmt.Sprintf("waiting for #%d selected in [1] builds pane", wantBuildNum), buildsPane,
-		driver.SelectedRegex(buildRe))
+	return waitNavCheck(ctx, sess, fmt.Sprintf("waiting for #%d selected in [1] builds pane", wantBuildNum), jobSelectionCheck(wantBuildNum))
+}
+
+func navCrumbRegex(suffix string) *regexp.Regexp {
+	path := "DevTeam  Frontend  mobile-app" + suffix
+	return regexp.MustCompile(`│\s+` + regexp.QuoteMeta(path) + `\s+(?:│\s+)?\? help\s*$`)
 }
 
 func buildTokenRegex(buildNum int) *regexp.Regexp {

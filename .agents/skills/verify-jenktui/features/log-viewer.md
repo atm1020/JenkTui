@@ -205,3 +205,20 @@ Steps:
   unzoomed split view at 160 cols or when the zoomed sidebar is open, though `t`
   still cycles modes). Keep the default 160 columns and stay zoomed with the
   sidebar closed when waiting on `\[t\] ts:`.
+
+## Automated E2E scenario
+
+`search-job-build-log` in `dev/e2e/navigation_scenario.go` (suite `smoke`)
+focuses and zooms the full console log (`L` → `z`) for the correlated
+`DevTeam/Frontend/mobile-app` build, verifies a known line against Jenkins'
+read-only `consoleText` endpoint via log search (`/`) inside the `[3] log` pane
+with a non-zero match counter. It unzooms (`z`), gives focus back to stages
+(`1`), then uses Back (`b`) twice to verify the job and home destinations.
+
+- Named evidence snaps: `nav-06-log-viewer`, `nav-07-back-build`,
+  `nav-08-back-job`, `nav-09-back-home`.
+
+```bash
+task test:e2e -- -scenario search-job-build-log
+task test:e2e -- -scenario search-job-build-log,home-authenticated
+```

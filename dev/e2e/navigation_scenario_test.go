@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/atm1020/jenktui/dev/driver"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // interactiveNavFakeSession renders ANSI-styled frames matching JenkTui's home,
@@ -23,6 +26,7 @@ type interactiveNavFakeSession struct {
 	route          string
 	searchOpen     bool
 	resultsFocused bool
+	logZoomed      bool
 	logSearchOpen  bool
 	logSearchQuery string
 	logLine        string
@@ -86,8 +90,18 @@ func (s *interactiveNavFakeSession) render() {
 		b.WriteString(fakeBoxContent(fmt.Sprintf("Stage: %s  Stage ID: %s", active.Name, active.ID), 72, "", ""))
 		b.WriteString(fakeBoxLine("╰", "─", "╯", 72))
 	case "log":
-		b.WriteString(fakeBoxLine("╭─ [3] log ─ zoomed ", "─", "╮", 72))
+		title := "╭─ [3] log "
+		if s.logZoomed {
+			title += "─ zoomed "
+		} else {
+			b.WriteString(fakeBoxLine("╭─ [1] stages ", "─", "╮", 72))
+			b.WriteString(fakeBoxLine("╰", "─", "╯", 72))
+		}
+		b.WriteString(fakeBoxLine(title, "─", "╮", 72))
 		status := "Loaded: 1-42/42 | Line: 1 | Scroll: 2%"
+		if s.logSearchOpen {
+			b.WriteString(fakeBoxContent("/ Search in logs...", 72, "", ""))
+		}
 		if s.logSearchQuery != "" && !s.logSearchOpen {
 			status += " | Matches: 1/1"
 		}
@@ -101,30 +115,25 @@ func (s *interactiveNavFakeSession) render() {
 		if inputText == "" {
 			inputText = "Global Search..."
 		}
-		topBorder := "  ╭─ Global Search ──────────────────────────╮  \n"
-		if s.query == navJobName {
-			topBorder = "  ╭─ Global Search ───────────────── 1 item ─╮  \n"
+		const width = 46
+		suffix := "╮"
+		if s.resultsFocused && s.query == navJobName {
+			suffix = " 1 item ─╮"
 		}
-		b.WriteString(topBorder)
-		fmt.Fprintf(&b, "  │ > %-38s │  \n", inputText)
-		b.WriteString("  │ ──────────────────────────────────────── │  \n")
-		if s.query == "" || strings.Contains(navJobName, s.query) {
-			row := "  │ ⚙ mobile-app   DevTeam » Frontend        │  "
-			if s.resultsFocused {
-				row = fmt.Sprintf("  │ %s‣ ⚙ mobile-app   DevTeam » Frontend     %s │  ", bgSel, reset)
-			}
-			b.WriteString(row + "\n")
+		b.WriteString("  " + fakeBoxLine("╭─ Global Search ", "─", suffix, width))
+		b.WriteString("  " + fakeBoxContent(" > "+inputText, width, "", ""))
+		b.WriteString("  " + fakeBoxContent(strings.Repeat("─", width-2), width, "", ""))
+		if s.resultsFocused && s.query == navJobName {
+			b.WriteString("  " + fakeBoxContent(" ▸ ‣  mobile-app", width, bgSel, reset))
+			b.WriteString("  " + fakeBoxContent("      DevTeam » Frontend", width, "", ""))
 		} else {
-			b.WriteString("  │ No matching jobs                         │  \n")
+			b.WriteString("  " + fakeBoxContent(" Type a query and press Enter", width, "", ""))
 		}
-		b.WriteString("  ╰──────────────────────────────────────────╯  \n")
+		b.WriteString("  " + fakeBoxLine("╰", "─", "╯", width))
 	}
 
 	footer := func(text string) string {
-		pad := 72 - len([]rune(text))
-		if pad < 0 {
-			pad = 0
-		}
+		pad := max(0, 72-len([]rune(text)))
 		return bgBar + text + strings.Repeat(" ", pad) + reset + "\n"
 	}
 	switch s.route {
@@ -135,13 +144,21 @@ func (s *interactiveNavFakeSession) render() {
 			b.WriteString(footer("local · Local │ home  ? help"))
 		}
 	case "job":
-		b.WriteString(footer("local · Local │ DevTeam  Frontend  mobile-app  ? help"))
+		b.WriteString(footer("local · Local │ DevTeam  Frontend  mobile-app │ ? help"))
 	case "build":
-		b.WriteString(footer(fmt.Sprintf("local · Local │ DevTeam  Frontend  mobile-app  %d  ? help", s.fixtureBuild)))
+		b.WriteString(footer(fmt.Sprintf("local · Local │ DevTeam  Frontend  mobile-app  %d │ ? help", s.fixtureBuild)))
 	case "log":
-		b.WriteString(footer("local · Local │ DevTeam  Frontend  mobile-app  console  ? help"))
+		b.WriteString(footer(fmt.Sprintf("local · Local │ DevTeam  Frontend  mobile-app  %d  console │ ? help", s.fixtureBuild)))
 	}
 	s.screen = b.String()
+}
+
+func (s *interactiveNavFakeSession) WaitCrumb(_ context.Context, re *regexp.Regexp, _ time.Duration) (string, error) {
+	screen := ansi.Strip(s.screen)
+	if !re.MatchString(driver.FooterRow(screen)) {
+		return "", driver.ErrTimeout
+	}
+	return screen, nil
 }
 
 func (s *interactiveNavFakeSession) Jenkins(_ context.Context, path string) ([]byte, error) {
@@ -216,16 +233,20 @@ func (s *interactiveNavFakeSession) SendKeys(_ context.Context, keys ...string) 
 			}
 		case "z":
 			if !s.searchOpen && s.route == "log" {
-				s.logSearchOpen = false
+				s.logZoomed = !s.logZoomed
+			}
+		case "1":
+			if !s.searchOpen && s.route == "log" && !s.logZoomed {
 				s.route = "build"
 			}
-		case "C-j":
-			if !s.searchOpen && s.route == "build" {
-				s.route = "job"
-			}
 		case "b":
-			if !s.searchOpen && s.route == "job" {
-				s.route = "home"
+			if !s.searchOpen {
+				switch s.route {
+				case "build":
+					s.route = "job"
+				case "job":
+					s.route = "home"
+				}
 			}
 		}
 		s.render()
@@ -234,18 +255,12 @@ func (s *interactiveNavFakeSession) SendKeys(_ context.Context, keys ...string) 
 }
 
 func fakeBoxLine(prefix, fill, suffix string, width int) string {
-	n := width - len([]rune(prefix)) - len([]rune(suffix))
-	if n < 0 {
-		n = 0
-	}
+	n := max(0, width-len([]rune(prefix))-len([]rune(suffix)))
 	return prefix + strings.Repeat(fill, n) + suffix + "\n"
 }
 
 func fakeBoxContent(text string, width int, styleStart, styleEnd string) string {
-	pad := width - 2 - len([]rune(text))
-	if pad < 0 {
-		pad = 0
-	}
+	pad := max(0, width-2-len([]rune(text)))
 	return fmt.Sprintf("│%s%s%s%s│\n", styleStart, text, strings.Repeat(" ", pad), styleEnd)
 }
 
@@ -270,8 +285,10 @@ func TestSearchJobBuildLogFullJourney(t *testing.T) {
 	t.Parallel()
 	const fixtureBuild = 17
 	fake := newInteractiveNavFakeSession(driver.Config{
-		JenkinsURL: "http://127.0.0.1:18080",
-		User:       "local",
+		JenkinsURL:   "http://127.0.0.1:18080",
+		User:         "local",
+		StateRoot:    t.TempDir(),
+		EvidenceRoot: t.TempDir(),
 	}, "run-nav", "2.492.1", fixtureBuild)
 
 	sc := &ScenarioContext{
@@ -332,37 +349,51 @@ func TestSearchJobBuildLogNegativeChecks(t *testing.T) {
 	}
 
 	t.Run("different build number fails job selection check", func(t *testing.T) {
+		t.Parallel()
 		var b strings.Builder
 		b.WriteString(fakeBoxLine("╭─ [1] builds ", "─", "╮", 40))
 		b.WriteString(fakeBoxContent("▸ ● #16  SUCCESS  1m 12s", 40, bgSel, reset))
 		b.WriteString(fakeBoxLine("╰", "─", "╯", 40))
 		b.WriteString("local  DevTeam  Frontend  mobile-app\n")
-		assertFails(t, assertJobBuildSelectedNow(context.Background(), makeSess(b.String()), 17), "wrong build #16")
+		_, err := makeSess(b.String()).AssertNow(context.Background(), jobSelectionCheck(17))
+		assertFails(t, err, "wrong build #16")
 	})
 
 	t.Run("loading spinner placeholder fails build loaded check", func(t *testing.T) {
+		t.Parallel()
 		var b strings.Builder
 		b.WriteString(fakeBoxLine("╭─ build ─ Build #17 ", "─", "╮", 72))
 		b.WriteString(fakeBoxContent("Loading build...", 72, "", ""))
+		b.WriteString(fakeBoxContent("Stage ID: 12", 72, "", ""))
 		b.WriteString(fakeBoxLine("╰", "─", "╯", 72))
 		b.WriteString("local  DevTeam  Frontend  mobile-app  17\n")
-		assertFails(t, assertBuildLoadedNow(context.Background(), makeSess(b.String()), 17), "loading build spinner")
+		_, err := makeSess(b.String()).AssertNow(context.Background(), buildLoadedCheck(17))
+		assertFails(t, err, "loading build spinner")
+		if !strings.Contains(err.Error(), "Loading build...") {
+			t.Fatalf("expected the spinner to fail the check, got: %v", err)
+		}
 	})
 
 	t.Run("stage only in steps pane fails stages pane selection check", func(t *testing.T) {
+		t.Parallel()
 		var b strings.Builder
 		b.WriteString(fakeBoxLine("╭─ [1] stages ", "─", "╮", 72))
 		b.WriteString(fakeBoxContent("▸ ● Checkout", 72, bgSel, reset))
 		b.WriteString(fakeBoxContent("  ● Dependencies", 72, "", ""))
 		b.WriteString(fakeBoxLine("╰", "─", "╯", 72))
 		b.WriteString(fakeBoxLine("╭─ [2] steps ", "─", "╮", 72))
-		b.WriteString(fakeBoxContent("Stage: Dependencies  Stage ID: 12", 72, "", ""))
+		b.WriteString(fakeBoxContent("▸ ● Dependencies", 72, bgSel, reset))
 		b.WriteString(fakeBoxLine("╰", "─", "╯", 72))
 		b.WriteString("local  DevTeam  Frontend  mobile-app  17\n")
-		assertFails(t, assertStageInPaneNow(context.Background(), makeSess(b.String()), "Dependencies"), "stage only in [2] steps")
+		_, err := makeSess(b.String()).AssertNow(context.Background(), driver.CheckSpec{
+			Region:  driver.PaneRegionRegex(navStagesRe),
+			Clauses: []driver.Clause{selectedStage("Dependencies")},
+		})
+		assertFails(t, err, "stage only in [2] steps")
 	})
 
 	t.Run("stale build background fails back-to-job destination check", func(t *testing.T) {
+		t.Parallel()
 		var b strings.Builder
 		b.WriteString(fakeBoxLine("╭─ build ─ Build #17 ", "─", "╮", 72))
 		b.WriteString(fakeBoxContent("Status: SUCCESS", 72, "", ""))
@@ -370,9 +401,16 @@ func TestSearchJobBuildLogNegativeChecks(t *testing.T) {
 		b.WriteString(fakeBoxLine("╭─ [1] builds ", "─", "╮", 40))
 		b.WriteString(fakeBoxContent("▸ ● #17  SUCCESS  1m 12s", 40, bgSel, reset))
 		b.WriteString(fakeBoxLine("╰", "─", "╯", 40))
-		footer := "local · Local │ DevTeam  Frontend  mobile-app  ? help"
+		footer := "local · Local │ DevTeam  Frontend  mobile-app │ ? help"
 		b.WriteString("\x1b[48;5;236m" + footer + strings.Repeat(" ", 72-len([]rune(footer))) + "\x1b[0m\n")
-		err := assertJobDestinationActiveNow(context.Background(), makeSess(b.String()), 17)
+		sess := makeSess(b.String())
+		if !navJobCrumbRe.MatchString(footer) {
+			t.Fatal("expected the job breadcrumb to match")
+		}
+		if _, err := sess.AssertNow(context.Background(), jobSelectionCheck(17)); err != nil {
+			t.Fatalf("expected the stale frame to also have the selected job build: %v", err)
+		}
+		_, err := sess.AssertNow(context.Background(), backJobScreenCheck())
 		assertFails(t, err, "stale Build #17 header")
 		if !strings.Contains(err.Error(), "Build #17") {
 			t.Fatalf("expected error to mention stale Build #17, got: %v", err)
