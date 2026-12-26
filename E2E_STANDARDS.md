@@ -6,7 +6,7 @@ Rules for repeatable terminal scenarios. See the [design and roadmap](docs/e2e.m
 
 - For a user-facing change, enumerate affected entry points and observable outcomes in the change summary: direct keys, palette actions, in-view actions, alternate routes and changed defaults as applicable. For each, cite the scenario and live recipe that cover it, or identify the gap and why that route is recipe-only. Do not count one entry point as proof of another.
 - Add or update automated coverage for the changed journey or regression and update its matching [live recipe and index](.agents/skills/verify-jenktui/features/README.md) in the same change. Reuse scenarios for shared behavior; automate alternate entries when routing or key handling is itself at risk. If automation is blocked, document the uncovered behavior, reason, live evidence if available, and follow-up. Unavailable verification is not a pass.
-- Keep scenario IDs stable. Register new scenarios in [`registerDefaultScenarios`](dev/e2e/scenarios.go) with suite, seed profile, description and `Run`; set `RecipeID` when there is a matching recipe. Document changed harness contracts and update their offline tests alongside the implementation.
+- Keep scenario and route IDs stable. Add entry points and observable outcomes to the [route catalog](dev/e2e/coverage_routes.json), and register scenarios in [`registerDefaultScenarios`](dev/e2e/scenarios.go) with suite, seed profile, description, `Run` and exact `Routes` IDs. Verify the mapping with `task test:e2e -- -coverage`. `RecipeID`, if used, is a failure-bundle label, not a coverage claim. Document changed harness contracts and update their offline tests alongside the implementation.
 
 ## Scenario contract
 

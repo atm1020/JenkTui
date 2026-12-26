@@ -404,6 +404,7 @@ suite in `dev/e2e/`:
 
 ```bash
 task test:e2e -- -list
+task test:e2e -- -coverage  # offline route inventory, not run evidence
 task test:e2e
 task test:e2e -- -scenario home-authenticated
 task test:e2e -- -scenario home-restart-state,home-authenticated
@@ -412,6 +413,11 @@ task test:e2e -- -scenario search-job-build-log
 task test:e2e -- -scenario search-job-build-log,home-authenticated
 task test:e2e -- -scenario trigger-my-runs
 ```
+
+To distinguish registered routes from actual results, pass the run's
+`summary.json` to `-coverage -summary` as shown in the
+[route report guide](../../../docs/e2e.md#route-inventory-and-run-evidence).
+Missing scenario coverage does not remove a route from the manual recipe.
 
 `dev/e2e` builds JenkTui once, reuses `dev/smoke` to start and tear down one
 owned disposable Jenkins instance on a free loopback port, gives every scenario

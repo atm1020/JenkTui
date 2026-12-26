@@ -32,6 +32,7 @@ var (
 func registerDefaultScenarios(reg *Registry) {
 	reg.MustRegister(Scenario{
 		ID:          scenarioHomeAuthenticated,
+		Routes:      []string{"home-theme-help/start-single-server"},
 		Suite:       DefaultSuiteName,
 		SeedProfile: SeedProfileSmoke,
 		Description: "Authenticated user reaches home screen with connected server URL, Jenkins version, home breadcrumb, and clean isolated state",
@@ -39,27 +40,43 @@ func registerDefaultScenarios(reg *Registry) {
 	})
 	reg.MustRegister(Scenario{
 		ID:          scenarioHomeRestartState,
+		Routes:      []string{"home-theme-help/theme-key", "home-theme-help/theme-restart"},
 		Suite:       DefaultSuiteName,
 		SeedProfile: SeedProfileSmoke,
 		Description: "Explicit restart launches a fresh process while retaining only this scenario's isolated config and database state",
 		Run:         runHomeRestartState,
 	})
 	reg.MustRegister(Scenario{
-		ID:          scenarioFavoritesLifecycle,
+		ID: scenarioFavoritesLifecycle,
+		Routes: []string{
+			"favorites/open-key", "favorites/add-from-job", "favorites/focus-results", "favorites/filter",
+			"favorites/restart", "favorites/remove-from-picker", "search-and-browse/open-key",
+			"search-and-browse/query-job", "job-and-build/job-from-search",
+		},
 		Suite:       DefaultSuiteName,
 		SeedProfile: SeedProfileSmoke,
 		Description: "Favorites entry point (f): start empty, find mobile-app via Global Search, add favorite, verify toast/bookmark/picker/overlay/SQLite/restart/removal",
 		Run:         runFavoritesLifecycle,
 	})
 	reg.MustRegister(Scenario{
-		ID:          scenarioSearchJobBuildLog,
+		ID: scenarioSearchJobBuildLog,
+		Routes: []string{
+			"search-and-browse/open-key", "search-and-browse/query-job", "job-and-build/job-from-search",
+			"job-and-build/build-from-job", "job-and-build/build-select-stage", "log-viewer/full-from-build",
+			"log-viewer/search", "log-viewer/unzoom-from-log", "job-and-build/job-from-build-back",
+			"home-theme-help/return-home",
+		},
 		Suite:       DefaultSuiteName,
 		SeedProfile: SeedProfileSmoke,
 		Description: "Global Search to exact mobile-app job, build details and selected stage pane, console log verified against Jenkins, and back navigation",
 		Run:         runSearchJobBuildLog,
 	})
 	reg.MustRegister(Scenario{
-		ID:          "trigger-my-runs",
+		ID: "trigger-my-runs",
+		Routes: []string{
+			"search-and-browse/open-key", "search-and-browse/query-job", "job-and-build/job-from-search",
+			"trigger-and-my-runs/trigger-from-job", "trigger-and-my-runs/my-runs-key",
+		},
 		Suite:       DefaultSuiteName,
 		SeedProfile: SeedProfileSmoke,
 		Description: "Cancel the default trigger, confirm once, and follow the correlated Jenkins build to completion in My Runs and SQLite",

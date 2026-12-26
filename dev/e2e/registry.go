@@ -35,7 +35,8 @@ var scenarioIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,47}$`)
 // with a stable ID, suite name, seed profile, description, and Run function.
 type Scenario struct {
 	ID          string
-	RecipeID    string
+	RecipeID    string   // Optional primary recipe label for failure bundles.
+	Routes      []string // Exact feature/entry IDs proved by this scenario.
 	Suite       string
 	SeedProfile SeedProfile
 	Description string
