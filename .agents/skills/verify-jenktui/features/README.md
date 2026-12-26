@@ -140,4 +140,5 @@ harness failures:
 6. Build help (`build-help`): at `160×45`, `bubbles/help` overflows past
    column 160 on the Build page, clipping the rightmost column (`o`/`O`) and
    hiding `ctrl+g more` / merged global bindings
-   ([job-and-build.md](./job-and-build.md)).
+   ([job-and-build.md](./job-and-build.md)), including the opt-in
+   [live replay control](./job-and-build.md#live-replay-control).
