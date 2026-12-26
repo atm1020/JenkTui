@@ -181,6 +181,10 @@ func main() {
 	passFlag := fs.String("pass", envOr("JENKINS_PASS", "admin"), "Jenkins password or API token")
 	onlyFlag := fs.String("only", "", "Seed only jobs whose full path contains this substring")
 	caFlag := fs.String("ca", envOr("JENKINS_CA_CERT", ""), "PEM CA certificate to trust for an https -url (see: go run ./dev/certs)")
+	timeoutFlag := fs.Duration("timeout", 5*time.Minute, "Bounded timeout for smoke readiness and fixture verification")
+	pollIntervalFlag := fs.Duration("poll-interval", 2*time.Second, "Poll interval for smoke readiness and build completion checks")
+	verifyOnlyFlag := fs.Bool("verify-only", false, "For smoke target, verify readiness and fixture state without creating or triggering anything")
+	provenanceOutFlag := fs.String("provenance-out", "", "For smoke target, optional file path to write JSON provenance")
 	fs.Usage = func() {
 		fmt.Fprintf(fs.Output(), "Usage: seed [flags] [target]\n\n")
 		fmt.Fprintf(fs.Output(), "Targets: users, jobs, smoke (omit to seed everything)\n\n")
@@ -204,6 +208,14 @@ func main() {
 		fmt.Fprintln(os.Stderr, "-only cannot be used with the smoke target")
 		os.Exit(2)
 	}
+	if target == "smoke" && *timeoutFlag <= 0 {
+		fmt.Fprintln(os.Stderr, "-timeout must be positive")
+		os.Exit(2)
+	}
+	if target == "smoke" && *pollIntervalFlag <= 0 {
+		fmt.Fprintln(os.Stderr, "-poll-interval must be positive")
+		os.Exit(2)
+	}
 	switch target {
 	case "", "users", "jobs", "smoke":
 	default:
@@ -219,6 +231,30 @@ func main() {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to configure the HTTP client: %v\n", err)
 		os.Exit(1)
+	}
+
+	if target == "smoke" {
+		result, err := prepareSmokeFixtures(ctx, httpClient, smokeOptions{
+			baseURL:       *urlFlag,
+			user:          *userFlag,
+			pass:          *passFlag,
+			timeout:       *timeoutFlag,
+			pollInterval:  *pollIntervalFlag,
+			verifyOnly:    *verifyOnlyFlag,
+			provenanceOut: *provenanceOutFlag,
+			out:           os.Stdout,
+		})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Smoke fixture preparation failed: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("\nSmoke fixtures ready (Jenkins %s, mobile-app #%d, triggered=%t, digest=%s)\n",
+			result.JenkinsVersion,
+			result.MobileApp.BuildNumber,
+			result.MobileApp.TriggeredByRun,
+			result.FixtureRevision.Digest,
+		)
+		return
 	}
 
 	fmt.Printf("Connecting to Jenkins at %s...\n", *urlFlag)
@@ -242,17 +278,6 @@ func main() {
 			os.Exit(1)
 		}
 		seedJobs(ctx, jenkins)
-	case "smoke":
-		sel, err := selectSmokeFixtures(allFolders(), allJobs())
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Failed to select smoke fixtures: %v\n", err)
-			os.Exit(1)
-		}
-		if err := seedFolderList(ctx, jenkins, sel.folders); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		seedJobList(ctx, jenkins, sel.jobDefs(), "")
 	default:
 		seedUsers(ctx, httpClient, *urlFlag, *userFlag, *passFlag)
 		if err := seedFolders(ctx, jenkins); err != nil {

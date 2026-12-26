@@ -2,13 +2,20 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/atm1020/gojenkins"
 )
@@ -33,16 +40,16 @@ func TestSelectSmokeFixturesExactSelection(t *testing.T) {
 	}
 
 	mobile := sel.jobs[0]
-	if got := jobPath(mobile.def); got != "DevTeam/Frontend/mobile-app" {
-		t.Fatalf("first smoke job = %q, want DevTeam/Frontend/mobile-app", got)
+	if got := jobPath(mobile.def); got != smokeMobileAppPath {
+		t.Fatalf("first smoke job = %q, want %s", got, smokeMobileAppPath)
 	}
 	if len(mobile.def.builds) != 1 {
 		t.Fatalf("mobile-app smoke builds = %d, want 1", len(mobile.def.builds))
 	}
 
 	smoke := sel.jobs[1]
-	if got := jobPath(smoke.def); got != "QA/smoke-tests" {
-		t.Fatalf("second smoke job = %q, want QA/smoke-tests", got)
+	if got := jobPath(smoke.def); got != smokeTestsPath {
+		t.Fatalf("second smoke job = %q, want %s", got, smokeTestsPath)
 	}
 	if len(smoke.def.builds) != 0 {
 		t.Fatalf("smoke-tests smoke builds = %d, want 0", len(smoke.def.builds))
@@ -122,8 +129,8 @@ func TestSelectSmokeFixturesIgnoresUnrelatedMobileApp(t *testing.T) {
 	if len(sel.jobs) != 2 {
 		t.Fatalf("selected %d jobs, want 2", len(sel.jobs))
 	}
-	if got := jobPath(sel.jobs[0].def); got != "DevTeam/Frontend/mobile-app" {
-		t.Fatalf("selected %q, want DevTeam/Frontend/mobile-app", got)
+	if got := jobPath(sel.jobs[0].def); got != smokeMobileAppPath {
+		t.Fatalf("selected %q, want %s", got, smokeMobileAppPath)
 	}
 	if strings.Contains(sel.jobs[0].def.config, "startup demo") || strings.Contains(sel.jobs[0].def.config, "root demo") {
 		t.Fatalf("selected unrelated mobile-app definition")
@@ -154,13 +161,13 @@ func TestSelectSmokeFixturesRejectsMissingJobOrFolder(t *testing.T) {
 	t.Run("missing-job", func(t *testing.T) {
 		filtered := make([]jobDef, 0, len(allJobs()))
 		for _, j := range allJobs() {
-			if jobPath(j) != "QA/smoke-tests" {
+			if jobPath(j) != smokeTestsPath {
 				filtered = append(filtered, j)
 			}
 		}
 		_, err := selectSmokeFixtures(allFolders(), filtered)
-		if err == nil || !strings.Contains(err.Error(), "QA/smoke-tests") {
-			t.Fatalf("expected missing job error for QA/smoke-tests, got %v", err)
+		if err == nil || !strings.Contains(err.Error(), smokeTestsPath) {
+			t.Fatalf("expected missing job error for %s, got %v", smokeTestsPath, err)
 		}
 	})
 
@@ -186,12 +193,12 @@ func TestNormalCatalogUnchanged(t *testing.T) {
 	var foundMobile, foundSmoke bool
 	for _, j := range allJobs() {
 		switch jobPath(j) {
-		case "DevTeam/Frontend/mobile-app":
+		case smokeMobileAppPath:
 			foundMobile = true
 			if len(j.builds) != 2 {
 				t.Fatalf("normal catalog mobile-app builds = %d, want 2", len(j.builds))
 			}
-		case "QA/smoke-tests":
+		case smokeTestsPath:
 			foundSmoke = true
 			if len(j.builds) != 5 {
 				t.Fatalf("normal catalog smoke-tests builds = %d, want 5", len(j.builds))
@@ -267,5 +274,791 @@ func TestSeedSmokeFoldersOnlyCreatesRequiredFolders(t *testing.T) {
 	}
 	if !slices.Equal(created, want) {
 		t.Fatalf("created folders = %v, want %v", created, want)
+	}
+}
+
+// --- Offline fake Jenkins server for readiness, verification, and failure tests ---
+
+type fakeBuild struct {
+	number       int64
+	building     bool
+	result       string
+	wfapiStatus  string
+	stages       []gojenkins.PipelineNode
+	consoleText  string
+	consoleError int
+}
+
+type fakeJob struct {
+	buildable bool
+	inQueue   bool
+	config    string
+	builds    []*fakeBuild
+}
+
+type fakeSmokeJenkins struct {
+	mu sync.Mutex
+
+	version        string
+	readyAfter     int
+	rootCalls      int
+	requireUser    string
+	requirePass    string
+	whoAmIAnon     bool
+	folders        map[string]bool
+	jobs           map[string]*fakeJob
+	triggers       map[string]int
+	createdFolders []string
+	createdJobs    []string
+	plugins        []gojenkins.Plugin
+
+	// Build progression hooks for simulating queued -> running -> completed.
+	stayQueued       bool
+	completeAfter    int
+	mobilePollCounts int
+	customStages     []gojenkins.PipelineNode
+	customLog        string
+	customResult     string
+	consoleStatus    int
+}
+
+func newFakeSmokeJenkins() *fakeSmokeJenkins {
+	return &fakeSmokeJenkins{
+		version:       "2.568.3",
+		requireUser:   "admin",
+		requirePass:   "admin",
+		folders:       map[string]bool{},
+		jobs:          map[string]*fakeJob{},
+		triggers:      map[string]int{},
+		completeAfter: 2,
+		customResult:  "SUCCESS",
+		customLog:     "Checking out source...\nRunning unit tests...\nUploading to TestFlight/Play Console...\nFinished: SUCCESS\n",
+		plugins: []gojenkins.Plugin{
+			{ShortName: "cloudbees-folder", Version: "6.985.v", Active: true, Enabled: true},
+			{ShortName: "pipeline-rest-api", Version: "2.34", Active: true, Enabled: true},
+			{ShortName: "workflow-aggregator", Version: "600.vb", Active: true, Enabled: true},
+		},
+	}
+}
+
+func defaultMobileAppStages() []gojenkins.PipelineNode {
+	names := []string{
+		"Checkout",
+		"Dependencies",
+		"Lint",
+		"Unit Tests",
+		"Build iOS",
+		"Build Android",
+		"UI Tests",
+		"Publish",
+	}
+	stages := make([]gojenkins.PipelineNode, 0, len(names))
+	for i, name := range names {
+		stages = append(stages, gojenkins.PipelineNode{
+			ID:     strconv.Itoa(i + 1),
+			Name:   name,
+			Status: "SUCCESS",
+		})
+	}
+	return stages
+}
+
+func (f *fakeSmokeJenkins) handler(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if f.readyAfter > 0 && r.URL.Path == "/api/json" {
+		f.rootCalls++
+		if f.rootCalls <= f.readyAfter {
+			http.Error(w, "Please wait while Jenkins is getting ready to work", http.StatusServiceUnavailable)
+			return
+		}
+	}
+
+	user, pass, ok := r.BasicAuth()
+	if !ok || user != f.requireUser || pass != f.requirePass {
+		w.Header().Set("X-Jenkins", f.version)
+		http.Error(w, "Invalid password/token", http.StatusUnauthorized)
+		return
+	}
+
+	w.Header().Set("X-Jenkins", f.version)
+
+	switch r.URL.Path {
+	case "/api/json":
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"mode":"NORMAL","nodeDescription":"fake"}`)
+		return
+	case "/whoAmI/api/json":
+		w.Header().Set("Content-Type", "application/json")
+		if f.whoAmIAnon {
+			fmt.Fprint(w, `{"anonymous":true,"authenticated":false,"name":"anonymous"}`)
+			return
+		}
+		fmt.Fprintf(w, `{"anonymous":false,"authenticated":true,"name":%q}`, user)
+		return
+	case "/crumbIssuer/api/json":
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"crumb":"test-crumb","crumbRequestField":"Jenkins-Crumb"}`)
+		return
+	case "/pluginManager/api/json":
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"plugins": f.plugins})
+		return
+	case "/search/suggest", "/search/suggest/", "/search/suggest/api/json":
+		w.Header().Set("Content-Type", "application/json")
+		query := strings.ToLower(r.URL.Query().Get("query"))
+		var suggestions []map[string]string
+		for jobURL := range f.jobs {
+			if strings.Contains(strings.ToLower(jobURL), query) {
+				suggestions = append(suggestions, map[string]string{
+					"name":  jobURL,
+					"group": "Items",
+					"type":  "org.jenkinsci.plugins.workflow.job.WorkflowJob",
+					"url":   jobURL + "/",
+				})
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"suggestions": suggestions})
+		return
+	}
+
+	// Folder and job creation.
+	if parent, ok := strings.CutSuffix(r.URL.Path, "/createItem"); ok {
+		name := r.URL.Query().Get("name")
+		mode := r.URL.Query().Get("mode")
+		full := parent + "/job/" + name
+		body, _ := io.ReadAll(r.Body)
+		if mode == "com.cloudbees.hudson.plugins.folder.Folder" {
+			f.folders[full] = true
+			f.createdFolders = append(f.createdFolders, full)
+		} else {
+			f.jobs[full] = &fakeJob{
+				buildable: true,
+				config:    string(body),
+			}
+			f.createdJobs = append(f.createdJobs, full)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{}`)
+		return
+	}
+
+	// Config update.
+	if jobPath, ok := strings.CutSuffix(r.URL.Path, "/config.xml"); ok {
+		j, ok := f.jobs[jobPath]
+		if !ok {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		j.config = string(body)
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
+	// Build trigger.
+	if strings.HasSuffix(r.URL.Path, "/build") || strings.HasSuffix(r.URL.Path, "/buildWithParameters") {
+		jobPath := strings.TrimSuffix(strings.TrimSuffix(r.URL.Path, "/buildWithParameters"), "/build")
+		j, ok := f.jobs[jobPath]
+		if !ok {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		f.triggers[jobPath]++
+		j.inQueue = true
+		w.Header().Set("Location", "http://"+r.Host+"/queue/item/42/")
+		w.WriteHeader(http.StatusCreated)
+		return
+	}
+
+	// Console text.
+	if withoutConsole, ok := strings.CutSuffix(r.URL.Path, "/consoleText"); ok {
+		base, num, ok := splitBuildPath(withoutConsole)
+		if !ok {
+			http.Error(w, "bad path", http.StatusBadRequest)
+			return
+		}
+		b := f.findBuild(base, num)
+		if b == nil {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		if b.consoleError != 0 {
+			http.Error(w, "console error", b.consoleError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain")
+		fmt.Fprint(w, b.consoleText)
+		return
+	}
+
+	// WFAPI describe (gojenkins Requester.GetJSON appends /api/json).
+	if strings.HasSuffix(r.URL.Path, "/wfapi/describe") || strings.HasSuffix(r.URL.Path, "/wfapi/describe/api/json") {
+		trimmed := strings.TrimSuffix(r.URL.Path, "/api/json")
+		base, num, ok := splitBuildPath(strings.TrimSuffix(trimmed, "/wfapi/describe"))
+		if !ok {
+			http.Error(w, "bad path", http.StatusBadRequest)
+			return
+		}
+		b := f.findBuild(base, num)
+		if b == nil {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(gojenkins.PipelineRun{
+			ID:     strconv.FormatInt(b.number, 10),
+			Name:   fmt.Sprintf("#%d", b.number),
+			Status: b.wfapiStatus,
+			Stages: b.stages,
+		})
+		return
+	}
+
+	// Job / folder / build /api/json.
+	if p, ok := strings.CutSuffix(r.URL.Path, "/api/json"); ok {
+		if base, num, ok := splitBuildPath(p); ok {
+			b := f.findBuild(base, num)
+			if b == nil {
+				http.Error(w, "not found", http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"number":   b.number,
+				"building": b.building,
+				"result":   b.result,
+				"url":      "http://" + r.Host + base + "/" + strconv.FormatInt(b.number, 10) + "/",
+			})
+			return
+		}
+
+		if j, ok := f.jobs[p]; ok {
+			f.advanceMobileAppLocked(p, j)
+			allBuilds := make([]map[string]any, 0, len(j.builds))
+			for _, b := range j.builds {
+				allBuilds = append(allBuilds, map[string]any{
+					"number": b.number,
+					"url":    "http://" + r.Host + p + "/" + strconv.FormatInt(b.number, 10) + "/",
+				})
+			}
+			resp := map[string]any{
+				"name":      p[strings.LastIndex(p, "/")+1:],
+				"buildable": j.buildable,
+				"inQueue":   j.inQueue,
+				"allBuilds": allBuilds,
+				"builds":    allBuilds,
+			}
+			if len(j.builds) > 0 {
+				last := j.builds[len(j.builds)-1]
+				resp["lastBuild"] = map[string]any{
+					"number": last.number,
+					"url":    "http://" + r.Host + p + "/" + strconv.FormatInt(last.number, 10) + "/",
+				}
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(resp)
+			return
+		}
+
+		if f.folders[p] {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"_class":"com.cloudbees.hudson.plugins.folder.Folder"}`)
+			return
+		}
+
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+
+	http.Error(w, "not found", http.StatusNotFound)
+}
+
+func (f *fakeSmokeJenkins) advanceMobileAppLocked(path string, j *fakeJob) {
+	if path != smokeMobileAppCanonicalURL || !j.inQueue || f.stayQueued {
+		return
+	}
+	f.mobilePollCounts++
+	if f.mobilePollCounts == 1 {
+		// Transition from queued -> running build.
+		stages := f.customStages
+		if stages == nil {
+			stages = defaultMobileAppStages()
+		}
+		j.builds = append(j.builds, &fakeBuild{
+			number:       int64(len(j.builds) + 1),
+			building:     true,
+			result:       "",
+			wfapiStatus:  "IN_PROGRESS",
+			stages:       stages,
+			consoleText:  f.customLog,
+			consoleError: f.consoleStatus,
+		})
+		return
+	}
+	if f.mobilePollCounts >= f.completeAfter {
+		j.inQueue = false
+		if len(j.builds) > 0 {
+			last := j.builds[len(j.builds)-1]
+			last.building = false
+			last.result = f.customResult
+			last.wfapiStatus = f.customResult
+		}
+	}
+}
+
+func (f *fakeSmokeJenkins) findBuild(jobPath string, num int64) *fakeBuild {
+	j, ok := f.jobs[jobPath]
+	if !ok {
+		return nil
+	}
+	for _, b := range j.builds {
+		if b.number == num {
+			return b
+		}
+	}
+	return nil
+}
+
+func splitBuildPath(p string) (string, int64, bool) {
+	idx := strings.LastIndex(p, "/")
+	if idx <= 0 {
+		return "", 0, false
+	}
+	num, err := strconv.ParseInt(p[idx+1:], 10, 64)
+	if err != nil {
+		return "", 0, false
+	}
+	return p[:idx], num, true
+}
+
+func TestPrepareSmokeFixturesColdAndIdempotentRepeat(t *testing.T) {
+	fake := newFakeSmokeJenkins()
+	fake.readyAfter = 2 // Simulate Jenkins 503 during cold boot.
+	server := httptest.NewServer(http.HandlerFunc(fake.handler))
+	defer server.Close()
+
+	provPath := filepath.Join(t.TempDir(), "provenance.json")
+	opts := smokeOptions{
+		baseURL:       server.URL,
+		user:          "admin",
+		pass:          "admin",
+		timeout:       2 * time.Second,
+		pollInterval:  5 * time.Millisecond,
+		provenanceOut: provPath,
+		out:           io.Discard,
+	}
+
+	// Cold preparation.
+	prov1, err := prepareSmokeFixtures(context.Background(), server.Client(), opts)
+	if err != nil {
+		t.Fatalf("cold prepareSmokeFixtures failed: %v", err)
+	}
+	if prov1.JenkinsVersion != "2.568.3" {
+		t.Fatalf("version = %q, want 2.568.3", prov1.JenkinsVersion)
+	}
+	if !prov1.MobileApp.TriggeredByRun || prov1.MobileApp.BuildNumber != 1 || prov1.MobileApp.Result != "SUCCESS" {
+		t.Fatalf("unexpected cold mobile-app provenance: %+v", prov1.MobileApp)
+	}
+	if !prov1.SmokeTests.Buildable || prov1.SmokeTests.BuildCount != 0 {
+		t.Fatalf("unexpected smoke-tests provenance: %+v", prov1.SmokeTests)
+	}
+	if len(prov1.Plugins) != 3 {
+		t.Fatalf("plugins count = %d, want 3", len(prov1.Plugins))
+	}
+	if fake.triggers[smokeMobileAppCanonicalURL] != 1 {
+		t.Fatalf("cold mobile-app triggers = %d, want 1", fake.triggers[smokeMobileAppCanonicalURL])
+	}
+	if fake.triggers["/job/QA/job/smoke-tests"] != 0 {
+		t.Fatalf("cold smoke-tests triggers = %d, want 0", fake.triggers["/job/QA/job/smoke-tests"])
+	}
+	wantFolders := []string{"/job/DevTeam", "/job/DevTeam/job/Frontend", "/job/QA"}
+	if !slices.Equal(fake.createdFolders, wantFolders) {
+		t.Fatalf("created folders = %v, want %v", fake.createdFolders, wantFolders)
+	}
+	wantJobs := []string{smokeMobileAppCanonicalURL, "/job/QA/job/smoke-tests"}
+	if !slices.Equal(fake.createdJobs, wantJobs) {
+		t.Fatalf("created jobs = %v, want %v", fake.createdJobs, wantJobs)
+	}
+
+	// Repeat preparation must NOT enqueue another build.
+	prov2, err := prepareSmokeFixtures(context.Background(), server.Client(), opts)
+	if err != nil {
+		t.Fatalf("repeat prepareSmokeFixtures failed: %v", err)
+	}
+	if prov2.MobileApp.TriggeredByRun {
+		t.Fatalf("repeat preparation unexpectedly triggered a build")
+	}
+	if prov2.MobileApp.BuildNumber != 1 {
+		t.Fatalf("repeat build number = %d, want 1", prov2.MobileApp.BuildNumber)
+	}
+	if fake.triggers[smokeMobileAppCanonicalURL] != 1 {
+		t.Fatalf("repeat mobile-app total triggers = %d, want 1", fake.triggers[smokeMobileAppCanonicalURL])
+	}
+}
+
+func TestPrepareSmokeFixturesDoesNotDuplicateInFlightBuild(t *testing.T) {
+	fake := newFakeSmokeJenkins()
+	fake.folders["/job/DevTeam"] = true
+	fake.folders["/job/DevTeam/job/Frontend"] = true
+	fake.folders["/job/QA"] = true
+	fake.jobs[smokeMobileAppCanonicalURL] = &fakeJob{
+		buildable: true,
+		inQueue:   true,
+	}
+	fake.jobs["/job/QA/job/smoke-tests"] = &fakeJob{
+		buildable: true,
+	}
+	server := httptest.NewServer(http.HandlerFunc(fake.handler))
+	defer server.Close()
+
+	prov, err := prepareSmokeFixtures(context.Background(), server.Client(), smokeOptions{
+		baseURL:      server.URL,
+		user:         "admin",
+		pass:         "admin",
+		timeout:      2 * time.Second,
+		pollInterval: 5 * time.Millisecond,
+		out:          io.Discard,
+	})
+	if err != nil {
+		t.Fatalf("prepareSmokeFixtures with in-flight build failed: %v", err)
+	}
+	if prov.MobileApp.TriggeredByRun {
+		t.Fatalf("expected existing queued build to be awaited without re-triggering")
+	}
+	if fake.triggers[smokeMobileAppCanonicalURL] != 0 {
+		t.Fatalf("expected 0 triggers when build was already queued, got %d", fake.triggers[smokeMobileAppCanonicalURL])
+	}
+}
+
+func TestPrepareSmokeFixturesFailureReporting(t *testing.T) {
+	t.Run("auth-timeout", func(t *testing.T) {
+		fake := newFakeSmokeJenkins()
+		fake.requirePass = "different"
+		server := httptest.NewServer(http.HandlerFunc(fake.handler))
+		defer server.Close()
+
+		_, err := prepareSmokeFixtures(context.Background(), server.Client(), smokeOptions{
+			baseURL:      server.URL,
+			user:         "admin",
+			pass:         "admin",
+			timeout:      60 * time.Millisecond,
+			pollInterval: 10 * time.Millisecond,
+			out:          io.Discard,
+		})
+		assertPreconditionError(t, err, "jenkins-auth-readiness", "timed out")
+	})
+
+	t.Run("anonymous-not-authenticated", func(t *testing.T) {
+		fake := newFakeSmokeJenkins()
+		fake.whoAmIAnon = true
+		server := httptest.NewServer(http.HandlerFunc(fake.handler))
+		defer server.Close()
+
+		_, err := prepareSmokeFixtures(context.Background(), server.Client(), smokeOptions{
+			baseURL:      server.URL,
+			user:         "admin",
+			pass:         "admin",
+			timeout:      60 * time.Millisecond,
+			pollInterval: 10 * time.Millisecond,
+			out:          io.Discard,
+		})
+		assertPreconditionError(t, err, "jenkins-auth-readiness", "did not authenticate")
+	})
+
+	t.Run("unrelated-startup-mobile-app-never-satisfies-readiness", func(t *testing.T) {
+		fake := newFakeSmokeJenkins()
+		fake.folders["/job/frontend"] = true
+		fake.jobs[startupDemoMobileAppURLPath] = &fakeJob{
+			buildable: true,
+			builds: []*fakeBuild{{
+				number:      1,
+				building:    false,
+				result:      "SUCCESS",
+				wfapiStatus: "SUCCESS",
+				stages:      defaultMobileAppStages(),
+				consoleText: fake.customLog,
+			}},
+		}
+		server := httptest.NewServer(http.HandlerFunc(fake.handler))
+		defer server.Close()
+
+		_, err := prepareSmokeFixtures(context.Background(), server.Client(), smokeOptions{
+			baseURL:      server.URL,
+			user:         "admin",
+			pass:         "admin",
+			timeout:      200 * time.Millisecond,
+			pollInterval: 10 * time.Millisecond,
+			verifyOnly:   true,
+			out:          io.Discard,
+		})
+		assertPreconditionError(t, err, "mobile-app-unambiguous", "frontend/mobile-app")
+	})
+
+	t.Run("unrelated-mobile-app-alongside-canonical-is-ambiguous", func(t *testing.T) {
+		fake := newFakeSmokeJenkins()
+		fake.folders["/job/DevTeam"] = true
+		fake.folders["/job/DevTeam/job/Frontend"] = true
+		fake.folders["/job/QA"] = true
+		fake.folders["/job/frontend"] = true
+		fake.jobs[smokeMobileAppCanonicalURL] = &fakeJob{
+			buildable: true,
+			builds: []*fakeBuild{{
+				number:      1,
+				result:      "SUCCESS",
+				wfapiStatus: "SUCCESS",
+				stages:      defaultMobileAppStages(),
+				consoleText: fake.customLog,
+			}},
+		}
+		fake.jobs["/job/QA/job/smoke-tests"] = &fakeJob{buildable: true}
+		fake.jobs[startupDemoMobileAppURLPath] = &fakeJob{buildable: true}
+		server := httptest.NewServer(http.HandlerFunc(fake.handler))
+		defer server.Close()
+
+		_, err := prepareSmokeFixtures(context.Background(), server.Client(), smokeOptions{
+			baseURL:      server.URL,
+			user:         "admin",
+			pass:         "admin",
+			timeout:      200 * time.Millisecond,
+			pollInterval: 10 * time.Millisecond,
+			out:          io.Discard,
+		})
+		assertPreconditionError(t, err, "mobile-app-unambiguous", "frontend/mobile-app")
+		if fake.triggers[smokeMobileAppCanonicalURL] != 0 {
+			t.Fatalf("should not trigger builds when ambiguous mobile-app exists")
+		}
+	})
+
+	t.Run("global-search-unrelated-mobile-app-rejected", func(t *testing.T) {
+		fake := newFakeSmokeJenkins()
+		fake.folders["/job/DevTeam"] = true
+		fake.folders["/job/DevTeam/job/Frontend"] = true
+		fake.folders["/job/QA"] = true
+		fake.folders["/job/Other"] = true
+		fake.jobs[smokeMobileAppCanonicalURL] = &fakeJob{
+			buildable: true,
+			builds: []*fakeBuild{{
+				number:      1,
+				result:      "SUCCESS",
+				wfapiStatus: "SUCCESS",
+				stages:      defaultMobileAppStages(),
+				consoleText: fake.customLog,
+			}},
+		}
+		fake.jobs["/job/QA/job/smoke-tests"] = &fakeJob{buildable: true}
+		fake.jobs["/job/Other/job/mobile-app"] = &fakeJob{buildable: true}
+		server := httptest.NewServer(http.HandlerFunc(fake.handler))
+		defer server.Close()
+
+		_, err := prepareSmokeFixtures(context.Background(), server.Client(), smokeOptions{
+			baseURL:      server.URL,
+			user:         "admin",
+			pass:         "admin",
+			timeout:      200 * time.Millisecond,
+			pollInterval: 10 * time.Millisecond,
+			out:          io.Discard,
+		})
+		assertPreconditionError(t, err, "mobile-app-unambiguous", "/job/Other/job/mobile-app")
+	})
+
+	t.Run("queued-build-is-not-sufficient", func(t *testing.T) {
+		fake := newFakeSmokeJenkins()
+		fake.stayQueued = true
+		server := httptest.NewServer(http.HandlerFunc(fake.handler))
+		defer server.Close()
+
+		_, err := prepareSmokeFixtures(context.Background(), server.Client(), smokeOptions{
+			baseURL:      server.URL,
+			user:         "admin",
+			pass:         "admin",
+			timeout:      80 * time.Millisecond,
+			pollInterval: 10 * time.Millisecond,
+			out:          io.Discard,
+		})
+		assertPreconditionError(t, err, "mobile-app-completed-build", "queued")
+	})
+
+	t.Run("failed-build-rejected", func(t *testing.T) {
+		fake := newFakeSmokeJenkins()
+		fake.customResult = "FAILURE"
+		server := httptest.NewServer(http.HandlerFunc(fake.handler))
+		defer server.Close()
+
+		_, err := prepareSmokeFixtures(context.Background(), server.Client(), smokeOptions{
+			baseURL:      server.URL,
+			user:         "admin",
+			pass:         "admin",
+			timeout:      500 * time.Millisecond,
+			pollInterval: 5 * time.Millisecond,
+			out:          io.Discard,
+		})
+		assertPreconditionError(t, err, "mobile-app-completed-build", "FAILURE")
+	})
+
+	t.Run("missing-stage-rejected", func(t *testing.T) {
+		fake := newFakeSmokeJenkins()
+		fake.customStages = []gojenkins.PipelineNode{
+			{ID: "1", Name: "Checkout", Status: "SUCCESS"},
+		}
+		server := httptest.NewServer(http.HandlerFunc(fake.handler))
+		defer server.Close()
+
+		_, err := prepareSmokeFixtures(context.Background(), server.Client(), smokeOptions{
+			baseURL:      server.URL,
+			user:         "admin",
+			pass:         "admin",
+			timeout:      500 * time.Millisecond,
+			pollInterval: 5 * time.Millisecond,
+			out:          io.Discard,
+		})
+		assertPreconditionError(t, err, "mobile-app-stages", "Dependencies")
+	})
+
+	t.Run("missing-log-text-rejected", func(t *testing.T) {
+		fake := newFakeSmokeJenkins()
+		fake.customLog = "Checking out source...\n(truncated log)\n"
+		server := httptest.NewServer(http.HandlerFunc(fake.handler))
+		defer server.Close()
+
+		_, err := prepareSmokeFixtures(context.Background(), server.Client(), smokeOptions{
+			baseURL:      server.URL,
+			user:         "admin",
+			pass:         "admin",
+			timeout:      500 * time.Millisecond,
+			pollInterval: 5 * time.Millisecond,
+			out:          io.Discard,
+		})
+		assertPreconditionError(t, err, "mobile-app-log", "Running unit tests...")
+	})
+
+	t.Run("console-log-http-error-rejected", func(t *testing.T) {
+		fake := newFakeSmokeJenkins()
+		fake.consoleStatus = http.StatusInternalServerError
+		server := httptest.NewServer(http.HandlerFunc(fake.handler))
+		defer server.Close()
+
+		_, err := prepareSmokeFixtures(context.Background(), server.Client(), smokeOptions{
+			baseURL:      server.URL,
+			user:         "admin",
+			pass:         "admin",
+			timeout:      500 * time.Millisecond,
+			pollInterval: 5 * time.Millisecond,
+			out:          io.Discard,
+		})
+		assertPreconditionError(t, err, "mobile-app-log", "HTTP 500")
+	})
+
+	t.Run("partial-setup-missing-smoke-tests-job", func(t *testing.T) {
+		fake := newFakeSmokeJenkins()
+		fake.folders["/job/DevTeam"] = true
+		fake.folders["/job/DevTeam/job/Frontend"] = true
+		fake.folders["/job/QA"] = true
+		fake.jobs[smokeMobileAppCanonicalURL] = &fakeJob{
+			buildable: true,
+			builds: []*fakeBuild{{
+				number:      1,
+				result:      "SUCCESS",
+				wfapiStatus: "SUCCESS",
+				stages:      defaultMobileAppStages(),
+				consoleText: fake.customLog,
+			}},
+		}
+		server := httptest.NewServer(http.HandlerFunc(fake.handler))
+		defer server.Close()
+
+		_, err := prepareSmokeFixtures(context.Background(), server.Client(), smokeOptions{
+			baseURL:      server.URL,
+			user:         "admin",
+			pass:         "admin",
+			timeout:      200 * time.Millisecond,
+			pollInterval: 10 * time.Millisecond,
+			verifyOnly:   true,
+			out:          io.Discard,
+		})
+		assertPreconditionError(t, err, "smoke-tests-job", "missing")
+	})
+
+	t.Run("smoke-tests-not-buildable-rejected", func(t *testing.T) {
+		fake := newFakeSmokeJenkins()
+		fake.folders["/job/DevTeam"] = true
+		fake.folders["/job/DevTeam/job/Frontend"] = true
+		fake.folders["/job/QA"] = true
+		fake.jobs[smokeMobileAppCanonicalURL] = &fakeJob{
+			buildable: true,
+			builds: []*fakeBuild{{
+				number:      1,
+				result:      "SUCCESS",
+				wfapiStatus: "SUCCESS",
+				stages:      defaultMobileAppStages(),
+				consoleText: fake.customLog,
+			}},
+		}
+		fake.jobs["/job/QA/job/smoke-tests"] = &fakeJob{buildable: false}
+		server := httptest.NewServer(http.HandlerFunc(fake.handler))
+		defer server.Close()
+
+		_, err := prepareSmokeFixtures(context.Background(), server.Client(), smokeOptions{
+			baseURL:      server.URL,
+			user:         "admin",
+			pass:         "admin",
+			timeout:      200 * time.Millisecond,
+			pollInterval: 10 * time.Millisecond,
+			verifyOnly:   true,
+			out:          io.Discard,
+		})
+		assertPreconditionError(t, err, "smoke-tests-job", "not buildable")
+	})
+
+	t.Run("smoke-tests-unnecessary-history-rejected", func(t *testing.T) {
+		fake := newFakeSmokeJenkins()
+		fake.folders["/job/DevTeam"] = true
+		fake.folders["/job/DevTeam/job/Frontend"] = true
+		fake.folders["/job/QA"] = true
+		fake.jobs[smokeMobileAppCanonicalURL] = &fakeJob{
+			buildable: true,
+			builds: []*fakeBuild{{
+				number:      1,
+				result:      "SUCCESS",
+				wfapiStatus: "SUCCESS",
+				stages:      defaultMobileAppStages(),
+				consoleText: fake.customLog,
+			}},
+		}
+		fake.jobs["/job/QA/job/smoke-tests"] = &fakeJob{
+			buildable: true,
+			builds:    []*fakeBuild{{number: 1, result: "SUCCESS"}},
+		}
+		server := httptest.NewServer(http.HandlerFunc(fake.handler))
+		defer server.Close()
+
+		_, err := prepareSmokeFixtures(context.Background(), server.Client(), smokeOptions{
+			baseURL:      server.URL,
+			user:         "admin",
+			pass:         "admin",
+			timeout:      200 * time.Millisecond,
+			pollInterval: 10 * time.Millisecond,
+			verifyOnly:   true,
+			out:          io.Discard,
+		})
+		assertPreconditionError(t, err, "smoke-tests-job", "unnecessary historical build")
+	})
+}
+
+func assertPreconditionError(t *testing.T, err error, wantPrecondition, wantSubstr string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("expected precondition error %q, got nil", wantPrecondition)
+	}
+	var pe *preconditionError
+	if !errors.As(err, &pe) {
+		t.Fatalf("expected *preconditionError, got %T: %v", err, err)
+	}
+	if pe.precondition != wantPrecondition {
+		t.Fatalf("precondition = %q, want %q (full error: %v)", pe.precondition, wantPrecondition, err)
+	}
+	if wantSubstr != "" && !strings.Contains(err.Error(), wantSubstr) {
+		t.Fatalf("error %q missing expected substring %q", err.Error(), wantSubstr)
 	}
 }
