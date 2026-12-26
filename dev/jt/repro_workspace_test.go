@@ -1,0 +1,162 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestRequireTrustApproval(t *testing.T) {
+	ref := makeTestRef()
+	err := RequireTrustApproval(false, ref)
+	var trustErr *TrustRequiredError
+	if !errors.As(err, &trustErr) {
+		t.Fatalf("expected TrustRequiredError, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "--trust-pr-code") {
+		t.Fatalf("expected actionable flag in error, got %v", err)
+	}
+	if err := RequireTrustApproval(true, ref); err != nil {
+		t.Fatalf("unexpected error when trusted: %v", err)
+	}
+}
+
+func TestCheckIdentity(t *testing.T) {
+	ref := makeTestRef()
+	digest := strings.Repeat("a", 64)
+	var m ReproManifest
+	m.Revision.GitCommit = ref.Revision
+	m.Environment.Image = "docker-jenkins-lts:latest"
+	m.Environment.JenkinsVersion = "2.492.1"
+	m.Environment.FixtureVersion = "smoke sha256:" + digest
+	m.Terminal.Cols = 160
+	m.Terminal.Rows = 45
+	m.Terminal.Term = "xterm-256color"
+	m.Terminal.ColorTerm = "truecolor"
+
+	exactLocal := LocalIdentity{
+		Revision:      ref.Revision,
+		Image:         "docker-jenkins-lts:latest",
+		JenkinsVer:    "2.492.1",
+		FixtureDigest: digest,
+		Cols:          160,
+		Rows:          45,
+		Term:          "xterm-256color",
+		ColorTerm:     "truecolor",
+	}
+	rep := CheckIdentity(m, ref, exactLocal)
+	if !rep.Exact || len(rep.Mismatches) != 0 {
+		t.Fatalf("expected exact identity, got %+v", rep)
+	}
+	if len(rep.Notes) == 0 {
+		t.Fatal("expected note about unrecorded plugin digests")
+	}
+
+	diffLocal := exactLocal
+	diffLocal.Image = "docker-jenkins-lts:old"
+	diffLocal.FixtureDigest = strings.Repeat("b", 64)
+	diffLocal.Cols = 120
+	rep = CheckIdentity(m, ref, diffLocal)
+	if rep.Exact {
+		t.Fatal("expected Exact=false on mismatches")
+	}
+	fields := make(map[string]bool)
+	for _, mm := range rep.Mismatches {
+		fields[mm.Field] = true
+	}
+	for _, want := range []string{"image", "fixture", "terminal.cols"} {
+		if !fields[want] {
+			t.Fatalf("missing mismatch field %q in %+v", want, rep.Mismatches)
+		}
+	}
+}
+
+func TestIsolatedWorkspacePreservesUserRepoAndCleansUp(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v failed: %v (%s)", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runGit("init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(repo, "file.txt"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "file.txt")
+	runGit("commit", "-m", "initial")
+	sha := runGit("rev-parse", "HEAD")
+
+	// Dirty the user's working tree and create a feature branch.
+	runGit("checkout", "-b", "user-branch")
+	if err := os.WriteFile(filepath.Join(repo, "file.txt"), []byte("dirty\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	evid := filepath.Join(t.TempDir(), "evidence")
+	stateParent := t.TempDir()
+	ws, err := CreateIsolatedWorkspace(context.Background(), repo, evid, stateParent, sha, true)
+	if err != nil {
+		t.Fatalf("CreateIsolatedWorkspace failed: %v", err)
+	}
+
+	// Verify detached checkout has clean committed content, not dirty user edits.
+	got, err := os.ReadFile(filepath.Join(ws.CheckoutDir, "file.txt"))
+	if err != nil || string(got) != "v1\n" {
+		t.Fatalf("isolated checkout content = %q, err = %v; want v1", got, err)
+	}
+	// Verify user branch and dirty working tree are untouched.
+	if b := runGit("branch", "--show-current"); b != "user-branch" {
+		t.Fatalf("user branch changed to %q", b)
+	}
+	dirty, _ := os.ReadFile(filepath.Join(repo, "file.txt"))
+	if string(dirty) != "dirty\n" {
+		t.Fatalf("user working tree modified: %q", dirty)
+	}
+
+	// Verify DisposableEnv overrides HOME/XDG/JT_STATE_ROOT.
+	env := ws.DisposableEnv([]string{"HOME=/real/home", "KEEP=1"})
+	envMap := make(map[string]string)
+	for _, kv := range env {
+		k, v, _ := strings.Cut(kv, "=")
+		envMap[k] = v
+	}
+	if envMap["HOME"] == "/real/home" || !strings.HasPrefix(envMap["HOME"], ws.StateDir) {
+		t.Fatalf("HOME not isolated: %q", envMap["HOME"])
+	}
+	if envMap["KEEP"] != "1" {
+		t.Fatalf("unrelated env var lost: %v", envMap)
+	}
+
+	// Write evidence and verify Cleanup removes state/worktree while preserving evidence.
+	if err := os.WriteFile(filepath.Join(ws.ReplayDir, "replay.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.Cleanup(context.Background()); err != nil {
+		t.Fatalf("Cleanup failed: %v", err)
+	}
+	// Idempotent second cleanup.
+	if err := ws.Cleanup(context.Background()); err != nil {
+		t.Fatalf("second Cleanup failed: %v", err)
+	}
+	if _, err := os.Stat(ws.StateDir); !os.IsNotExist(err) {
+		t.Fatalf("state dir still exists: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(ws.ReplayDir, "replay.json")); err != nil {
+		t.Fatalf("evidence was not preserved: %v", err)
+	}
+}

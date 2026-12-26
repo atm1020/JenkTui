@@ -1,0 +1,261 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+// TrustRequiredError is returned when building or running PR code without explicit approval.
+type TrustRequiredError struct {
+	Repo     string
+	Revision string
+}
+
+func (e *TrustRequiredError) Error() string {
+	return fmt.Sprintf("trust approval required before building or running code from %s@%s; inspect with --dry-run first, then re-run with --trust-pr-code", e.Repo, e.Revision)
+}
+
+// RequireTrustApproval enforces explicit user approval before executing untrusted PR code.
+func RequireTrustApproval(trusted bool, ref ReproRef) error {
+	if !trusted {
+		return &TrustRequiredError{Repo: ref.Repo, Revision: ref.Revision}
+	}
+	return nil
+}
+
+// LocalIdentity captures the local environment characteristics compared against
+// the recorded CI failure manifest before claiming exact reproduction.
+type LocalIdentity struct {
+	Revision      string `json:"revision,omitempty"`
+	Image         string `json:"image,omitempty"`
+	JenkinsVer    string `json:"jenkins_version,omitempty"`
+	Plugins       string `json:"plugins,omitempty"`
+	FixtureDigest string `json:"fixture_digest,omitempty"`
+	Cols          int    `json:"cols,omitempty"`
+	Rows          int    `json:"rows,omitempty"`
+	Term          string `json:"term,omitempty"`
+	ColorTerm     string `json:"colorterm,omitempty"`
+	SecondServer  bool   `json:"second_server,omitempty"`
+	HasEditor     bool   `json:"has_editor,omitempty"`
+}
+
+// IdentityMismatch describes one difference or unverified dimension between CI and local state.
+type IdentityMismatch struct {
+	Field    string `json:"field"`
+	Recorded string `json:"recorded"`
+	Local    string `json:"local"`
+	Severity string `json:"severity"` // "mismatch" or "unrecorded"
+	Reason   string `json:"reason"`
+}
+
+// IdentityReport summarizes whether local execution matches the recorded CI identity.
+type IdentityReport struct {
+	Exact      bool               `json:"exact"`
+	Mismatches []IdentityMismatch `json:"mismatches,omitempty"`
+	Notes      []string           `json:"notes,omitempty"`
+}
+
+// CheckIdentity compares recorded revision, image, Jenkins/plugins, fixture digest,
+// and terminal identity against local values.
+func CheckIdentity(m ReproManifest, ref ReproRef, local LocalIdentity) IdentityReport {
+	report := IdentityReport{Exact: true}
+	add := func(field, recorded, loc, severity, reason string) {
+		if severity == "mismatch" {
+			report.Exact = false
+		}
+		report.Mismatches = append(report.Mismatches, IdentityMismatch{
+			Field:    field,
+			Recorded: recorded,
+			Local:    loc,
+			Severity: severity,
+			Reason:   reason,
+		})
+	}
+
+	// Revision
+	recRev := m.Revision.GitCommit
+	if recRev == "" {
+		add("revision", "", local.Revision, "unrecorded", "manifest does not record git_commit")
+	} else if local.Revision != "" && recRev != local.Revision {
+		add("revision", recRev, local.Revision, "mismatch", "local checkout commit differs from recorded CI commit")
+	} else if ref.Revision != "" && recRev != ref.Revision {
+		add("revision", recRev, ref.Revision, "mismatch", "manifest commit differs from requested revision")
+	}
+
+	// Image
+	if m.Environment.Image == "" {
+		add("image", "", local.Image, "unrecorded", "manifest does not record Jenkins Docker image")
+	} else if local.Image != "" && m.Environment.Image != local.Image {
+		add("image", m.Environment.Image, local.Image, "mismatch", "local Jenkins image differs from recorded CI image")
+	}
+
+	// Jenkins version / plugins
+	if m.Environment.JenkinsVersion == "" {
+		add("jenkins_version", "", local.JenkinsVer, "unrecorded", "manifest does not record Jenkins version")
+	} else if local.JenkinsVer != "" && m.Environment.JenkinsVersion != local.JenkinsVer {
+		add("jenkins_version", m.Environment.JenkinsVersion, local.JenkinsVer, "mismatch", "local Jenkins version differs from recorded CI version")
+	}
+	// v1 failure bundle manifests do not carry a full plugin lockfile; note honestly.
+	if local.Plugins == "" {
+		report.Notes = append(report.Notes, "v1 failure bundle manifests do not record installed plugin digests; exact plugin parity cannot be verified offline")
+	}
+
+	// Fixture digest
+	recFix := extractFixtureDigest(m.Environment.FixtureVersion)
+	if recFix == "" {
+		add("fixture", m.Environment.FixtureVersion, local.FixtureDigest, "unrecorded", "manifest does not record fixture sha256 digest")
+	} else if local.FixtureDigest != "" && recFix != local.FixtureDigest {
+		add("fixture", recFix, local.FixtureDigest, "mismatch", "local fixture digest differs from recorded CI fixture digest")
+	}
+
+	// Terminal geometry and capabilities
+	if m.Terminal.Cols > 0 && local.Cols > 0 && m.Terminal.Cols != local.Cols {
+		add("terminal.cols", strconv.Itoa(m.Terminal.Cols), strconv.Itoa(local.Cols), "mismatch", "terminal column count differs")
+	}
+	if m.Terminal.Rows > 0 && local.Rows > 0 && m.Terminal.Rows != local.Rows {
+		add("terminal.rows", strconv.Itoa(m.Terminal.Rows), strconv.Itoa(local.Rows), "mismatch", "terminal row count differs")
+	}
+	if m.Terminal.Term != "" && local.Term != "" && m.Terminal.Term != local.Term {
+		add("terminal.term", m.Terminal.Term, local.Term, "mismatch", "TERM value differs")
+	}
+	if m.Terminal.ColorTerm != "" && local.ColorTerm != "" && m.Terminal.ColorTerm != local.ColorTerm {
+		add("terminal.colorterm", m.Terminal.ColorTerm, local.ColorTerm, "mismatch", "COLORTERM value differs")
+	}
+	if local.Cols > 0 && m.Terminal.SecondServer != local.SecondServer {
+		add("terminal.second_server", strconv.FormatBool(m.Terminal.SecondServer), strconv.FormatBool(local.SecondServer), "mismatch", "second_server setting differs")
+	}
+	if local.Cols > 0 && m.Terminal.HasEditor != local.HasEditor {
+		add("terminal.has_editor", strconv.FormatBool(m.Terminal.HasEditor), strconv.FormatBool(local.HasEditor), "mismatch", "editor configuration differs")
+	}
+
+	return report
+}
+
+func extractFixtureDigest(version string) string {
+	fields := strings.Fields(version)
+	if len(fields) == 0 {
+		return ""
+	}
+	digest, ok := strings.CutPrefix(fields[len(fields)-1], "sha256:")
+	if ok && len(digest) == 64 {
+		return digest
+	}
+	return ""
+}
+
+// IsolatedWorkspace manages a detached git worktree, disposable local state,
+// and separate preserved evidence directories for one CI reproduction run.
+type IsolatedWorkspace struct {
+	RepoRoot    string
+	CheckoutDir string
+	StateDir    string
+	EvidenceDir string
+	CIBundleDir string
+	ReplayDir   string
+
+	mu      sync.Mutex
+	cleaned bool
+	hasWT   bool
+}
+
+// CreateIsolatedWorkspace creates disposable state and evidence directories.
+// When createWorktree is true, it checks out sha into a detached git worktree
+// without altering the user's current branch or working tree.
+func CreateIsolatedWorkspace(ctx context.Context, repoRoot, evidenceDir, stateParent, sha string, createWorktree bool) (*IsolatedWorkspace, error) {
+	if err := os.MkdirAll(evidenceDir, 0o700); err != nil {
+		return nil, fmt.Errorf("create evidence directory: %w", err)
+	}
+	stateDir, err := os.MkdirTemp(stateParent, "ci-repro-state-*")
+	if err != nil {
+		return nil, fmt.Errorf("create disposable state directory: %w", err)
+	}
+	ws := &IsolatedWorkspace{
+		RepoRoot:    repoRoot,
+		StateDir:    stateDir,
+		EvidenceDir: evidenceDir,
+		CIBundleDir: filepath.Join(evidenceDir, "ci-bundle"),
+		ReplayDir:   filepath.Join(evidenceDir, "replay-evidence"),
+	}
+	for _, sub := range []string{"home", "config", "data", "cache", "state", "jt-state"} {
+		if err := os.MkdirAll(filepath.Join(stateDir, sub), 0o700); err != nil {
+			_ = os.RemoveAll(stateDir)
+			return nil, fmt.Errorf("create disposable %s dir: %w", sub, err)
+		}
+	}
+	if err := os.MkdirAll(ws.ReplayDir, 0o700); err != nil {
+		_ = os.RemoveAll(stateDir)
+		return nil, fmt.Errorf("create replay evidence dir: %w", err)
+	}
+	if createWorktree {
+		if !reproSHAPattern.MatchString(sha) {
+			_ = os.RemoveAll(stateDir)
+			return nil, fmt.Errorf("invalid commit SHA %q for isolated checkout", sha)
+		}
+		checkoutDir := filepath.Join(stateDir, "checkout")
+		cmd := exec.CommandContext(ctx, "git", "-C", repoRoot, "worktree", "add", "--detach", checkoutDir, sha)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			_ = os.RemoveAll(stateDir)
+			return nil, fmt.Errorf("create isolated git worktree at %s: %w (%s)", sha, err, strings.TrimSpace(string(out)))
+		}
+		ws.CheckoutDir = checkoutDir
+		ws.hasWT = true
+	}
+	return ws, nil
+}
+
+// DisposableEnv returns an environment slice isolating HOME, XDG dirs, and JT_STATE_ROOT.
+func (w *IsolatedWorkspace) DisposableEnv(base []string) []string {
+	overrides := map[string]string{
+		"HOME":            filepath.Join(w.StateDir, "home"),
+		"XDG_CONFIG_HOME": filepath.Join(w.StateDir, "config"),
+		"XDG_DATA_HOME":   filepath.Join(w.StateDir, "data"),
+		"XDG_CACHE_HOME":  filepath.Join(w.StateDir, "cache"),
+		"XDG_STATE_HOME":  filepath.Join(w.StateDir, "state"),
+		"JT_STATE_ROOT":   filepath.Join(w.StateDir, "jt-state"),
+	}
+	out := make([]string, 0, len(base)+len(overrides))
+	for _, kv := range base {
+		k, _, ok := strings.Cut(kv, "=")
+		if ok {
+			if _, skip := overrides[k]; skip {
+				continue
+			}
+		}
+		out = append(out, kv)
+	}
+	for k, v := range overrides {
+		out = append(out, k+"="+v)
+	}
+	return out
+}
+
+// Cleanup removes the owned git worktree and disposable state directory while
+// leaving EvidenceDir (ci-bundle and replay-evidence) intact. It is idempotent.
+func (w *IsolatedWorkspace) Cleanup(ctx context.Context) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.cleaned {
+		return nil
+	}
+	w.cleaned = true
+	var errs []error
+	if w.hasWT && w.CheckoutDir != "" {
+		cmd := exec.CommandContext(ctx, "git", "-C", w.RepoRoot, "worktree", "remove", "--force", w.CheckoutDir)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			errs = append(errs, fmt.Errorf("remove worktree %s: %w (%s)", w.CheckoutDir, err, strings.TrimSpace(string(out))))
+		}
+	}
+	if w.StateDir != "" {
+		if err := os.RemoveAll(w.StateDir); err != nil {
+			errs = append(errs, fmt.Errorf("remove disposable state %s: %w", w.StateDir, err))
+		}
+	}
+	return errors.Join(errs...)
+}
