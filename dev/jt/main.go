@@ -20,12 +20,12 @@ import (
 	"github.com/atm1020/jenktui/dev/driver"
 )
 
-const usageText = `jt — drive a real, isolated JenkTui instance in a private tmux server.
+const usageText = `jt — drive an isolated JenkTui instance or inspect a saved failure offline.
 
 Build once per session from the repo root, then call the binary:
   go build -o dist/bin/jt ./dev/jt && J=dist/bin/jt
 
-Every command takes a RUN id (any [A-Za-z0-9_-] slug you choose). One RUN =
+Live commands take a RUN id (any [A-Za-z0-9_-] slug you choose). One RUN =
 one isolated $HOME (config, runs.db, logs, cache) + one private tmux socket.
 
   jt up      RUN            build the app, write isolated config, launch, wait for ready
@@ -44,6 +44,7 @@ one isolated $HOME (config, runs.db, logs, cache) + one private tmux socket.
   jt log     RUN [N]        tail the instance's jenktui.log (default 40 lines)
   jt down    RUN            stop instance, copy logs+db into evidence, delete state
   jt list                   list RUNs that still have state (candidates for down)
+  jt inspect BUNDLE FLAGS   inspect a saved v1 failure bundle without a live RUN
 
 Run "jt COMMAND --help" for details and examples.
 

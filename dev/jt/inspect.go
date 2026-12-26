@@ -16,7 +16,7 @@ const inspectUsage = "jt inspect BUNDLE [--frame before|failure] [--dialog TITLE
 
 func cmdInspect(args []string, out io.Writer) error {
 	if len(args) > 0 && (isHelp(args[0]) || isHelp(args[len(args)-1])) {
-		fmt.Fprintln(out, inspectUsage)
+		fmt.Fprint(out, helpInspect)
 		return nil
 	}
 	if len(args) == 0 {

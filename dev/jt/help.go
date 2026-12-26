@@ -193,6 +193,26 @@ Examples:
   jt down demo
 `
 
+const helpInspect = inspectUsage + `
+
+Read an existing ATM-47 v1 failure-bundle directory without tmux, Docker,
+Jenkins, a JenkTui binary, or live JT configuration. The default frame is
+failure; before is also selectable when saved. Cell coordinates are zero-based
+ROW,COL in display cells, not byte offsets. Style and highlights require ANSI.
+
+--assertions lists recorded assertion sequence numbers. --event evaluates a
+supported recorded terminal predicate against the selected frame only, using
+the live assertion engine. It does not replay actions or verify original
+assertion timing. Missing, truncated, or sanitized observations can prevent a
+verdict. Exit 0 means inspection/listing succeeded or the frame passed, 1 means
+failure/no verdict/invalid bundle, and 2 means invalid command arguments.
+
+Examples:
+  jt inspect ./failure-bundle --frame before --dialog Favorites --cell 12,40
+  jt inspect ./failure-bundle --assertions
+  jt inspect ./failure-bundle --event 17
+`
+
 const helpList = `jt list
 
 List RUNs that still have state under $JT_STATE_ROOT (leftovers to down).

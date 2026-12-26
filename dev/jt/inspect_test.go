@@ -33,6 +33,22 @@ func runInspect(t *testing.T, dir string, args ...string) (int, string, string) 
 	return code, out.String(), stderr.String()
 }
 
+func TestInspectHelp(t *testing.T) {
+	t.Setenv("JT_COLS", "not-a-terminal-width")
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--help"}, "inspect BUNDLE"},
+		{[]string{"inspect", "--help"}, "does not replay actions"},
+	} {
+		var out, stderr bytes.Buffer
+		if code := run(t.Context(), tc.args, &out, &stderr); code != 0 || !strings.Contains(out.String(), tc.want) {
+			t.Errorf("help %v: exit %d: %s\n%s", tc.args, code, stderr.String(), out.String())
+		}
+	}
+}
+
 func TestInspectSavedPickerFrame(t *testing.T) {
 	dir := inspectFixture(t, map[string]string{
 		"screens/before.ansi": inspectPicker(0), "screens/failure.ansi": inspectPicker(1),

@@ -29,6 +29,16 @@ original failure.
 | `jenkins/state.json` | Jenkins summary, queue state, relevant job/build state, and bounded console excerpts. |
 | `diagnostics/health.json` | OS/arch/Go version, CPU count, free disk bytes, pane PID, and doctor checks. |
 
+## Offline inspection
+
+Run `go run ./dev/jt inspect --help` from the repo root. Pass the bundle
+**directory** to `inspect` and choose `--frame before` or the default failure
+frame. Use `--assertions` to find recorded assertion sequence numbers and
+`--event SEQ` to reevaluate one on the selected frame. See the
+[offline recipe](../../.agents/skills/verify-jenktui/SKILL.md#inspect-an-e2e-failure-bundle-offline).
+The v1 writer may encode the event array as a JSON string; the inspector also
+accepts a direct array. It does not recover the original assertion-time frames.
+
 ## Manifest Schema (`v1.0.0`)
 
 `manifest.json` contains:
