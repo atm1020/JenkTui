@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -583,5 +585,48 @@ func TestNewSuiteRunIDAndPortAllocator(t *testing.T) {
 	}
 	if port < 1024 || protectedDevPorts[port] {
 		t.Fatalf("allocated unsafe port %d", port)
+	}
+}
+
+func TestGenerateDisposableAPIToken(t *testing.T) {
+	t.Parallel()
+
+	const wantToken = "11fedcba9876543210abcdef1234567890"
+	var gotCrumb, gotCookie, gotName string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u, p, ok := r.BasicAuth()
+		if !ok || u != "admin" || p != "admin" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/crumbIssuer/api/json":
+			http.SetCookie(w, &http.Cookie{Name: "JSESSIONID", Value: "sess-123", Path: "/"})
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"crumbRequestField":"Jenkins-Crumb","crumb":"crumb-xyz"}`))
+		case "/me/descriptorByName/jenkins.security.ApiTokenProperty/generateNewToken":
+			gotCrumb = r.Header.Get("Jenkins-Crumb")
+			if c, err := r.Cookie("JSESSIONID"); err == nil {
+				gotCookie = c.Value
+			}
+			_ = r.ParseForm()
+			gotName = r.FormValue("newTokenName")
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"status":"ok","data":{"tokenName":%q,"tokenValue":%q}}`, gotName, wantToken)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	got, err := generateDisposableAPIToken(context.Background(), srv.URL, "admin", "admin", "jenktui-e2e-test")
+	if err != nil {
+		t.Fatalf("generateDisposableAPIToken failed: %v", err)
+	}
+	if got != wantToken {
+		t.Fatalf("token mismatch")
+	}
+	if gotCrumb != "crumb-xyz" || gotCookie != "sess-123" || gotName != "jenktui-e2e-test" {
+		t.Fatalf("unexpected request forwarding: crumb=%q cookie=%q name=%q", gotCrumb, gotCookie, gotName)
 	}
 }

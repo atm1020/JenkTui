@@ -379,7 +379,7 @@ func executeScenarioWithLifecycle(ctx context.Context, sc *ScenarioContext) (ret
 				retErr = errors.Join(retErr, fmt.Errorf("session teardown: %w", downErr))
 			}
 
-			if leakErr := verifyNoSensitiveEvidence(sc.EvidenceDir()); leakErr != nil {
+			if leakErr := verifyNoSensitiveEvidence(sc.EvidenceDir(), sc.Env.Token); leakErr != nil {
 				retErr = errors.Join(retErr, leakErr)
 			}
 		}
@@ -388,14 +388,21 @@ func executeScenarioWithLifecycle(ctx context.Context, sc *ScenarioContext) (ret
 	return sc.Scenario.Run(ctx, sc)
 }
 
-// verifyNoSensitiveEvidence guards that scenario evidence directories never
-// retain server.json or serialized API token fields.
-func verifyNoSensitiveEvidence(evidDir string) error {
+// verifyNoSensitiveEvidence guards that scenario or suite evidence directories
+// never retain server.json, serialized api_token fields, or the actual per-run
+// Jenkins token value in any regular file (regardless of extension). The token
+// value is never included in any error message.
+func verifyNoSensitiveEvidence(evidDir, token string) error {
 	if evidDir == "" {
 		return nil
 	}
 	if _, err := os.Stat(evidDir); os.IsNotExist(err) {
 		return nil
+	}
+
+	var tokenBytes []byte
+	if token != "" {
+		tokenBytes = []byte(token)
 	}
 
 	var errs []error
@@ -410,15 +417,18 @@ func verifyNoSensitiveEvidence(evidDir string) error {
 			errs = append(errs, fmt.Errorf("sensitive file %s found in evidence directory", path))
 			return nil
 		}
-		ext := strings.ToLower(filepath.Ext(d.Name()))
-		if ext == ".txt" || ext == ".log" || ext == ".json" {
-			data, readErr := os.ReadFile(path)
-			if readErr != nil {
-				return readErr
-			}
-			if bytes.Contains(data, []byte(`"api_token"`)) {
-				errs = append(errs, fmt.Errorf("sensitive field api_token found in evidence file %s", path))
-			}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		data, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return readErr
+		}
+		if bytes.Contains(data, []byte(`"api_token"`)) {
+			errs = append(errs, fmt.Errorf("sensitive field api_token found in evidence file %s", path))
+		}
+		if len(tokenBytes) > 0 && bytes.Contains(data, tokenBytes) {
+			errs = append(errs, fmt.Errorf("sensitive Jenkins token value found in evidence file %s", path))
 		}
 		return nil
 	})

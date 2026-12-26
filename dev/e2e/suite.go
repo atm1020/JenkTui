@@ -216,6 +216,7 @@ func (r *SuiteRunner) Run(ctx context.Context) (report SuiteReport, retErr error
 	}
 
 	envAttempted := false
+	var envToken string
 	defer func() {
 		// Always tear down owned resources even when ctx was cancelled.
 		teardownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultTeardownWindow)
@@ -241,6 +242,12 @@ func (r *SuiteRunner) Run(ctx context.Context) (report SuiteReport, retErr error
 		report.FinishedAt = time.Now().UTC().Format(time.RFC3339)
 		report.DurationMS = time.Since(started).Milliseconds()
 		writeSummaryFile(suiteEvidDir, report)
+		if leakErr := verifyNoSensitiveEvidence(suiteEvidDir, envToken); leakErr != nil {
+			retErr = errors.Join(retErr, leakErr)
+			report.Passed = false
+			report.Error = retErr.Error()
+			writeSummaryFile(suiteEvidDir, report)
+		}
 	}()
 
 	// Step 2: Build JenkTui once into suite-owned state.
@@ -279,6 +286,7 @@ func (r *SuiteRunner) Run(ctx context.Context) (report SuiteReport, retErr error
 		return finalizeReport(report, ctx, fmt.Errorf("environment startup failed: %w", err))
 	}
 	envCopy := envInfo
+	envToken = envInfo.Token
 	report.Environment = &envCopy
 
 	// Step 4: Run selected scenarios sequentially.

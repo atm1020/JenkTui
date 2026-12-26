@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/http/cookiejar"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -185,6 +188,11 @@ func (b *SmokeCLIBackend) Start(ctx context.Context, opts EnvStartOptions) (EnvI
 		return EnvInfo{}, fmt.Errorf("incomplete smoke provenance in %s: url=%q version=%q", provPath, prov.JenkinsURL, prov.JenkinsVersion)
 	}
 
+	apiToken, err := generateDisposableAPIToken(ctx, prov.JenkinsURL, defaultJenkinsUser, defaultJenkinsToken, "jenktui-e2e-"+opts.InstanceID)
+	if err != nil {
+		return EnvInfo{}, fmt.Errorf("generating per-run Jenkins API token: %w", err)
+	}
+
 	return EnvInfo{
 		InstanceID:     prov.InstanceID,
 		ContainerName:  prov.ContainerName,
@@ -192,10 +200,98 @@ func (b *SmokeCLIBackend) Start(ctx context.Context, opts EnvStartOptions) (EnvI
 		JenkinsURL:     prov.JenkinsURL,
 		JenkinsVersion: prov.JenkinsVersion,
 		User:           defaultJenkinsUser,
-		Token:          defaultJenkinsToken,
+		Token:          apiToken,
 		SeedProfile:    opts.SeedProfile,
 		ProvenancePath: provPath,
 	}, nil
+}
+
+// generateDisposableAPIToken issues a fresh per-run Jenkins API token on the
+// owned disposable Jenkins instance so JenkTui authenticates with a unique
+// secret held only in memory (and never matching the visible username "admin").
+func generateDisposableAPIToken(ctx context.Context, jenkinsURL, user, password, tokenName string) (string, error) {
+	reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		return "", fmt.Errorf("creating cookie jar: %w", err)
+	}
+	client := &http.Client{Jar: jar}
+	base := strings.TrimRight(jenkinsURL, "/")
+
+	var crumbField, crumbValue string
+	crumbReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, base+"/crumbIssuer/api/json", nil)
+	if err != nil {
+		return "", fmt.Errorf("creating crumb request: %w", err)
+	}
+	crumbReq.SetBasicAuth(user, password)
+	crumbResp, err := client.Do(crumbReq)
+	if err != nil {
+		return "", fmt.Errorf("fetching Jenkins CSRF crumb: %w", err)
+	}
+	crumbBody, readErr := io.ReadAll(crumbResp.Body)
+	_ = crumbResp.Body.Close()
+	if readErr != nil {
+		return "", fmt.Errorf("reading crumb response: %w", readErr)
+	}
+	if crumbResp.StatusCode == http.StatusOK {
+		var crumb struct {
+			Field string `json:"crumbRequestField"`
+			Crumb string `json:"crumb"`
+		}
+		if err := json.Unmarshal(crumbBody, &crumb); err != nil {
+			return "", fmt.Errorf("parsing crumb response: %w", err)
+		}
+		crumbField = crumb.Field
+		crumbValue = crumb.Crumb
+	} else if crumbResp.StatusCode != http.StatusNotFound {
+		return "", fmt.Errorf("crumbIssuer returned HTTP %d", crumbResp.StatusCode)
+	}
+
+	form := url.Values{"newTokenName": {tokenName}}
+	tokReq, err := http.NewRequestWithContext(
+		reqCtx,
+		http.MethodPost,
+		base+"/me/descriptorByName/jenkins.security.ApiTokenProperty/generateNewToken",
+		strings.NewReader(form.Encode()),
+	)
+	if err != nil {
+		return "", fmt.Errorf("creating token request: %w", err)
+	}
+	tokReq.SetBasicAuth(user, password)
+	tokReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if crumbField != "" && crumbValue != "" {
+		tokReq.Header.Set(crumbField, crumbValue)
+	}
+
+	tokResp, err := client.Do(tokReq)
+	if err != nil {
+		return "", fmt.Errorf("requesting disposable API token: %w", err)
+	}
+	tokBody, readErr := io.ReadAll(tokResp.Body)
+	_ = tokResp.Body.Close()
+	if readErr != nil {
+		return "", fmt.Errorf("reading token response: %w", readErr)
+	}
+	if tokResp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("generateNewToken returned HTTP %d", tokResp.StatusCode)
+	}
+
+	var parsed struct {
+		Status string `json:"status"`
+		Data   struct {
+			TokenValue string `json:"tokenValue"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(tokBody, &parsed); err != nil {
+		return "", fmt.Errorf("parsing token response: %w", err)
+	}
+	token := strings.TrimSpace(parsed.Data.TokenValue)
+	if parsed.Status != "ok" || token == "" {
+		return "", fmt.Errorf("generateNewToken returned unexpected status %q", parsed.Status)
+	}
+	return token, nil
 }
 
 // Verify invokes `dev/smoke verify` to confirm readiness and clean fixture baseline

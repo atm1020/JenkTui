@@ -38,6 +38,8 @@ type fakeDriverSession struct {
 	restartErr    error
 	doctorFn      func(call int) (driver.DoctorReport, error)
 	leakSensitive bool
+	leakFileRel   string
+	leakFileBody  []byte
 }
 
 func newFakeDriverSession(cfg driver.Config, runID string) *fakeDriverSession {
@@ -120,6 +122,11 @@ func (f *fakeDriverSession) Down(_ context.Context) (driver.DownResult, error) {
 	_ = os.WriteFile(filepath.Join(f.evid, "final-screen.txt"), []byte(f.screen), 0o644)
 	if f.leakSensitive {
 		_ = os.WriteFile(filepath.Join(f.evid, "server.json"), []byte(`{"servers":[{"api_token":"leaked"}]}`), 0o600)
+	}
+	if f.leakFileRel != "" {
+		dst := filepath.Join(f.evid, f.leakFileRel)
+		_ = os.MkdirAll(filepath.Dir(dst), 0o700)
+		_ = os.WriteFile(dst, f.leakFileBody, 0o600)
 	}
 	// Copy logs and runs.db (never server.json), then delete isolated state dir.
 	if data, err := os.ReadFile(f.db); err == nil {
@@ -429,6 +436,108 @@ func TestScenarioHealthFailsOnCrashOrRouterBugAndGuardsSensitiveEvidence(t *test
 		if err == nil || !strings.Contains(err.Error(), "sensitive file") {
 			t.Fatalf("expected sensitive evidence error, got %v", err)
 		}
+	})
+
+	t.Run("actual token value leaked in ansi, log, extensionless, or sqlite file fails without printing token", func(t *testing.T) {
+		t.Parallel()
+
+		const secretToken = "11aabbccddeeff00998877665544332211"
+		leakCases := []struct {
+			name string
+			rel  string
+			body []byte
+		}{
+			{name: "ansi capture", rel: "after.ansi", body: []byte("\x1b[32m" + secretToken + "\x1b[0m\n")},
+			{name: "app log", rel: filepath.Join("logs", "jenktui.log"), body: []byte("DEBUG auth=" + secretToken + "\n")},
+			{name: "extensionless file", rel: "rawdump", body: []byte("token=" + secretToken)},
+			{name: "sqlite bytes", rel: "extra.db", body: append([]byte("SQLite format 3\x00"), []byte(secretToken)...)},
+		}
+
+		for _, tc := range leakCases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				factory := func(cfg driver.Config, runID string) (DriverSession, error) {
+					s := newFakeDriverSession(cfg, runID)
+					s.leakFileRel = tc.rel
+					s.leakFileBody = tc.body
+					return s, nil
+				}
+				env := &fakeEnvBackend{
+					startFn: func(_ context.Context, opts EnvStartOptions) (EnvInfo, error) {
+						return EnvInfo{
+							InstanceID:     opts.InstanceID,
+							JenkinsURL:     fmt.Sprintf("http://127.0.0.1:%d", opts.Port),
+							JenkinsVersion: "2.541.2",
+							User:           "admin",
+							Token:          secretToken,
+							SeedProfile:    opts.SeedProfile,
+						}, nil
+					},
+				}
+				reg := testRegistry(t, Scenario{
+					ID: "token-leak", Suite: "smoke", SeedProfile: SeedProfileSmoke,
+					Run: func(ctx context.Context, sc *ScenarioContext) error {
+						_, err := sc.Start(ctx)
+						return err
+					},
+				})
+				_, err := NewSuiteRunner(reg, SuiteConfig{
+					RepoRoot:       t.TempDir(),
+					StateRoot:      t.TempDir(),
+					EvidenceRoot:   t.TempDir(),
+					RunID:          "e2e-tokleak",
+					Builder:        func(_ context.Context, _, out string) (string, error) { return out, nil },
+					Env:            env,
+					SessionFactory: factory,
+				}).Run(context.Background())
+				if err == nil {
+					t.Fatalf("expected token leak in %s to fail, got nil", tc.rel)
+				}
+				if strings.Contains(err.Error(), secretToken) {
+					t.Fatalf("error message leaked secret token value: %v", err)
+				}
+			})
+		}
+
+		// Clean evidence with the same secret token in memory must pass.
+		t.Run("clean evidence passes", func(t *testing.T) {
+			t.Parallel()
+
+			env := &fakeEnvBackend{
+				startFn: func(_ context.Context, opts EnvStartOptions) (EnvInfo, error) {
+					return EnvInfo{
+						InstanceID:     opts.InstanceID,
+						JenkinsURL:     fmt.Sprintf("http://127.0.0.1:%d", opts.Port),
+						JenkinsVersion: "2.541.2",
+						User:           "admin",
+						Token:          secretToken,
+						SeedProfile:    opts.SeedProfile,
+					}, nil
+				},
+			}
+			reg := testRegistry(t, Scenario{
+				ID: "clean-evid", Suite: "smoke", SeedProfile: SeedProfileSmoke,
+				Run: func(ctx context.Context, sc *ScenarioContext) error {
+					_, err := sc.Start(ctx)
+					return err
+				},
+			})
+			report, err := NewSuiteRunner(reg, SuiteConfig{
+				RepoRoot:     t.TempDir(),
+				StateRoot:    t.TempDir(),
+				EvidenceRoot: t.TempDir(),
+				RunID:        "e2e-tokclean",
+				Builder:      func(_ context.Context, _, out string) (string, error) { return out, nil },
+				Env:          env,
+				SessionFactory: func(cfg driver.Config, runID string) (DriverSession, error) {
+					return newFakeDriverSession(cfg, runID), nil
+				},
+			}).Run(context.Background())
+			if err != nil || !report.Passed {
+				t.Fatalf("expected clean evidence to pass, got report=%+v err=%v", report, err)
+			}
+		})
 	})
 
 	t.Run("defer cleanup runs in LIFO order on panic and owned job names are scoped", func(t *testing.T) {
