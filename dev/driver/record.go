@@ -167,10 +167,10 @@ func (m *MemoryRecorder) Dropped() int {
 func (m *MemoryRecorder) LastPassing() *RecordedEvent {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for i := len(m.events) - 1; i >= 0; i-- {
-		if m.events[i].Outcome == OutcomeOK {
-			ev := m.events[i]
-			return &ev
+	for _, ev := range slices.Backward(m.events) {
+		if ev.Outcome == OutcomeOK {
+			copyEv := ev
+			return &copyEv
 		}
 	}
 	return nil

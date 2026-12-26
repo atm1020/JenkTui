@@ -88,8 +88,8 @@ func TestSessionRecordsDriverActionsAndFailures(t *testing.T) {
 	}
 
 	_ = sess.Note("starting check")
-	_ = sess.SendKeys(context.Background())                                    // invalid arg
-	_ = sess.Type(context.Background(), "hello")                               // not running
+	_ = sess.SendKeys(context.Background())                                      // invalid arg
+	_ = sess.Type(context.Background(), "hello")                                 // not running
 	_, _ = sess.Wait(context.Background(), regexp.MustCompile("x"), time.Second) // not running
 	_, _ = sess.Assert(context.Background(), CheckSpec{Region: RegionSpec{Kind: RegionScreen}, Clauses: []Clause{Present("x")}}, AssertOptions{})
 

@@ -26,57 +26,57 @@ import (
 // BundleCollectRequest supplies everything needed to capture a sanitized,
 // agent-ready failure bundle BEFORE scenario cleanup and session teardown.
 type BundleCollectRequest struct {
-	BundleDir        string
-	Scenario         Scenario
-	SuiteRunID       string
-	ScenarioRunID    string
-	Index            int
-	Env              EnvInfo
-	EnvImage         string
-	BinaryPath       string
-	RepoRoot         string
-	RealHome         string
-	Terminal         BundleTerminalInfo
-	CommandArgs      []string
-	FailFast         bool
-	Timeout          time.Duration
-	PollInterval     time.Duration
-	StartedAt        time.Time
-	FailedAt         time.Time
-	OriginalError    error
-	Session          DriverSession
-	Recorder         *driver.MemoryRecorder
-	DoctorReport     *driver.DoctorReport
-	DoctorErr        error
-	Limits           BundleSizeLimits
-	JenkinsJobPaths  []string
-	ExtraSecrets     []string
+	BundleDir       string
+	Scenario        Scenario
+	SuiteRunID      string
+	ScenarioRunID   string
+	Index           int
+	Env             EnvInfo
+	EnvImage        string
+	BinaryPath      string
+	RepoRoot        string
+	RealHome        string
+	Terminal        BundleTerminalInfo
+	CommandArgs     []string
+	FailFast        bool
+	Timeout         time.Duration
+	PollInterval    time.Duration
+	StartedAt       time.Time
+	FailedAt        time.Time
+	OriginalError   error
+	Session         DriverSession
+	Recorder        *driver.MemoryRecorder
+	DoctorReport    *driver.DoctorReport
+	DoctorErr       error
+	Limits          BundleSizeLimits
+	JenkinsJobPaths []string
+	ExtraSecrets    []string
 }
 
 // frameCellSummary is a bounded, JSON-friendly snapshot of a parsed ANSI frame.
 type frameCellSummary struct {
-	Width        int              `json:"width"`
-	Height       int              `json:"height"`
-	TotalRows    int              `json:"total_rows"`
-	Truncated    bool             `json:"truncated,omitempty"`
-	FooterRow    string           `json:"footer_row,omitempty"`
-	StyledRows   []styledRowEntry `json:"styled_rows,omitempty"`
+	Width      int              `json:"width"`
+	Height     int              `json:"height"`
+	TotalRows  int              `json:"total_rows"`
+	Truncated  bool             `json:"truncated,omitempty"`
+	FooterRow  string           `json:"footer_row,omitempty"`
+	StyledRows []styledRowEntry `json:"styled_rows,omitempty"`
 }
 
 type styledRowEntry struct {
-	Row         int    `json:"row"`
-	Text        string `json:"text"`
-	HasBG       bool   `json:"has_bg,omitempty"`
-	HasReverse  bool   `json:"has_reverse,omitempty"`
-	HasBold     bool   `json:"has_bold,omitempty"`
-	FirstFG     string `json:"first_fg,omitempty"`
-	FirstBG     string `json:"first_bg,omitempty"`
+	Row        int    `json:"row"`
+	Text       string `json:"text"`
+	HasBG      bool   `json:"has_bg,omitempty"`
+	HasReverse bool   `json:"has_reverse,omitempty"`
+	HasBold    bool   `json:"has_bold,omitempty"`
+	FirstFG    string `json:"first_fg,omitempty"`
+	FirstBG    string `json:"first_bg,omitempty"`
 }
 
 type dbObservations struct {
-	Available bool                    `json:"available"`
-	Note      string                  `json:"note,omitempty"`
-	Tables    []dbTableObservation    `json:"tables,omitempty"`
+	Available bool                 `json:"available"`
+	Note      string               `json:"note,omitempty"`
+	Tables    []dbTableObservation `json:"tables,omitempty"`
 }
 
 type dbTableObservation struct {
@@ -90,31 +90,31 @@ type dbTableObservation struct {
 }
 
 type jenkinsStateSnapshot struct {
-	Available bool                  `json:"available"`
-	Summary   any                   `json:"summary,omitempty"`
-	Queue     any                   `json:"queue,omitempty"`
-	Jobs      []jenkinsJobSnapshot  `json:"jobs,omitempty"`
-	Errors    []string              `json:"errors,omitempty"`
+	Available bool                 `json:"available"`
+	Summary   any                  `json:"summary,omitempty"`
+	Queue     any                  `json:"queue,omitempty"`
+	Jobs      []jenkinsJobSnapshot `json:"jobs,omitempty"`
+	Errors    []string             `json:"errors,omitempty"`
 }
 
 type jenkinsJobSnapshot struct {
-	Path          string `json:"path"`
-	HTTPStatus    int    `json:"http_status"`
-	State         any    `json:"state,omitempty"`
-	ConsoleTail   string `json:"console_tail,omitempty"`
-	ConsoleTrunc  bool   `json:"console_truncated,omitempty"`
-	Error         string `json:"error,omitempty"`
+	Path         string `json:"path"`
+	HTTPStatus   int    `json:"http_status"`
+	State        any    `json:"state,omitempty"`
+	ConsoleTail  string `json:"console_tail,omitempty"`
+	ConsoleTrunc bool   `json:"console_truncated,omitempty"`
+	Error        string `json:"error,omitempty"`
 }
 
 type resourceHealthSnapshot struct {
-	OS            string `json:"os"`
-	Arch          string `json:"arch"`
-	GoVersion     string `json:"go_version"`
-	NumCPU        int    `json:"num_cpu"`
-	FreeDiskBytes uint64 `json:"free_disk_bytes,omitempty"`
-	PanePID       int    `json:"pane_pid,omitempty"`
-	DoctorFailed  bool   `json:"doctor_failed,omitempty"`
-	DoctorError   string `json:"doctor_error,omitempty"`
+	OS            string               `json:"os"`
+	Arch          string               `json:"arch"`
+	GoVersion     string               `json:"go_version"`
+	NumCPU        int                  `json:"num_cpu"`
+	FreeDiskBytes uint64               `json:"free_disk_bytes,omitempty"`
+	PanePID       int                  `json:"pane_pid,omitempty"`
+	DoctorFailed  bool                 `json:"doctor_failed,omitempty"`
+	DoctorError   string               `json:"doctor_error,omitempty"`
 	DoctorChecks  []driver.DoctorCheck `json:"doctor_checks,omitempty"`
 }
 
@@ -587,7 +587,7 @@ func computeLineDiff(before, after string, maxBytes int) string {
 	buf.WriteString("--- before.txt\n+++ failure.txt\n")
 	maxLen := max(len(bLines), len(aLines))
 	changes := 0
-	for i := 0; i < maxLen; i++ {
+	for i := range maxLen {
 		var bl, al string
 		hasB, hasA := i < len(bLines), i < len(aLines)
 		if hasB {
@@ -657,42 +657,47 @@ func collectDBObservations(ctx context.Context, dbPath string, maxRows int, san 
 			obs.Tables = append(obs.Tables, tObs)
 			continue
 		}
-		cols, _ := rows.Columns()
-		tObs.Columns = cols
-		for rows.Next() {
-			if len(tObs.Sample) >= maxRows {
-				tObs.Truncated = true
-				break
-			}
-			vals := make([]any, len(cols))
-			ptrs := make([]any, len(cols))
-			for i := range vals {
-				ptrs[i] = &vals[i]
-			}
-			if scanErr := rows.Scan(ptrs...); scanErr != nil {
-				tObs.Error = sanitizeErrShort(san, scanErr)
-				break
-			}
-			rowMap := make(map[string]any, len(cols))
-			for i, col := range cols {
-				if isSensitiveKey(col) {
-					rowMap[col] = "[REDACTED]"
-					continue
+		func() {
+			defer rows.Close()
+			cols, _ := rows.Columns()
+			tObs.Columns = cols
+			for rows.Next() {
+				if len(tObs.Sample) >= maxRows {
+					tObs.Truncated = true
+					break
 				}
-				switch v := vals[i].(type) {
-				case []byte:
-					clean, _ := san.SanitizeText(string(v))
-					rowMap[col] = clean
-				case string:
-					clean, _ := san.SanitizeText(v)
-					rowMap[col] = clean
-				default:
-					rowMap[col] = v
+				vals := make([]any, len(cols))
+				ptrs := make([]any, len(cols))
+				for i := range vals {
+					ptrs[i] = &vals[i]
 				}
+				if scanErr := rows.Scan(ptrs...); scanErr != nil {
+					tObs.Error = sanitizeErrShort(san, scanErr)
+					break
+				}
+				rowMap := make(map[string]any, len(cols))
+				for i, col := range cols {
+					if isSensitiveKey(col) {
+						rowMap[col] = "[REDACTED]"
+						continue
+					}
+					switch v := vals[i].(type) {
+					case []byte:
+						clean, _ := san.SanitizeText(string(v))
+						rowMap[col] = clean
+					case string:
+						clean, _ := san.SanitizeText(v)
+						rowMap[col] = clean
+					default:
+						rowMap[col] = v
+					}
+				}
+				tObs.Sample = append(tObs.Sample, rowMap)
 			}
-			tObs.Sample = append(tObs.Sample, rowMap)
-		}
-		_ = rows.Close()
+			if rowsErr := rows.Err(); rowsErr != nil && tObs.Error == "" {
+				tObs.Error = sanitizeErrShort(san, rowsErr)
+			}
+		}()
 		obs.Tables = append(obs.Tables, tObs)
 	}
 	return obs

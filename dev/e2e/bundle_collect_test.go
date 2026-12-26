@@ -78,7 +78,7 @@ func TestCollectFailureBundleSanitizesAndExcludesUnsafeData(t *testing.T) {
 		`CREATE TABLE runs (server_id TEXT, job_url TEXT, build_number INT)`,
 		`INSERT INTO runs VALUES ('local', 'http://127.0.0.1:18080/job/DevTeam/job/Frontend/job/mobile-app', 42)`,
 	} {
-		if _, err := db.Exec(stmt); err != nil {
+		if _, err := db.ExecContext(context.Background(), stmt); err != nil {
 			t.Fatalf("db.Exec(%s): %v", stmt, err)
 		}
 	}
