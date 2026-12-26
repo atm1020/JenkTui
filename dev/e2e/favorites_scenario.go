@@ -21,6 +21,7 @@ const (
 var (
 	selectedBuildRowRe = regexp.MustCompile(`│▸ .*#[0-9]+`)
 	mobileAppCrumbRe   = regexp.MustCompile(`Frontend.*mobile-app`)
+	favoritesTitle     = "Favorites"
 )
 
 type assertCapableSession interface {
@@ -82,6 +83,103 @@ func runFavoritesLifecycle(ctx context.Context, sc *ScenarioContext) error {
 		return fmt.Errorf("capturing favorites-after-add snap: %w", err)
 	}
 
+	if err := verifyFavoritesOpenAndSelect(ctx, sess); err != nil {
+		return err
+	}
+	if err := verifyFavoritesRejectsUnderlyingJob(ctx, sess); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// verifyFavoritesOpenAndSelect opens Favorites with `f`, verifies the dialog title,
+// item count, focused input, and no selected result, then presses Enter and verifies
+// the correct row is highlighted and help updates without opening the job.
+func verifyFavoritesOpenAndSelect(ctx context.Context, sess DriverSession) error {
+	favDialog := driver.DialogRegion(favoritesTitle)
+	if err := sess.SendKeys(ctx, "f"); err != nil {
+		return fmt.Errorf("opening Favorites picker: %w", err)
+	}
+	if err := waitAssert(ctx, sess, driver.CheckSpec{
+		Region: favDialog,
+		Clauses: []driver.Clause{
+			driver.Present("Favorites"),
+			driver.Present("1 item"),
+			driver.Present("S switch scope"),
+			driver.Present("enter focus results"),
+			driver.NoSelection(),
+		},
+	}, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("verifying Favorites initial open state: %w", err)
+	}
+	if _, err := sess.Snap(ctx, "favorites-open-input-focused"); err != nil {
+		return fmt.Errorf("capturing favorites-open-input-focused snap: %w", err)
+	}
+
+	// Enter focuses and highlights the first row without navigating away.
+	if err := sess.SendKeys(ctx, "Enter"); err != nil {
+		return fmt.Errorf("pressing Enter to focus Favorites results: %w", err)
+	}
+	if err := waitAssert(ctx, sess, driver.CheckSpec{
+		Region: favDialog,
+		Clauses: []driver.Clause{
+			driver.Present("Favorites"),
+			driver.Selected(favoritesJobName),
+			driver.Present("enter navigate"),
+			driver.Present("d remove favorite"),
+			driver.Present("r go to run history"),
+		},
+	}, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("verifying Favorites selection and updated help after Enter: %w", err)
+	}
+	if _, err := sess.Snap(ctx, "favorites-row-selected"); err != nil {
+		return fmt.Errorf("capturing favorites-row-selected snap: %w", err)
+	}
+	return nil
+}
+
+// verifyFavoritesRejectsUnderlyingJob proves that checking inside the Favorites
+// overlay does not match `mobile-app` from the job page rendered behind it.
+func verifyFavoritesRejectsUnderlyingJob(ctx context.Context, sess DriverSession) error {
+	favDialog := driver.DialogRegion(favoritesTitle)
+	if err := sess.SendKeys(ctx, "Tab"); err != nil {
+		return fmt.Errorf("returning focus to Favorites input: %w", err)
+	}
+	if err := waitAssert(ctx, sess, driver.CheckSpec{
+		Region: favDialog,
+		Clauses: []driver.Clause{
+			driver.Present("enter focus results"),
+			driver.NoSelection(),
+		},
+	}, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("waiting for Favorites input focus after Tab: %w", err)
+	}
+	if err := sess.Type(ctx, "zzz-no-such-favorite"); err != nil {
+		return fmt.Errorf("typing non-matching filter in Favorites: %w", err)
+	}
+	if err := waitAssert(ctx, sess, driver.CheckSpec{
+		Region: favDialog,
+		Clauses: []driver.Clause{
+			driver.Present("No matching favorites"),
+			driver.Absent(favoritesJobName),
+		},
+	}, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("verifying Favorites overlay excludes underlying %s job: %w", favoritesJobName, err)
+	}
+	// Restore the unfiltered Favorites view.
+	if err := sess.SendKeys(ctx, "C-r"); err != nil {
+		return fmt.Errorf("clearing Favorites filter: %w", err)
+	}
+	if err := waitAssert(ctx, sess, driver.CheckSpec{
+		Region: favDialog,
+		Clauses: []driver.Clause{
+			driver.Present("1 item"),
+			driver.Present(favoritesJobName),
+		},
+	}, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("waiting for Favorites list to restore after clearing filter: %w", err)
+	}
 	return nil
 }
 
