@@ -26,24 +26,24 @@ import (
 // BundleCollectRequest supplies everything needed to capture a sanitized,
 // agent-ready failure bundle BEFORE scenario cleanup and session teardown.
 type BundleCollectRequest struct {
-	BundleDir       string
-	Scenario        Scenario
-	SuiteRunID      string
-	ScenarioRunID   string
-	Index           int
-	Env             EnvInfo
-	EnvImage        string
-	BinaryPath      string
-	RepoRoot        string
-	RealHome        string
-	Terminal        BundleTerminalInfo
-	CommandArgs     []string
-	FailFast        bool
-	Timeout         time.Duration
-	PollInterval    time.Duration
-	StartedAt       time.Time
-	FailedAt        time.Time
-	OriginalError   error
+	BundleDir        string
+	Scenario         Scenario
+	SuiteRunID       string
+	ScenarioRunID    string
+	Index            int
+	Env              EnvInfo
+	EnvImage         string
+	BinaryPath       string
+	RepoRoot         string
+	RealHome         string
+	Terminal         BundleTerminalInfo
+	CommandArgs      []string
+	FailFast         bool
+	Timeout          time.Duration
+	PollInterval     time.Duration
+	StartedAt        time.Time
+	FailedAt         time.Time
+	OriginalError    error
 	Session          DriverSession
 	Recorder         *driver.MemoryRecorder
 	FailureCutoffSeq int
