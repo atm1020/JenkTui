@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -336,6 +337,23 @@ func verifyFavoritesRejectsUnderlyingJob(ctx context.Context, sess DriverSession
 	}, driver.DefaultWaitTimeout); err != nil {
 		return fmt.Errorf("verifying Favorites overlay excludes underlying %s job: %w", favoritesJobName, err)
 	}
+	// Prove DialogRegion scoping is active: the underlying screen still contains
+	// mobile-app, while Present(mobile-app) scoped to the dialog must fail.
+	if err := waitAssert(ctx, sess, driver.CheckSpec{
+		Region:  driver.ScreenRegion(),
+		Clauses: []driver.Clause{driver.Present(favoritesJobName)},
+	}, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("verifying underlying screen still renders %s behind Favorites overlay: %w", favoritesJobName, err)
+	}
+	var assertErr *driver.AssertError
+	if err := assertNow(ctx, sess, driver.CheckSpec{
+		Region:  favDialog,
+		Clauses: []driver.Clause{driver.Present(favoritesJobName)},
+	}); err == nil {
+		return fmt.Errorf("expected DialogRegion(%q) Present(%q) to fail while filter hides it behind overlay", favoritesTitle, favoritesJobName)
+	} else if !errors.As(err, &assertErr) {
+		return fmt.Errorf("checking DialogRegion(%q) scoping against underlying %s: %w", favoritesTitle, favoritesJobName, err)
+	}
 	// Restore the unfiltered Favorites view.
 	if err := sess.SendKeys(ctx, "C-r"); err != nil {
 		return fmt.Errorf("clearing Favorites filter: %w", err)
@@ -402,6 +420,36 @@ func openMobileAppViaGlobalSearch(ctx context.Context, sess DriverSession) error
 		return fmt.Errorf("waiting for selected build row on %s job page: %w", favoritesJobPath, err)
 	}
 	return nil
+}
+
+func assertNow(ctx context.Context, sess DriverSession, spec driver.CheckSpec) error {
+	if ac, ok := sess.(assertCapableSession); ok {
+		_, err := ac.AssertNow(ctx, spec)
+		return err
+	}
+	ansi, err := sess.ScreenANSI(ctx)
+	if err != nil {
+		return err
+	}
+	frame := driver.ParseFrame(ansi)
+	res := driver.Evaluate(frame, spec)
+	if res.OK {
+		return nil
+	}
+	var rect *driver.Rect
+	if res.HasRegion {
+		r := res.Region.Outer
+		rect = &r
+	}
+	return &driver.AssertError{
+		Err:           res.RegionErr,
+		Spec:          spec,
+		ResolvedRect:  rect,
+		Mode:          "now",
+		FramesChecked: 1,
+		Failures:      res.Failures,
+		LastFrame:     frame,
+	}
 }
 
 func waitAssert(ctx context.Context, sess DriverSession, spec driver.CheckSpec, timeout time.Duration) error {

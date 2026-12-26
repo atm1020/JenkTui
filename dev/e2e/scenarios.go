@@ -47,7 +47,7 @@ func registerDefaultScenarios(reg *Registry) {
 		ID:          scenarioFavoritesLifecycle,
 		Suite:       DefaultSuiteName,
 		SeedProfile: SeedProfileSmoke,
-		Description: "Favorites entry point (f): start empty, find mobile-app via Global Search, add favorite, verify toast/bookmark/picker/overlay/SQLite/restart/removal, and fresh-run isolation",
+		Description: "Favorites entry point (f): start empty, find mobile-app via Global Search, add favorite, verify toast/bookmark/picker/overlay/SQLite/restart/removal",
 		Run:         runFavoritesLifecycle,
 	})
 }
