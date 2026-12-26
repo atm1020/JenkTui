@@ -8,9 +8,20 @@ import (
 	"time"
 )
 
-// ErrTransitionNotObserved means the destination was sampled but no prior
-// transient matched. Sampling cannot prove that the transient never rendered.
-var ErrTransitionNotObserved = errors.New("transient not observed before destination")
+// Transition outcome errors distinguish why a transient check did not succeed.
+// Only ErrTransitionNotObserved means the destination was sampled without seeing
+// the transient; none of these errors prove that the transient never rendered.
+var (
+	// ErrTransitionNotObserved means the destination was sampled but no prior
+	// transient matched. Sampling cannot prove that the transient never rendered.
+	ErrTransitionNotObserved = errors.New("transient not observed before destination")
+	// ErrTransitionBaselineDirty means the pre-key screen was not clear of the
+	// transient or destination dialog, so no key was sent.
+	ErrTransitionBaselineDirty = errors.New("transition baseline is not clear of the transient and destination dialog; key not sent")
+	// ErrTransitionUnfinishedDialog means the destination dialog appeared before
+	// satisfying the finished check.
+	ErrTransitionUnfinishedDialog = errors.New("destination dialog was not absent but did not satisfy the finished check")
+)
 
 const (
 	transitionInterval = 10 * time.Millisecond
@@ -20,6 +31,10 @@ const (
 // TransitionResult reports capture coverage, not continuous terminal coverage.
 // Samples includes the pre-key baseline. Timing measures the tmux round trip,
 // including command startup, but not parsing or assertion evaluation.
+// MaxGap is the longest interval between consecutive samples; it is reported as
+// diagnostic telemetry rather than a failure threshold because a transient shorter
+// than any gap can slip between discrete captures, while an exhausted window
+// (ErrTimeout) means the destination itself was never sampled.
 type TransitionResult struct {
 	Samples      int
 	CaptureTotal time.Duration
@@ -73,7 +88,11 @@ func (s *Session) captureTransitionFrame(ctx context.Context) (string, error) {
 }
 
 func observeTransition(ctx context.Context, capture func(context.Context) (string, error), send func(context.Context) error, interim, finished CheckSpec, mark func(string)) (TransitionResult, error) {
-	window, cancel := context.WithTimeout(ctx, transitionTimeout)
+	return observeTransitionWithTimeout(ctx, transitionTimeout, capture, send, interim, finished, mark)
+}
+
+func observeTransitionWithTimeout(ctx context.Context, timeout time.Duration, capture func(context.Context) (string, error), send func(context.Context) error, interim, finished CheckSpec, mark func(string)) (TransitionResult, error) {
+	window, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var result TransitionResult
 	var last time.Time
@@ -110,7 +129,7 @@ func observeTransition(ctx context.Context, capture func(context.Context) (strin
 		return result, err
 	}
 	if !Evaluate(before, dialogGone).OK || Evaluate(before, interim).OK {
-		return result, errors.New("transition baseline is not clear of the transient and destination dialog; key not sent")
+		return result, ErrTransitionBaselineDirty
 	}
 
 	action := make(chan error, 1)
@@ -152,7 +171,7 @@ func observeTransition(ctx context.Context, capture func(context.Context) (strin
 			return result, nil
 		}
 		if !Evaluate(frame, dialogGone).OK {
-			return result, errors.New("destination dialog was not absent but did not satisfy the finished check")
+			return result, ErrTransitionUnfinishedDialog
 		}
 		if result.InterimAt.IsZero() && Evaluate(frame, interim).OK {
 			result.InterimAt = last

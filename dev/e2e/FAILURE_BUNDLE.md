@@ -54,8 +54,13 @@ or the remaining budget cannot hold even the metadata.
 
 Normal capture only retains frames the driver already reads. A targeted
 transition can sample faster around a single key. These are discrete samples,
-not a video: a gap or exhausted observation window cannot prove a state never
-rendered. `jt inspect` still evaluates the before/failure captures only.
+not a video, and two outcomes must not be conflated: an **insufficient
+observation window** (`ErrTimeout`) means the sampling window expired before the
+destination was observed, whereas **cannot prove absence**
+(`ErrTransitionNotObserved`) means the destination was sampled without seeing
+the transient beforehand—a state shorter than the gap between samples (`MaxGap`)
+can still have rendered and been missed. `jt inspect` still evaluates the
+before/failure captures only.
 
 ## Live replay
 

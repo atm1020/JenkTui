@@ -114,6 +114,80 @@ func TestObserveTransitionStopsOnPaneExit(t *testing.T) {
 	}
 }
 
+func TestObserveTransitionInsufficientWindowIsDistinctFromUnobserved(t *testing.T) {
+	interim, finished := syntheticTransitionSpecs()
+	got, err := observeTransitionWithTimeout(context.Background(), 25*time.Millisecond, func(context.Context) (string, error) {
+		return "idle", nil
+	}, func(context.Context) error {
+		return nil
+	}, interim, finished, func(string) { t.Fatal("unexpected match") })
+	if !errors.Is(err, ErrTimeout) {
+		t.Fatalf("expected ErrTimeout for insufficient window, got %v", err)
+	}
+	if errors.Is(err, ErrTransitionNotObserved) || errors.Is(err, ErrTransitionBaselineDirty) || errors.Is(err, ErrTransitionUnfinishedDialog) {
+		t.Fatalf("insufficient window error aliased another outcome: %v", err)
+	}
+	if !got.FinishedAt.IsZero() || !got.InterimAt.IsZero() || got.Samples == 0 {
+		t.Fatalf("unexpected transition result on timeout: %+v", got)
+	}
+}
+
+func TestObserveTransitionRejectsDirtyBaselineWithoutSendingKey(t *testing.T) {
+	interim, finished := syntheticTransitionSpecs()
+	for _, tc := range []struct {
+		name     string
+		baseline string
+	}{
+		{"interim already visible", "Waiting"},
+		{"destination dialog already visible", syntheticConfirm},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sent := false
+			got, err := observeTransition(context.Background(), func(context.Context) (string, error) {
+				return tc.baseline, nil
+			}, func(context.Context) error {
+				sent = true
+				return nil
+			}, interim, finished, func(string) { t.Fatal("unexpected match") })
+			if sent {
+				t.Fatal("key must not be sent when baseline is dirty")
+			}
+			if !errors.Is(err, ErrTransitionBaselineDirty) {
+				t.Fatalf("expected ErrTransitionBaselineDirty, got %v", err)
+			}
+			if errors.Is(err, ErrTimeout) || errors.Is(err, ErrTransitionNotObserved) || errors.Is(err, ErrTransitionUnfinishedDialog) {
+				t.Fatalf("dirty baseline error aliased another outcome: %v", err)
+			}
+			if got.Samples != 1 || !got.InterimAt.IsZero() || !got.FinishedAt.IsZero() {
+				t.Fatalf("unexpected transition result on dirty baseline: %+v", got)
+			}
+		})
+	}
+}
+
+func TestObserveTransitionRejectsUnfinishedDestinationDialog(t *testing.T) {
+	interim, finished := syntheticTransitionSpecs()
+	unfinished := "╭─ Confirm ─╮\n│ Loading   │\n╰───────────╯\n"
+	frames := []string{"idle", unfinished}
+	i := 0
+	got, err := observeTransition(context.Background(), func(context.Context) (string, error) {
+		raw := frames[i]
+		i++
+		return raw, nil
+	}, func(context.Context) error {
+		return nil
+	}, interim, finished, func(string) { t.Fatal("unexpected match") })
+	if !errors.Is(err, ErrTransitionUnfinishedDialog) {
+		t.Fatalf("expected ErrTransitionUnfinishedDialog, got %v", err)
+	}
+	if errors.Is(err, ErrTimeout) || errors.Is(err, ErrTransitionNotObserved) || errors.Is(err, ErrTransitionBaselineDirty) {
+		t.Fatalf("unfinished dialog error aliased another outcome: %v", err)
+	}
+	if got.Samples != 2 || !got.FinishedAt.IsZero() {
+		t.Fatalf("unexpected transition result on unfinished dialog: %+v", got)
+	}
+}
+
 func TestTransitionIntervalTargetsSubPollStates(t *testing.T) {
 	if transitionInterval >= DefaultPollInterval || transitionTimeout > historyAge || transitionTimeout <= time.Duration(2)*transitionInterval {
 		t.Fatalf("bad transition settings: interval=%s timeout=%s", transitionInterval, transitionTimeout)
