@@ -555,7 +555,7 @@ task seed:2479        # same fixtures on :8081
 task seed:tls         # same fixtures over HTTPS on :8443
 ```
 
-Extra users (`developer`, `qa`, `ops`) use matching passwords. Jobs cover the cases the TUI needs: long logs, flaky failures, in-progress pulse, parameters, artifacts, approvals, and a long build history.
+Extra users (`developer`, `qa`, `ops`) use matching passwords. Jobs cover the cases the TUI needs: long logs, flaky failures, in-progress pulse, parameters, artifacts, approvals, and a long build history. `dev/seed` accepts `users`, `jobs`, `smoke`, or no target (which seeds users and jobs as before); unknown targets or extra arguments exit with status `2` instead of falling back to seeding everything.
 
 ### Disposable smoke Jenkins
 
@@ -563,12 +563,13 @@ For automated smoke runs on fresh disposable storage without touching the develo
 
 ```bash
 task jenkins:smoke:up                          # start/reuse disposable LTS + prepare minimal smoke fixtures
+task jenkins:smoke:up -- -fresh                # reset owned disposable storage and re-prepare cleanly
 task jenkins:smoke:up -- -provenance-out p.json # also record version, plugins, image ID, and fixture digest
 task jenkins:smoke:verify                      # verify readiness and fixture state without mutating builds
 task jenkins:smoke:down                        # remove only the owned smoke container and volume
 ```
 
-Smoke mode (`task seed:smoke` / `go run ./dev/seed smoke`) selects only `DevTeam/Frontend/mobile-app` (one completed, verified `SUCCESS` build with expected stages and console log) and `QA/smoke-tests` (trigger-ready, zero historical builds), suppresses startup demo jobs so `mobile-app` selection is unambiguous, and skips re-triggering builds on repeated preparation.
+Smoke mode (`task seed:smoke` / `go run ./dev/seed smoke`) selects only `DevTeam/Frontend/mobile-app` (one completed, verified `SUCCESS` build with expected stages and console log) and `QA/smoke-tests` (trigger-ready, zero historical builds), suppresses startup demo jobs so `mobile-app` selection is unambiguous, and skips re-triggering builds on repeated preparation. Once `QA/smoke-tests` has a build (for example after running a smoke suite), `up` and `verify` fail on purpose until you reset disposable storage with `task jenkins:smoke:down` then `task jenkins:smoke:up` (or `task jenkins:smoke:up -- -fresh`).
 
 ### Run and debug the TUI
 

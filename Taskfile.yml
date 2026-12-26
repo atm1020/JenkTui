@@ -490,12 +490,12 @@ tasks:
       - docker compose -f {{.COMPOSE_FILE}} up -d jenkins-2479
 
   jenkins:smoke:up:
-    desc: Start or reuse an owned disposable Jenkins LTS smoke instance on 127.0.0.1:18080 and prepare minimal smoke fixtures
+    desc: Start or reuse an owned disposable Jenkins LTS smoke instance on 127.0.0.1:18080 and prepare minimal smoke fixtures (use -- -fresh after QA/smoke-tests has builds)
     cmds:
       - go run ./dev/smoke up {{.CLI_ARGS}}
 
   jenkins:smoke:verify:
-    desc: Verify readiness and smoke fixture state on an owned disposable Jenkins LTS smoke instance
+    desc: Verify readiness and clean smoke fixture state on an owned disposable Jenkins LTS instance (fails once QA/smoke-tests has builds until reset)
     cmds:
       - go run ./dev/smoke verify {{.CLI_ARGS}}
 

@@ -1108,6 +1108,9 @@ func TestPrepareSmokeFixturesFailureReporting(t *testing.T) {
 			out:          io.Discard,
 		})
 		assertPreconditionError(t, err, "smoke-tests-job", "unnecessary historical build")
+		if !strings.Contains(err.Error(), "down") || !strings.Contains(err.Error(), "-fresh") {
+			t.Fatalf("error should explain how to reset disposable smoke state (down/up or up -fresh), got: %v", err)
+		}
 	})
 }
 

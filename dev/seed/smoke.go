@@ -787,7 +787,11 @@ func verifySmokeTestsJob(ctx context.Context, jenkins *gojenkins.Jenkins, def jo
 	if len(builds) > 0 {
 		return smokeTestsJobState{}, &preconditionError{
 			precondition: "smoke-tests-job",
-			detail:       fmt.Sprintf("required job %q has %d unnecessary historical build(s); expected 0", smokeTestsPath, len(builds)),
+			detail: fmt.Sprintf(
+				"required job %q has %d unnecessary historical build(s); expected 0 (once QA/smoke-tests has a build, up and verify fail on purpose until you reset disposable storage with `down` then `up`, or `up -fresh`)",
+				smokeTestsPath,
+				len(builds),
+			),
 		}
 	}
 	return smokeTestsJobState{
