@@ -81,6 +81,7 @@ func registerDefaultScenarios(reg *Registry) {
 		Description: "Cancel the default trigger, confirm once, and follow the correlated Jenkins build to completion in My Runs and SQLite",
 		Run:         runTriggerMyRuns,
 	})
+	registerReplayBuild(reg)
 }
 
 func runHomeAuthenticated(ctx context.Context, sc *ScenarioContext) error {
