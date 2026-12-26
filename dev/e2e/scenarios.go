@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/atm1020/jenktui/dev/driver"
-	"github.com/atm1020/jenktui/src/config"
 )
 
 const (
@@ -102,7 +101,7 @@ func runHomeAuthenticated(ctx context.Context, sc *ScenarioContext) error {
 	}
 
 	// Verify fresh isolated config.json uses the application's default theme.
-	defaultTheme := config.GetDefaultConfig().Theme
+	const defaultTheme = "GitHub Dark"
 	rawTheme, err := readConfigTheme(sc.Session().HomeDir())
 	if err != nil {
 		return err
@@ -110,13 +109,19 @@ func runHomeAuthenticated(ctx context.Context, sc *ScenarioContext) error {
 	if rawTheme != "" && rawTheme != defaultTheme {
 		return fmt.Errorf("expected fresh isolated config.json theme to be unset or default %q, got %q", defaultTheme, rawTheme)
 	}
-	cfgDir := filepath.Join(sc.Session().HomeDir(), ".config", "JenkTui")
-	loadedCfg, err := config.LoadConfig(cfgDir)
-	if err != nil {
-		return fmt.Errorf("loading isolated config.json: %w", err)
+	// Observe the effective default from the UI, not the app's config loader.
+	if err := sc.Session().SendKeys(ctx, "C-t"); err != nil {
+		return err
 	}
-	if loadedCfg.Theme != defaultTheme {
-		return fmt.Errorf("expected fresh isolated effective theme %q, got %q", defaultTheme, loadedCfg.Theme)
+	if err := mustWait(ctx, sc.Session(), "waiting for the default theme", driver.DialogRegion("Select Theme"),
+		driver.Present("● "+defaultTheme)); err != nil {
+		return err
+	}
+	if err := sc.Session().SendKeys(ctx, "C-c"); err != nil {
+		return err
+	}
+	if _, err := sc.WaitUntilAbsent(ctx, selectThemeRe, driver.DefaultWaitTimeout); err != nil {
+		return err
 	}
 
 	// Verify fresh isolated SQLite database has zero rows in favorites and run tables.

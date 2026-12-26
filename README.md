@@ -577,6 +577,7 @@ Smoke mode (`task seed:smoke` / `go run ./dev/seed smoke`) selects only `DevTeam
 Ordinary unit and race tests (`task test`, `task check`) run completely offline and require neither Docker nor `tmux`. Run the opt-in end-to-end suite locally against disposable Jenkins LTS; live CI is [planned](docs/e2e.md#implementation-roadmap-future).
 
 ```bash
+task lint:e2e                                                  # check scenario boundaries (offline)
 task test:e2e -- -list                                          # list suites and scenario IDs (offline)
 task test:e2e -- -coverage                                      # list routes, registrations and gaps (offline)
 task test:e2e                                                   # run default smoke suite sequentially

@@ -234,24 +234,17 @@ func correlateTriggerBuild(baseline, current triggerJob, queueID int64) (trigger
 }
 
 func waitForTriggeredBuild(ctx context.Context, sess DriverSession, baseline triggerJob, queueID int64) (triggerBuild, error) {
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
 	var last triggerBuild
-	for {
+	err := driver.PollObservation(ctx, triggerRunTimeout, time.Second, func(ctx context.Context) (bool, error) {
 		job, err := observeTriggerJob(ctx, sess, "Jenkins after confirmation")
-		if err == nil {
-			last, err = correlateTriggerBuild(baseline, job, queueID)
+		if err != nil {
+			return false, err
 		}
-		if err != nil && ctx.Err() == nil {
-			return triggerBuild{}, err
-		}
-		if last.Number > 0 && !last.Building && last.Result != "" {
-			return last, nil
-		}
-		select {
-		case <-ctx.Done():
-			return triggerBuild{}, fmt.Errorf("waiting for Jenkins build from queue %d (last build: %+v): %w", queueID, last, ctx.Err())
-		case <-ticker.C:
-		}
+		last, err = correlateTriggerBuild(baseline, job, queueID)
+		return last.Number > 0 && !last.Building && last.Result != "", err
+	})
+	if err != nil {
+		return triggerBuild{}, fmt.Errorf("waiting for Jenkins build from queue %d (last build: %+v): %w", queueID, last, err)
 	}
+	return last, nil
 }

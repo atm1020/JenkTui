@@ -9,16 +9,13 @@ import (
 	"time"
 
 	"github.com/atm1020/jenktui/dev/driver"
-	"github.com/atm1020/jenktui/src/buildstatus"
-	"github.com/atm1020/jenktui/src/jobref"
-	"github.com/atm1020/jenktui/src/store"
 )
 
 const testTriggerURL = "http://127.0.0.1" + favoritesJobURLPath
 
 func TestMyRunsRowRequiresMatchingJobBuildAndStatusOnOneLine(t *testing.T) {
-	pattern := myRunsRowPattern(testTriggerURL, 2, buildstatus.StatusSuccess)
-	name := jobref.ToDisplayName(testTriggerURL)
+	pattern := myRunsRowPattern(2, "Success")
+	name := "DevTeam  Frontend  mobile-app"
 	row := func(job, number, status string) string {
 		return fmt.Sprintf("│▸ %s   #%s   ✓ %s   29s │", job, number, status)
 	}
@@ -41,8 +38,8 @@ func TestMyRunsRowRequiresMatchingJobBuildAndStatusOnOneLine(t *testing.T) {
 
 func TestTerminalTriggerPersistence(t *testing.T) {
 	build := triggerBuild{Number: 2, QueueID: 10, Result: "SUCCESS"}
-	run := observedTriggerRun{Job: jobref.ToDisplayName(testTriggerURL), URL: testTriggerURL, Server: "local", Build: "2", Status: buildstatus.StatusSuccess, EndTime: 123}
-	intent := observedTriggerIntent{URL: testTriggerURL, Server: "local", QueueID: 10, Build: "2", State: store.TriggerResolved, ResolvedAt: 123}
+	run := observedTriggerRun{Job: "DevTeam  Frontend  mobile-app", URL: testTriggerURL, Server: "local", Build: "2", Status: "SUCCESS", EndTime: 123}
+	intent := observedTriggerIntent{URL: testTriggerURL, Server: "local", QueueID: 10, Build: "2", State: "resolved", ResolvedAt: 123}
 	if err := validateTriggerPersistence([]observedTriggerRun{run}, []observedTriggerIntent{intent}, testTriggerURL, build); err != nil {
 		t.Fatal(err)
 	}
@@ -51,11 +48,11 @@ func TestTerminalTriggerPersistence(t *testing.T) {
 		"wrong server":           func(r *observedTriggerRun, _ *observedTriggerIntent) { r.Server = "local-b" },
 		"wrong job":              func(r *observedTriggerRun, _ *observedTriggerIntent) { r.URL += "other" },
 		"wrong display name":     func(r *observedTriggerRun, _ *observedTriggerIntent) { r.Job = "other" },
-		"wrong result":           func(r *observedTriggerRun, _ *observedTriggerIntent) { r.Status = buildstatus.StatusFailed },
+		"wrong result":           func(r *observedTriggerRun, _ *observedTriggerIntent) { r.Status = "FAILED" },
 		"run lacks terminal end": func(r *observedTriggerRun, _ *observedTriggerIntent) { r.EndTime = 0 },
 		"wrong receipt":          func(_ *observedTriggerRun, i *observedTriggerIntent) { i.QueueID++ },
 		"wrong resolved build":   func(_ *observedTriggerRun, i *observedTriggerIntent) { i.Build = "1" },
-		"unresolved intent":      func(_ *observedTriggerRun, i *observedTriggerIntent) { i.State = store.TriggerAccepted },
+		"unresolved intent":      func(_ *observedTriggerRun, i *observedTriggerIntent) { i.State = "accepted" },
 		"no resolution time":     func(_ *observedTriggerRun, i *observedTriggerIntent) { i.ResolvedAt = 0 },
 	} {
 		t.Run(name, func(t *testing.T) {

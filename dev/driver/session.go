@@ -248,6 +248,10 @@ func (s *Session) transcriptf(format string, args ...any) error {
 
 // JenkinsGet performs an authenticated GET against the configured local Jenkins.
 func (s *Session) JenkinsGet(ctx context.Context, path string) (int, []byte, error) {
+	return s.jenkinsGet(ctx, path, nil)
+}
+
+func (s *Session) jenkinsGet(ctx context.Context, path string, redirect func(*http.Request, []*http.Request) error) (int, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.cfg.JenkinsURL+path, nil)
@@ -259,6 +263,7 @@ func (s *Session) JenkinsGet(ctx context.Context, path string) (int, []byte, err
 	if err != nil {
 		return 0, nil, err
 	}
+	client.CheckRedirect = redirect
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil, err

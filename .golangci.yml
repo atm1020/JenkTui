@@ -35,6 +35,41 @@ linters:
   settings:
     depguard:
       rules:
+        E2E-IMPORT (use standard library and the public terminal driver):
+          list-mode: strict
+          # Deliberately include scenario tests; syntax checker rejects unclassified files.
+          files:
+            - "**/dev/e2e/*_scenario.go"
+            - "**/dev/e2e/*_scenario_test.go"
+            - "**/dev/e2e/scenarios.go"
+            - "**/dev/e2e/scenarios_test.go"
+          allow:
+            - $gostd
+            - github.com/atm1020/jenktui/dev/driver$
+            - github.com/charmbracelet/x/ansi$
+          deny:
+            - pkg: os/exec
+              desc: "[E2E-TMUX] direct process execution; drive keys and screens through ScenarioContext.Session()"
+            - pkg: os/signal
+              desc: "[E2E-WAIT] raw signal handling; use the scenario context"
+            - pkg: syscall
+              desc: "[E2E-TMUX] direct system calls; use the terminal driver"
+            - pkg: database/sql
+              desc: "[E2E-DB] direct database access; observe with the scenario session's QueryDB"
+            - pkg: modernc.org/sqlite
+              desc: "[E2E-DB] direct SQLite access; observe with the scenario session's QueryDB"
+            - pkg: github.com/atm1020/jenktui/src/
+              desc: "[E2E-APP] application internals; assert rendered UI and read-only state instead"
+            - pkg: net
+              desc: "[E2E-JENKINS] direct network access; use the scenario session's Jenkins observations"
+            - pkg: github.com/atm1020/gojenkins
+              desc: "[E2E-JENKINS] direct Jenkins client; use terminal actions and scenario session observations"
+            - pkg: io/ioutil
+              desc: "[E2E-DB] unrestricted file helpers; use os.ReadFile for isolated config and QueryDB for SQLite"
+            - pkg: unsafe
+              desc: "[E2E-APP] unsafe internals access; use public scenario APIs"
+            - pkg: plugin
+              desc: "[E2E-APP] dynamic code loading; use public scenario APIs"
         leaf-packages:
           list-mode: strict
           files:
@@ -183,6 +218,30 @@ linters:
     forbidigo:
       analyze-types: true
       forbid:
+        - pattern: '^time\.Sleep$'
+          pkg: '^time$'
+          msg: "[E2E-SLEEP] fixed sleep; wait for an observable condition with a bounded driver wait"
+        - pattern: '^time\.(After|AfterFunc|Tick|NewTimer|NewTicker|Timer\.Reset|Ticker\.Reset)$'
+          pkg: '^time$'
+          msg: "[E2E-WAIT] raw timer or ticker; use a bounded driver wait or PollObservation"
+        - pattern: '^sync\.(Cond|WaitGroup)\.Wait$'
+          pkg: '^sync$'
+          msg: "[E2E-WAIT] blocking sync wait; use a bounded driver wait or PollObservation"
+        - pattern: '^context\.(TODO|WithoutCancel)$'
+          pkg: '^context$'
+          msg: "[E2E-WAIT] detached context; preserve the scenario deadline"
+        - pattern: '^context\.Background$'
+          pkg: '^context$'
+          msg: "[E2E-WAIT-CONTEXT] detached context; use the scenario context"
+        - pattern: '^os\.(StartProcess|FindProcess|Process\.(Signal|Kill|Wait))$'
+          pkg: '^os$'
+          msg: "[E2E-TMUX] direct process access; use the terminal driver"
+        - pattern: '^os\.(Create.*|OpenFile|OpenRoot|OpenInRoot|WriteFile|Rename|Remove.*|Truncate|Link|Symlink|Mkdir.*|Chmod|Chown|Lchown|Chtimes|File\.(Write.*|Truncate|Chmod|Chown))$'
+          pkg: '^os$'
+          msg: "[E2E-DB] direct filesystem mutation or writable handle; use isolated fixture setup and read-only QueryDB"
+        - pattern: '^driver\.(NewSession|BuildBinary|Session)$'
+          pkg: '^github\.com/atm1020/jenktui/dev/driver$'
+          msg: "[E2E-APP] raw driver lifecycle; use ScenarioContext.Start, Restart and Session"
         - pattern: '^gojenkins\.(Job\.(InvokeSimple|GetBuild)|Build\.Stop|Jenkins\.GetJob|PipelineRun\.Replay)$'
           pkg: '^github\.com/atm1020/gojenkins$'
           msg: "build actions must reach Jenkins through src/core"
@@ -204,6 +263,11 @@ linters:
         linters:
           - noctx
       - path: '_test\.go$'
+        text: 'build actions must reach Jenkins|poll\.Manager\.Results|ApplyRunObservation|AckCompletions|lipgloss\.Color|\[E2E-WAIT-CONTEXT\]'
+        linters:
+          - forbidigo
+      - path-except: '(^|/)dev/e2e/([^/]+_scenario|scenarios)(_test)?\.go$'
+        text: '\[E2E-'
         linters:
           - forbidigo
       - path-except: '(^|/)src/ui/(buildaction|components/scriptview)/'
