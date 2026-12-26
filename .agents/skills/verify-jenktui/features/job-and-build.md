@@ -305,3 +305,22 @@ Steps:
   single frame, so wait for text, not for a spinner glyph.
 - The `.ansi` snap is the only place where status colors and the selection
   highlight are visible. The plain `.txt` loses them.
+
+## Automated E2E scenario
+
+`search-job-build-log` in `dev/e2e/navigation_scenario.go` (suite `smoke`)
+correlates the selected build in `[1] builds` with Jenkins' read-only
+`lastCompletedBuild` API, opens the build (`Enter`), rejects loading
+placeholders until `Stage ID:` is visible, checks every stage name from
+`wfapi/describe` and the active selection inside `[1] stages`, advances to the
+next stage confirming `[2] steps` updates (`Stage: <name>`), zooms the full
+console (`L` → `z`), and returns via `z` → `1` → `b` → `b`, checking active
+destinations.
+
+- Named evidence snaps: `nav-03-job-page`, `nav-04-build-page`,
+  `nav-05-build-stage-selected`, `nav-07-back-build`, `nav-08-back-job`.
+
+```bash
+task test:e2e -- -scenario search-job-build-log
+task test:e2e -- -scenario search-job-build-log,home-authenticated
+```

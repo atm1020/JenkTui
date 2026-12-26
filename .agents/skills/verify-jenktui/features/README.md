@@ -97,6 +97,7 @@ optional external effect below.
 | Home splash, footer chrome, theme selector, two-tier help | [home-theme-help.md](./home-theme-help.md) |
 | Command palette, notification-style popup, framed dialog shell styling, shortcuts, and action dispatch | [command-palette.md](./command-palette.md) |
 | Global search dialog | [search-and-browse.md](./search-and-browse.md) |
+| Automated Global Search → job → build → console → return (`search-job-build-log`) | [search and destinations](./search-and-browse.md#automated-e2e-scenario), [build and stages](./job-and-build.md#automated-e2e-scenario), [console](./log-viewer.md#automated-e2e-scenario) |
 | Folder listing | [search-and-browse.md](./search-and-browse.md) |
 | Job page (master-detail `[1] builds`, `insights`, vertical `[2] stages` timeline) + poll startup/failure/replay/unsupported-kind states | [job-and-build.md](./job-and-build.md) |
 | Unified Build & inline Log page (Omaci-style framed `build`/`stages`/`steps`/`log`, 4 log scopes, zoom, `\` stages sidebar) | [job-and-build.md](./job-and-build.md) |

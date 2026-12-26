@@ -529,6 +529,31 @@ func (c textClause) evaluate(f *Frame, region ResolvedRegion) *ClauseFailure {
 	}
 }
 
+// BorderNoteRegex asserts that the note next to a framed region's title matches re.
+func BorderNoteRegex(re *regexp.Regexp) Clause { return borderNoteClause{re: re} }
+
+type borderNoteClause struct{ re *regexp.Regexp }
+
+func (c borderNoteClause) Description() string { return fmt.Sprintf("border-note(/%v/)", c.re) }
+
+func (c borderNoteClause) Validate() error {
+	if c.re == nil {
+		return fmt.Errorf("%w: border note requires a regex", ErrInvalidArg)
+	}
+	return nil
+}
+
+func (c borderNoteClause) evaluate(_ *Frame, region ResolvedRegion) *ClauseFailure {
+	if region.IsFramed && c.re.MatchString(region.Note) {
+		return nil
+	}
+	return &ClauseFailure{
+		Clause:   c.Description(),
+		Reason:   "top-border note did not match",
+		Observed: []string{fmt.Sprintf("note=%q", region.Note)},
+	}
+}
+
 // --- Selection clauses ---
 
 type selectedClause struct {

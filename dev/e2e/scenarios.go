@@ -18,6 +18,7 @@ const (
 	scenarioHomeAuthenticated  = "home-authenticated"
 	scenarioHomeRestartState   = "home-restart-state"
 	scenarioFavoritesLifecycle = "favorites-lifecycle"
+	scenarioSearchJobBuildLog  = "search-job-build-log"
 )
 
 var (
@@ -49,6 +50,13 @@ func registerDefaultScenarios(reg *Registry) {
 		SeedProfile: SeedProfileSmoke,
 		Description: "Favorites entry point (f): start empty, find mobile-app via Global Search, add favorite, verify toast/bookmark/picker/overlay/SQLite/restart/removal",
 		Run:         runFavoritesLifecycle,
+	})
+	reg.MustRegister(Scenario{
+		ID:          scenarioSearchJobBuildLog,
+		Suite:       DefaultSuiteName,
+		SeedProfile: SeedProfileSmoke,
+		Description: "Global Search to exact mobile-app job, build details and selected stage pane, console log verified against Jenkins, and back navigation",
+		Run:         runSearchJobBuildLog,
 	})
 }
 

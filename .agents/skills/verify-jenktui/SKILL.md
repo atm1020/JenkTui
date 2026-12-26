@@ -379,6 +379,8 @@ task test:e2e
 task test:e2e -- -scenario home-authenticated
 task test:e2e -- -scenario home-restart-state,home-authenticated
 task test:e2e -- -scenario favorites-lifecycle
+task test:e2e -- -scenario search-job-build-log
+task test:e2e -- -scenario search-job-build-log,home-authenticated
 ```
 
 `dev/e2e` builds JenkTui once, reuses `dev/smoke` to start and tear down one
@@ -388,5 +390,9 @@ under `dist/e2e/<run-id>/` (excluding `server.json` and tokens), runs `Doctor`
 before and after each scenario, captures a sanitized agent-ready failure bundle
 under `scenarios/<scenario-run-id>/failure-bundle/` on any failure (contract:
 [`dev/e2e/FAILURE_BUNDLE.md`](../../../dev/e2e/FAILURE_BUNDLE.md)), and supports
-explicit state-retaining restart via `Session.Restart`. Keep
-`dev/e2e/scenarios.go` and this skill updated as new scenarios are added.
+explicit state-retaining restart via `Session.Restart`. The `search-job-build-log`
+smoke scenario uses the existing seeded `DevTeam/Frontend/mobile-app` build
+without triggering another one. See the
+[navigation recipe](features/search-and-browse.md#automated-e2e-scenario) for the
+keys and `nav-*` evidence names. Keep `dev/e2e/scenarios.go` and this skill
+updated as new scenarios are added.
