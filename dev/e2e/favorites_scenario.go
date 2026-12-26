@@ -9,22 +9,21 @@ import (
 	"time"
 
 	"github.com/atm1020/jenktui/dev/driver"
-	"github.com/atm1020/jenktui/src/ui/styles"
 )
 
 const (
-	favoritesJobName    = "mobile-app"
-	favoritesJobPath    = "DevTeam/Frontend/mobile-app"
-	favoritesJobURLPath = "/job/DevTeam/job/Frontend/job/mobile-app/"
-	favoritesServerID   = "local"
-	favoritesJobKind    = "job"
-	favoritesTitle      = "Favorites"
+	favoritesJobName      = "mobile-app"
+	favoritesJobPath      = "DevTeam/Frontend/mobile-app"
+	favoritesJobURLPath   = "/job/DevTeam/job/Frontend/job/mobile-app/"
+	favoritesServerID     = "local"
+	favoritesJobKind      = "job"
+	favoritesTitle        = "Favorites"
+	favoritesBookmarkIcon = "" // Visible bookmark glyph in the job header.
 )
 
 var (
-	selectedBuildRowRe    = regexp.MustCompile(`│▸ .*#[0-9]+`)
-	mobileAppCrumbRe      = regexp.MustCompile(`Frontend.*mobile-app`)
-	favoritesBookmarkIcon = strings.TrimSpace(styles.BookmarkIcon)
+	selectedBuildRowRe = regexp.MustCompile(`│▸ .*#[0-9]+`)
+	mobileAppCrumbRe   = regexp.MustCompile(`Frontend.*mobile-app`)
 )
 
 // runFavoritesLifecycle exercises the Favorites entry point (`f`) end to end
@@ -381,38 +380,25 @@ func snap(ctx context.Context, sess DriverSession, name string) error {
 }
 
 func waitDialogRightMeta(ctx context.Context, sess DriverSession, title, wantRight string, timeout time.Duration) error {
-	if timeout <= 0 {
-		timeout = driver.DefaultWaitTimeout
-	}
-	deadline := time.Now().Add(timeout)
-	ticker := time.NewTicker(50 * time.Millisecond)
-	defer ticker.Stop()
-
 	spec := driver.DialogRegion(title)
 	var lastErr error
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+	err := driver.PollObservation(ctx, timeout, 50*time.Millisecond, func(ctx context.Context) (bool, error) {
 		ansi, err := sess.ScreenANSI(ctx)
 		if err != nil {
-			return err
+			return false, err
 		}
 		region, locErr := driver.LocateRegion(driver.ParseFrame(ansi), spec)
 		if locErr != nil {
 			lastErr = locErr
 		} else if region.Right == wantRight {
-			return nil
+			return true, nil
 		} else {
 			lastErr = fmt.Errorf("dialog(%q) top-border right metadata = %q, want %q", title, region.Right, wantRight)
 		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("timed out after %s waiting for dialog(%q) metadata %q: %w", timeout, title, wantRight, lastErr)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-		}
+		return false, nil
+	})
+	if err != nil {
+		return fmt.Errorf("waiting for dialog(%q) metadata %q: %w", title, wantRight, errors.Join(err, lastErr))
 	}
+	return nil
 }

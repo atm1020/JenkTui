@@ -53,8 +53,27 @@ var _ DriverSession = (*driver.Session)(nil)
 // SessionFactory constructs an isolated DriverSession for one scenario.
 type SessionFactory func(cfg driver.Config, runID string) (DriverSession, error)
 
+// scenarioSession narrows the exploratory driver's observation capabilities.
+type scenarioSession struct{ *driver.Session }
+
+func (s scenarioSession) QueryDB(ctx context.Context, query string) (string, error) {
+	return s.ObserveDB(ctx, query)
+}
+
+func (s scenarioSession) Jenkins(ctx context.Context, path string) ([]byte, error) {
+	return s.ObserveJenkins(ctx, path)
+}
+
 func defaultSessionFactory(cfg driver.Config, runID string) (DriverSession, error) {
-	return driver.NewSession(cfg, runID)
+	sess, err := driver.NewSession(cfg, runID)
+	if err != nil {
+		return nil, err
+	}
+	return scenarioSession{sess}, nil
+}
+
+func diagnosticContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 }
 
 // StartOption customizes a single scenario's driver.Config without affecting
@@ -629,7 +648,10 @@ func executeScenarioWithLifecycle(ctx context.Context, sc *ScenarioContext) (ret
 		}
 	}()
 
-	return sc.Scenario.Run(ctx, sc)
+	const scenarioRunLimit = 5 * time.Minute
+	runCtx, cancel := context.WithTimeout(ctx, scenarioRunLimit)
+	defer cancel()
+	return errors.Join(sc.Scenario.Run(runCtx, sc), runCtx.Err())
 }
 
 // verifyNoSensitiveEvidence guards that scenario or suite evidence directories

@@ -379,13 +379,17 @@ func queryTable(ctx context.Context, db *sql.DB, query string, w io.Writer) erro
 // Jenkins performs an authenticated GET for path (which must start with /)
 // against the configured local Jenkins and fails on non-2xx responses.
 func (s *Session) Jenkins(ctx context.Context, path string) ([]byte, error) {
+	return s.jenkins(ctx, path, s.JenkinsGet)
+}
+
+func (s *Session) jenkins(ctx context.Context, path string, get func(context.Context, string) (int, []byte, error)) ([]byte, error) {
 	start := time.Now()
 	if !strings.HasPrefix(path, "/") {
 		err := fmt.Errorf("%w: PATH %q must start with /", ErrInvalidArg, path)
 		s.recordEvent(RecordedEvent{Kind: EventJenkins, Name: "jenkins_get", Target: path, Outcome: OutcomeFailed, Error: err.Error(), DurationMS: time.Since(start).Milliseconds()})
 		return nil, err
 	}
-	code, body, err := s.JenkinsGet(ctx, path)
+	code, body, err := get(ctx, path)
 	if err != nil {
 		s.recordEvent(RecordedEvent{Kind: EventJenkins, Name: "jenkins_get", Target: path, Outcome: outcomeForError(err), Error: err.Error(), DurationMS: time.Since(start).Milliseconds()})
 		return nil, err

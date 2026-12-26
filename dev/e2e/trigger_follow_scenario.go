@@ -8,16 +8,13 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/atm1020/jenktui/dev/driver"
-	"github.com/atm1020/jenktui/src/buildstatus"
-	"github.com/atm1020/jenktui/src/jobref"
-	"github.com/atm1020/jenktui/src/store"
 )
 
 const (
-	triggerRunsQuery = `SELECT json_group_array(json_object(
+	triggerJobDisplay = "DevTeam  Frontend  mobile-app"
+	triggerRunsQuery  = `SELECT json_group_array(json_object(
 		'job', job_name, 'url', job_url, 'server', server_id, 'build', build_id,
 		'status', status, 'end', end_time)) AS observed_runs FROM runs`
 	triggerIntentsQuery = `SELECT json_group_array(json_object(
@@ -28,21 +25,21 @@ const (
 var localMyRuns = regexp.MustCompile(`Local\s*│\s*My Runs`)
 
 type observedTriggerRun struct {
-	Job     string                     `json:"job"`
-	URL     string                     `json:"url"`
-	Server  string                     `json:"server"`
-	Build   string                     `json:"build"`
-	Status  buildstatus.PipelineStatus `json:"status"`
-	EndTime int64                      `json:"end"`
+	Job     string `json:"job"`
+	URL     string `json:"url"`
+	Server  string `json:"server"`
+	Build   string `json:"build"`
+	Status  string `json:"status"`
+	EndTime int64  `json:"end"`
 }
 
 type observedTriggerIntent struct {
-	URL        string             `json:"url"`
-	Server     string             `json:"server"`
-	QueueID    int64              `json:"queue"`
-	Build      string             `json:"build"`
-	State      store.TriggerState `json:"state"`
-	ResolvedAt int64              `json:"resolved"`
+	URL        string `json:"url"`
+	Server     string `json:"server"`
+	QueueID    int64  `json:"queue"`
+	Build      string `json:"build"`
+	State      string `json:"state"`
+	ResolvedAt int64  `json:"resolved"`
 }
 
 func followTriggeredRun(ctx context.Context, sess DriverSession, jobURL string, baseline triggerJob, queueID int64) (err error) {
@@ -62,7 +59,7 @@ func followTriggeredRun(ctx context.Context, sess DriverSession, jobURL string, 
 	}
 	// Use the reserved number only as the running-row selector. The terminal
 	// verdict requires proof that Jenkins assigned it to this receipt's queue ID.
-	if err := waitMyRunsRow(waitCtx, sess, jobURL, baseline.NextBuildNumber, buildstatus.StatusInProgress); err != nil {
+	if err := waitMyRunsRow(waitCtx, sess, baseline.NextBuildNumber, "In progress"); err != nil {
 		return err
 	}
 	if err := snap(waitCtx, sess, "my-runs-in-progress"); err != nil {
@@ -74,10 +71,10 @@ func followTriggeredRun(ctx context.Context, sess DriverSession, jobURL string, 
 	if err != nil {
 		return err
 	}
-	if build.Result != string(buildstatus.StatusSuccess) {
+	if build.Result != "SUCCESS" {
 		return fmt.Errorf("smoke build #%d from queue %d finished with %s, want SUCCESS", build.Number, queueID, build.Result)
 	}
-	if err := waitMyRunsRow(waitCtx, sess, jobURL, build.Number, buildstatus.PipelineStatus(build.Result)); err != nil {
+	if err := waitMyRunsRow(waitCtx, sess, build.Number, "Success"); err != nil {
 		return err
 	}
 	if err := snap(waitCtx, sess, "my-runs-success"); err != nil {
@@ -100,14 +97,14 @@ func followTriggeredRun(ctx context.Context, sess DriverSession, jobURL string, 
 	return verifyTriggerPersistence(waitCtx, sess, jobURL, build)
 }
 
-func myRunsRowPattern(jobURL string, number int64, status buildstatus.PipelineStatus) *regexp.Regexp {
+func myRunsRowPattern(number int64, label string) *regexp.Regexp {
 	return regexp.MustCompile(fmt.Sprintf(`%s[[:blank:]]+#%d[[:blank:]]+\S+[[:blank:]]+%s\b`,
-		regexp.QuoteMeta(jobref.ToDisplayName(jobURL)), number, regexp.QuoteMeta(status.Label())))
+		regexp.QuoteMeta(triggerJobDisplay), number, regexp.QuoteMeta(label)))
 }
 
-func waitMyRunsRow(ctx context.Context, sess DriverSession, jobURL string, number int64, status buildstatus.PipelineStatus) error {
-	return mustWait(ctx, sess, fmt.Sprintf("waiting for My Runs #%d %s", number, status), driver.PaneRegion("runs"),
-		driver.PresentRegex(myRunsRowPattern(jobURL, number, status)))
+func waitMyRunsRow(ctx context.Context, sess DriverSession, number int64, label string) error {
+	return mustWait(ctx, sess, fmt.Sprintf("waiting for My Runs #%d %s", number, label), driver.PaneRegion("runs"),
+		driver.PresentRegex(myRunsRowPattern(number, label)))
 }
 
 func verifyTriggerPersistence(ctx context.Context, sess DriverSession, jobURL string, build triggerBuild) error {
@@ -145,16 +142,16 @@ func validateTriggerPersistence(runs []observedTriggerRun, intents []observedTri
 		return fmt.Errorf("expected exactly one persisted My Runs row, got %d: %+v", len(runs), runs)
 	}
 	run := runs[0]
-	if run.URL != jobURL || run.Server != favoritesServerID || run.Job != jobref.ToDisplayName(jobURL) ||
-		run.Build != id || string(run.Status) != build.Result || !run.Status.IsTerminal(run.EndTime) || run.EndTime <= 0 {
-		return fmt.Errorf("persisted My Runs row disagrees with terminal Jenkins build %+v on local/%s: %+v (stored status %q)", build, jobURL, run, string(run.Status))
+	if run.URL != jobURL || run.Server != favoritesServerID || run.Job != triggerJobDisplay ||
+		run.Build != id || run.Status != build.Result || run.EndTime <= 0 {
+		return fmt.Errorf("persisted My Runs row disagrees with terminal Jenkins build %+v on local/%s: %+v (stored status %q)", build, jobURL, run, run.Status)
 	}
 	if len(intents) != 1 {
 		return fmt.Errorf("expected exactly one trigger intent, got %d: %+v", len(intents), intents)
 	}
 	intent := intents[0]
 	if intent.URL != jobURL || intent.Server != favoritesServerID || intent.QueueID != build.QueueID ||
-		intent.Build != id || intent.State != store.TriggerResolved || intent.ResolvedAt <= 0 {
+		intent.Build != id || intent.State != "resolved" || intent.ResolvedAt <= 0 {
 		return fmt.Errorf("trigger intent did not resolve to Jenkins build #%d, queue %d on local/%s: %+v", build.Number, build.QueueID, jobURL, intent)
 	}
 	return nil
@@ -163,7 +160,7 @@ func validateTriggerPersistence(runs []observedTriggerRun, intents []observedTri
 func captureTriggerFailure(ctx context.Context, sess DriverSession) error {
 	// The observation deadline may have expired. Take a final bounded sample
 	// with a separate context while the runner still owns the live session.
-	diagCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	diagCtx, cancel := diagnosticContext(ctx)
 	defer cancel()
 	snapErr := snap(diagCtx, sess, "my-runs-failure")
 	_, runsErr := sess.QueryDB(diagCtx, triggerRunsQuery)

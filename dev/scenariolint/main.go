@@ -70,14 +70,33 @@ func check(source fs.FS) ([]diagnostic, error) {
 		if err != nil {
 			return err
 		}
-		file, err := parser.ParseFile(files, filename, data, parser.SkipObjectResolution)
+		file, err := parser.ParseFile(files, filename, data, parser.SkipObjectResolution|parser.ParseComments)
 		if err != nil {
 			return err
 		}
+		findings = append(findings, checkLintDirectives(files, file)...)
 		findings = append(findings, checkWaitSyntax(files, file)...)
 		return nil
 	})
 	return findings, err
+}
+
+func checkLintDirectives(files *token.FileSet, file *ast.File) []diagnostic {
+	var findings []diagnostic
+	for _, group := range file.Comments {
+		for _, comment := range group.List {
+			text := strings.TrimSpace(strings.TrimSuffix(strings.TrimLeft(comment.Text, "/*"), "*/"))
+			if strings.HasPrefix(text, "nolint") || strings.HasPrefix(text, "go:build") || strings.HasPrefix(text, "+build") ||
+				(ast.IsGenerated(file) && strings.HasPrefix(text, "Code generated ")) {
+				findings = append(findings, diagnostic{
+					pos: files.PositionFor(comment.Pos(), false),
+					id:  "E2E-SCOPE",
+					msg: "scenario directive can hide code from boundary lint; remove it and keep scenario code visible to ordinary Go tooling",
+				})
+			}
+		}
+	}
+	return findings
 }
 
 func checkWaitSyntax(files *token.FileSet, file *ast.File) []diagnostic {
