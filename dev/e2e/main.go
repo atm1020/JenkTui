@@ -37,9 +37,6 @@ func defaultRegistry() *Registry {
 	return reg
 }
 
-// registerDefaultScenarios is populated with real scenarios in Step c.
-func registerDefaultScenarios(_ *Registry) {}
-
 func runCLI(ctx context.Context, args []string, reg *Registry, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("e2e", flag.ContinueOnError)
 	fs.SetOutput(stderr)
