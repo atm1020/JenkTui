@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -143,7 +144,11 @@ func TestCollectFailureBundleSanitizesAndExcludesUnsafeData(t *testing.T) {
 		OriginalError: fmt.Errorf("assertion failed: saw %s", sentinelToken),
 		Session:       sess,
 		Recorder:      rec,
-		DoctorReport:  &driver.DoctorReport{Checks: []driver.DoctorCheck{{OK: true, Description: "pane alive"}}},
+		FrameHistory: driver.FrameHistory{Entries: []driver.HistoryEntry{
+			{At: time.Now().Add(-time.Millisecond), Kind: "keys"},
+			{At: time.Now(), Kind: "frame", Text: "RECENT " + sentinelToken[:10] + "\x1b[31m" + sentinelToken[10:] + "\x1b[0m\x1b]52;c;clipboard-content\a"},
+		}, DroppedFrames: 2},
+		DoctorReport: &driver.DoctorReport{Checks: []driver.DoctorCheck{{OK: true, Description: "pane alive"}}},
 	})
 	if err != nil {
 		t.Fatalf("CollectFailureBundle failed: %v", err)
@@ -167,6 +172,12 @@ func TestCollectFailureBundleSanitizesAndExcludesUnsafeData(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(bundleDir, rel)); err != nil {
 			t.Errorf("missing bundle artifact %s: %v", rel, err)
 		}
+	}
+
+	history := readBundleFrameHistory(t, bundleDir)
+	if len(history.Entries) != 2 || history.DroppedFrames != 2 || history.Entries[0].Kind != "keys" ||
+		!history.Entries[0].At.Before(history.Entries[1].At) || history.Entries[1].Text != "RECENT [REDACTED]" {
+		t.Fatalf("bad sanitized frame history: %+v", history)
 	}
 
 	// Verify excluded files NEVER appear inside failure-bundle/.
@@ -198,6 +209,43 @@ func TestCollectFailureBundleSanitizesAndExcludesUnsafeData(t *testing.T) {
 	}
 	if manifest.FailedStep == nil || manifest.FailedStep.Name != "assert" {
 		t.Errorf("FailedStep=%+v, want assert", manifest.FailedStep)
+	}
+}
+
+func readBundleFrameHistory(t *testing.T, dir string) driver.FrameHistory {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, frameHistoryPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got driver.FrameHistory
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatalf("invalid frame history JSON: %v", err)
+	}
+	return got
+}
+
+func TestBundleFrameHistoryRetainsWholeNewestEntriesWithinBudget(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	history := driver.FrameHistory{Entries: []driver.HistoryEntry{
+		{At: now, Kind: "frame", Text: strings.Repeat("\x1b[31mred\n", 100)},
+		{At: now.Add(time.Millisecond), Kind: "frame", Text: "new frame"},
+		{At: now.Add(2 * time.Millisecond), Kind: "assert:failed"},
+	}}
+	limits := DefaultBundleSizeLimits()
+	limits.MaxTotalBytes = 310
+	w := bundleWriter{
+		dir: t.TempDir(), limits: limits, totalBytes: 80,
+		san: NewSanitizer(Sanitizer{Limits: limits}), manifest: &FailureBundleManifest{},
+	}
+	if err := w.writeFrameHistory(history); err != nil {
+		t.Fatal(err)
+	}
+	got := readBundleFrameHistory(t, w.dir)
+	if w.totalBytes > limits.MaxTotalBytes || len(w.manifest.Artifacts) != 1 || w.manifest.Artifacts[0].Truncated ||
+		got.DroppedFrames != 1 || len(got.Entries) != 2 || got.Entries[0].Text != "new frame" || got.Entries[1].Kind != "assert:failed" {
+		t.Fatalf("bad bounded history: %+v, artifacts=%+v total=%d", got, w.manifest.Artifacts, w.totalBytes)
 	}
 }
 

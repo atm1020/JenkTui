@@ -545,9 +545,13 @@ func executeScenarioWithLifecycle(ctx context.Context, sc *ScenarioContext) (ret
 		// fails (or panics) so post-failure "after" snap/doctor events do not
 		// pollute last_passing_step or failed_step.
 		var failureCutoffSeq int
+		var frameHistory driver.FrameHistory
 		markFailure := func() {
 			if failureCutoffSeq != 0 {
 				return // Already captured the boundary at the first failure.
+			}
+			if source, ok := sc.session.(interface{ RecentFrames() driver.FrameHistory }); ok {
+				frameHistory = source.RecentFrames()
 			}
 			if sc.recorder != nil {
 				failureCutoffSeq = sc.recorder.LastSeq()
@@ -621,6 +625,7 @@ func executeScenarioWithLifecycle(ctx context.Context, sc *ScenarioContext) (ret
 					OriginalError:    retErr,
 					Session:          sc.session,
 					Recorder:         sc.recorder,
+					FrameHistory:     frameHistory,
 					FailureCutoffSeq: failureCutoffSeq,
 					DoctorReport:     afterDoc,
 					DoctorErr:        afterDocErr,

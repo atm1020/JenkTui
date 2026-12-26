@@ -47,6 +47,7 @@ type BundleCollectRequest struct {
 	OriginalError    error
 	Session          DriverSession
 	Recorder         *driver.MemoryRecorder
+	FrameHistory     driver.FrameHistory // frozen when the scenario first failed
 	FailureCutoffSeq int
 	DoctorReport     *driver.DoctorReport
 	DoctorErr        error
@@ -292,6 +293,10 @@ func CollectFailureBundle(ctx context.Context, req BundleCollectRequest) (Failur
 			Item:   bundleEventsFile,
 			Reason: "no event recorder attached",
 		})
+	}
+
+	if err := writer.writeFrameHistory(req.FrameHistory); err != nil {
+		manifest.CollectionErrors = append(manifest.CollectionErrors, "frame history: "+sanitizeErrShort(san, err))
 	}
 
 	// 2. Screens (before + failure plain/ANSI + parsed cells + diff).
@@ -552,6 +557,55 @@ type bundleWriter struct {
 	manifest   *FailureBundleManifest
 	limits     BundleSizeLimits
 	totalBytes int
+}
+
+const frameHistoryPath = "screens/recent.json"
+
+func (w *bundleWriter) writeFrameHistory(history driver.FrameHistory) error {
+	if len(history.Entries) == 0 && history.DroppedFrames == 0 && history.DroppedMarkers == 0 {
+		return nil
+	}
+	drop := func(entry driver.HistoryEntry) {
+		if entry.Kind == "frame" {
+			history.DroppedFrames++
+		} else {
+			history.DroppedMarkers++
+		}
+	}
+	entries := make([]driver.HistoryEntry, 0, len(history.Entries))
+	redacted := false
+	for _, entry := range history.Entries {
+		kind, kindRedacted := w.san.SanitizeText(entry.Kind)
+		text, textRedacted := w.san.SanitizeANSI(entry.Text)
+		redacted = redacted || kindRedacted || textRedacted
+		if w.san.IsUnsafe([]byte(kind)) || w.san.IsUnsafe([]byte(text)) {
+			drop(entry)
+			redacted = true
+			continue
+		}
+		entries = append(entries, driver.HistoryEntry{At: entry.At.UTC(), Kind: kind, Text: text})
+	}
+	history.Entries = entries
+
+	// Account for JSON escaping as well as payload bytes. Drop whole oldest
+	// entries instead of letting the generic writer truncate structured data.
+	const maxHistoryArtifactBytes = 128 << 10
+	budget := min(maxHistoryArtifactBytes, w.limits.MaxArtifactBytes, w.limits.MaxTotalBytes-w.totalBytes)
+	for {
+		data, err := json.Marshal(history)
+		if err != nil {
+			return err
+		}
+		if len(data)+1 <= budget {
+			return w.writeRaw(frameHistoryPath, "screen", "Ordered recent terminal frames and key/assertion markers", append(data, '\n'), redacted)
+		}
+		if len(history.Entries) == 0 {
+			w.manifest.Omissions = append(w.manifest.Omissions, BundleOmission{Item: frameHistoryPath, Reason: "frame history size limit reached"})
+			return nil
+		}
+		drop(history.Entries[0])
+		history.Entries = history.Entries[1:]
+	}
 }
 
 func (w *bundleWriter) writeJSON(rel, category, desc string, v any) error {

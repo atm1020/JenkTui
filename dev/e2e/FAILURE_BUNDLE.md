@@ -22,6 +22,7 @@ original failure.
 | `events.json` | Ordered, timestamped, sanitized diagnostic events (preconditions, actions, waits, assertions, lifecycle). Only an opt-in versioned recipe can replay a trace. |
 | `screens/before.txt` / `.ansi` | Initial before screen (when captured). |
 | `screens/failure.txt` / `.ansi` | Failure screen captured before teardown. |
+| `screens/recent.json` | Optional ordered frame history frozen at the first failure, before post-failure snapshots and cleanup. |
 | `screens/failure-cells.json` | Bounded cell/style summary parsed via `driver.ParseFrame`. |
 | `screens/diff.txt` | Bounded line diff between `before.txt` and `failure.txt`. |
 | `logs/jenktui.log` / `jenkins.log` | Allowlisted log tails only (ANSI-sanitized and bounded). |
@@ -38,6 +39,23 @@ frame. Use `--assertions` to find recorded assertion sequence numbers and
 [offline recipe](../../.agents/skills/verify-jenktui/SKILL.md#inspect-an-e2e-failure-bundle-offline).
 The v1 writer may encode the event array as a JSON string; the inspector also
 accepts a direct array. It does not recover the original assertion-time frames.
+
+## Recent terminal frames
+
+`screens/recent.json` lists samples in capture order with `at` (UTC), `kind`,
+and optional `text`. Frames use the same screen sanitizer as failure captures;
+key/type and assertion markers carry no input or arguments. See `events.json`
+for the separate action and assertion trace. The driver retains up to 96
+frames and markers, 192 KiB of frame text, and five seconds of history. Export
+keeps whole entries under 128 KiB and the remaining bundle budget; dropped
+entries (including expired entries) are counted in `dropped_frames` and
+`dropped_markers`. No history file is written if nothing was ever recorded
+or the remaining budget cannot hold even the metadata.
+
+Normal capture only retains frames the driver already reads. A targeted
+transition can sample faster around a single key. These are discrete samples,
+not a video: a gap or exhausted observation window cannot prove a state never
+rendered. `jt inspect` still evaluates the before/failure captures only.
 
 ## Live replay
 
