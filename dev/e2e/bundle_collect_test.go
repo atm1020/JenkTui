@@ -121,7 +121,7 @@ func TestCollectFailureBundleSanitizesAndExcludesUnsafeData(t *testing.T) {
 	rec := driver.NewMemoryRecorder(50)
 	rec.Record(driver.RecordedEvent{Kind: driver.EventPrecondition, Name: "verify_baseline", Outcome: driver.OutcomeOK})
 	rec.Record(driver.RecordedEvent{Kind: driver.EventAction, Name: "type", Input: "typed " + sentinelToken, Outcome: driver.OutcomeOK})
-	rec.Record(driver.RecordedEvent{Kind: driver.EventAssert, Name: "assert", Expected: "Build #42 SUCCESS", Actual: "FAILURE", Outcome: driver.OutcomeFailed, Error: "assertion failed"})
+	rec.Record(driver.RecordedEvent{Kind: driver.EventAssert, Name: "assert", Expected: "Build #42 SUCCESS", Actual: "FAILURE", Outcome: driver.OutcomeFailed, Error: "assertion failed: saw " + sentinelToken})
 
 	bundleDir := filepath.Join(fake.EvidenceDir(), BundleDirName)
 	manifest, err := CollectFailureBundle(context.Background(), BundleCollectRequest{
@@ -379,6 +379,8 @@ func TestCollectFailureBundleStepSelectionIgnoresPostFailureAndRecoveredFailures
 	rec.Record(driver.RecordedEvent{Kind: driver.EventJenkins, Name: "jenkins", Target: "/job/optional", Outcome: driver.OutcomeFailed, Error: "HTTP 404"})
 	rec.Record(driver.RecordedEvent{Kind: driver.EventAction, Name: "keys", Input: "Enter", Outcome: driver.OutcomeOK})
 	rec.Record(driver.RecordedEvent{Kind: driver.EventAssert, Name: "assert", Expected: "Build #99 SUCCESS", Actual: "FAILURE", Outcome: driver.OutcomeFailed, Error: "assertion failed"})
+	// A deferred best-effort probe can record a later error before Run returns.
+	rec.Record(driver.RecordedEvent{Kind: driver.EventJenkins, Name: "jenkins", Target: "/job/cleanup", Outcome: driver.OutcomeFailed, Error: "cleanup probe: HTTP 404"})
 	cutoff := rec.LastSeq()
 	// Post-failure teardown diagnostics must be excluded from last_passing_step.
 	rec.Record(driver.RecordedEvent{Kind: driver.EventSnap, Name: "snap", Target: "after", Outcome: driver.OutcomeOK})
@@ -389,7 +391,7 @@ func TestCollectFailureBundleStepSelectionIgnoresPostFailureAndRecoveredFailures
 		BundleDir:        bundleDir,
 		Scenario:         Scenario{ID: "col-step", Suite: "smoke", SeedProfile: SeedProfileSmoke},
 		ScenarioRunID:    "col-step-01",
-		OriginalError:    errors.New("assertion failed"),
+		OriginalError:    fmt.Errorf("verifying build: %w", errors.New("assertion failed")),
 		Recorder:         rec,
 		FailureCutoffSeq: cutoff,
 	})

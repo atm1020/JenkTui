@@ -522,8 +522,19 @@ func executeScenarioWithLifecycle(ctx context.Context, sc *ScenarioContext) (ret
 		// fails (or panics) so post-failure "after" snap/doctor events do not
 		// pollute last_passing_step or failed_step.
 		var failureCutoffSeq int
-		if retErr != nil && sc.recorder != nil {
-			failureCutoffSeq = sc.recorder.LastSeq()
+		markFailure := func() {
+			if failureCutoffSeq != 0 {
+				return // Already captured the boundary at the first failure.
+			}
+			if sc.recorder != nil {
+				failureCutoffSeq = sc.recorder.LastSeq()
+			}
+			if failureCutoffSeq == 0 {
+				failureCutoffSeq = -1 // No events preceded the failure.
+			}
+		}
+		if retErr != nil {
+			markFailure()
 		}
 
 		// Capture post-drive screen and health BEFORE running scenario cleanups
@@ -536,12 +547,14 @@ func executeScenarioWithLifecycle(ctx context.Context, sc *ScenarioContext) (ret
 		)
 		if sc.session != nil && ctx.Err() == nil {
 			if _, snapErr := sc.session.Snap(teardownCtx, "after"); snapErr != nil {
+				markFailure()
 				retErr = errors.Join(retErr, fmt.Errorf("capturing after evidence: %w", snapErr))
 			}
 			docRep, healthErr := sc.VerifyHealth(teardownCtx, "after")
 			afterDoc = &docRep
 			afterDocErr = healthErr
 			if healthErr != nil {
+				markFailure()
 				retErr = errors.Join(retErr, fmt.Errorf("post-drive health check failed: %w", healthErr))
 			}
 		}

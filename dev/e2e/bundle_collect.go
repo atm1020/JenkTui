@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -259,8 +260,10 @@ func CollectFailureBundle(ctx context.Context, req BundleCollectRequest) (Failur
 		if err := writer.writeJSON(bundleEventsFile, "replay", "Ordered timestamped replay events", sanEvents); err != nil {
 			manifest.CollectionErrors = append(manifest.CollectionErrors, "events: "+sanitizeErrShort(san, err))
 		}
-		last, fail := selectBundleSteps(sanEvents, req.FailureCutoffSeq)
-		if last != nil {
+		// Match raw errors, then use the corresponding sanitized fields for export.
+		lastIndex, failIndex := selectBundleSteps(events, req.FailureCutoffSeq, req.OriginalError)
+		if lastIndex >= 0 {
+			last := sanEvents[lastIndex]
 			detail := firstNonEmpty(last.Expected, last.Target, last.Input)
 			manifest.LastPassingStep = &BundleStepRef{
 				Seq:    last.Seq,
@@ -270,7 +273,8 @@ func CollectFailureBundle(ctx context.Context, req BundleCollectRequest) (Failur
 				Detail: detail,
 			}
 		}
-		if fail != nil {
+		if failIndex >= 0 {
+			fail := sanEvents[failIndex]
 			manifest.FailedStep = &BundleStepRef{
 				Seq:      fail.Seq,
 				Kind:     string(fail.Kind),
@@ -421,29 +425,45 @@ func CollectFailureBundle(ctx context.Context, req BundleCollectRequest) (Failur
 }
 
 // selectBundleSteps chooses the last passing step and the failing step from
-// events recorded up to cutoffSeq (when positive). Walking backward ensures
-// recovered earlier failures (e.g. a retried wait or tolerated 404 probe) do
-// not mask the failure that actually failed the scenario, and cutoffSeq
-// excludes post-failure "after" snap/doctor events.
-func selectBundleSteps(events []driver.RecordedEvent, cutoffSeq int) (lastPassing, failed *driver.RecordedEvent) {
-	for i := len(events) - 1; i >= 0; i-- {
-		ev := events[i]
-		if cutoffSeq > 0 && ev.Seq > cutoffSeq {
+// events recorded up to cutoffSeq (zero means no cutoff). Only attribute a
+// failure to an event when its error appears in the returned error chain.
+func selectBundleSteps(events []driver.RecordedEvent, cutoffSeq int, originalErr error) (lastPassing, failed int) {
+	lastPassing, failed = -1, -1
+	for i, ev := range slices.Backward(events) {
+		if cutoffSeq != 0 && ev.Seq > cutoffSeq {
 			continue
 		}
-		if lastPassing == nil && ev.Outcome == driver.OutcomeOK {
-			copyEv := ev
-			lastPassing = &copyEv
+		switch ev.Outcome {
+		case driver.OutcomeOK:
+			if lastPassing < 0 {
+				lastPassing = i
+			}
+		case driver.OutcomeSkipped:
+		default:
+			if failed < 0 && ev.Error != "" && errorChainContains(originalErr, ev.Error) {
+				failed = i
+			}
 		}
-		if failed == nil && ev.Outcome != driver.OutcomeOK && ev.Outcome != driver.OutcomeSkipped {
-			copyEv := ev
-			failed = &copyEv
-		}
-		if lastPassing != nil && failed != nil {
+		if lastPassing >= 0 && failed >= 0 {
 			break
 		}
 	}
 	return lastPassing, failed
+}
+
+func errorChainContains(err error, message string) bool {
+	for err != nil {
+		if err.Error() == message {
+			return true
+		}
+		if joined, ok := err.(interface{ Unwrap() []error }); ok {
+			return slices.ContainsFunc(joined.Unwrap(), func(e error) bool {
+				return errorChainContains(e, message)
+			})
+		}
+		err = errors.Unwrap(err)
+	}
+	return false
 }
 
 func sanitizeManifest(san *Sanitizer, m FailureBundleManifest) FailureBundleManifest {
