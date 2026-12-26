@@ -2,8 +2,10 @@ package driver
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -123,5 +125,39 @@ func TestSessionRecordsDriverActionsAndFailures(t *testing.T) {
 	sess.SetRecorder(nil)
 	if sess.Recorder() != nil {
 		t.Fatal("expected nil recorder after detach")
+	}
+}
+
+func TestSensitiveInputStaysOutOfTmuxErrors(t *testing.T) {
+	tmp := t.TempDir()
+	const script = `#!/bin/sh
+case "$3" in
+    has-session) exit 0 ;;
+    display) echo 0 ;;
+    send-keys)
+        case "$*" in
+            *private-failure*) echo "invalid input: $*" >&2; exit 1 ;;
+        esac ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(tmp, "tmux"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", tmp+string(os.PathListSeparator)+os.Getenv("PATH"))
+	sess, err := NewSession(Config{
+		StateRoot: filepath.Join(tmp, "state"), EvidenceRoot: filepath.Join(tmp, "evidence"),
+		JenkinsURL: "http://127.0.0.1:18080",
+	}, "sensitive-input")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, send := range []func(string) error{
+		func(value string) error { return sess.Type(ctx, value) },
+		func(value string) error { return sess.SendKeysSensitive(ctx, value) },
+	} {
+		if err := send("private-failure"); err == nil || strings.Contains(err.Error(), "private-failure") {
+			t.Fatal("expected a tmux failure without its sensitive input")
+		}
 	}
 }

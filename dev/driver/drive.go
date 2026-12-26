@@ -70,7 +70,7 @@ func (s *Session) sendKeys(ctx context.Context, sensitive bool, keys ...string) 
 		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "keys", Input: joined, Outcome: outcomeForError(err), Error: err.Error(), Sensitive: sensitive, DurationMS: time.Since(start).Milliseconds()})
 		return err
 	}
-	if _, err := s.tmux(ctx, append([]string{"send-keys", "-t", "jt"}, keys...)...); err != nil {
+	if _, err := s.runTmux(ctx, sensitive, append([]string{"send-keys", "-t", "jt"}, keys...)...); err != nil {
 		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "keys", Input: joined, Outcome: outcomeForError(err), Error: err.Error(), Sensitive: sensitive, DurationMS: time.Since(start).Milliseconds()})
 		return err
 	}
@@ -94,7 +94,7 @@ func (s *Session) Type(ctx context.Context, text string) error {
 		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "type", Input: text, Outcome: outcomeForError(err), Error: err.Error(), Sensitive: true, DurationMS: time.Since(start).Milliseconds()})
 		return err
 	}
-	if _, err := s.tmux(ctx, "send-keys", "-t", "jt", "-l", "--", text); err != nil {
+	if _, err := s.runTmux(ctx, true, "send-keys", "-t", "jt", "-l", "--", text); err != nil {
 		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "type", Input: text, Outcome: outcomeForError(err), Error: err.Error(), Sensitive: true, DurationMS: time.Since(start).Milliseconds()})
 		return err
 	}
