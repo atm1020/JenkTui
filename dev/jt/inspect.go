@@ -10,7 +10,9 @@ import (
 	"github.com/atm1020/jenktui/dev/driver"
 )
 
-const inspectUsage = "jt inspect BUNDLE [--frame before|failure] [--dialog TITLE | --pane TITLE] [--cell ROW,COL]"
+const inspectUsage = "jt inspect BUNDLE [--frame before|failure] [--dialog TITLE | --pane TITLE] [--cell ROW,COL]\n" +
+	"jt inspect BUNDLE --assertions\n" +
+	"jt inspect BUNDLE --event SEQ [--frame before|failure]"
 
 func cmdInspect(args []string, out io.Writer) error {
 	if len(args) > 0 && (isHelp(args[0]) || isHelp(args[len(args)-1])) {
@@ -26,11 +28,19 @@ func cmdInspect(args []string, out io.Writer) error {
 	dialog := fs.String("dialog", "", "exact dialog title")
 	pane := fs.String("pane", "", "exact pane title")
 	cell := fs.String("cell", "", "inspect one terminal cell (zero-based row,col)")
+	list := fs.Bool("assertions", false, "list recorded assertion sequence numbers")
+	seq := fs.Int("event", 0, "evaluate a recorded assertion against the selected frame")
 	if err := fs.Parse(args[1:]); err != nil {
 		return usageErr(err.Error(), inspectUsage)
 	}
-	if fs.NArg() != 0 || (*frame != "before" && *frame != "failure") || (*dialog != "" && *pane != "") {
+	set := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if fs.NArg() != 0 || (*frame != "before" && *frame != "failure") || (set["dialog"] && set["pane"]) {
 		return usageErr("choose a before or failure frame and at most one region", inspectUsage)
+	}
+	if (set["event"] && *seq <= 0) || (*list && (set["event"] || set["frame"])) ||
+		((*list || *seq > 0) && (set["dialog"] || set["pane"] || set["cell"])) {
+		return usageErr("use --assertions by itself or --event with a positive sequence and optional --frame", inspectUsage)
 	}
 	row, col := 0, 0
 	if *cell != "" {
@@ -47,6 +57,9 @@ func cmdInspect(args []string, out io.Writer) error {
 		return err
 	}
 	defer b.root.Close()
+	if *list || *seq > 0 {
+		return inspectAssertions(out, b, *frame, *list, *seq)
+	}
 	f, err := b.frame(*frame)
 	if err != nil {
 		return err
