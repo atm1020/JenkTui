@@ -6,11 +6,16 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func isolateEnv(t *testing.T) string {
@@ -20,6 +25,7 @@ func isolateEnv(t *testing.T) string {
 	t.Setenv("JT_EVIDENCE_ROOT", filepath.Join(root, "evidence"))
 	t.Setenv("JT_JENKINS_URL", "")
 	t.Setenv("JT_CA_CERT", "")
+	t.Setenv("JT_BINARY", "")
 	t.Setenv("JT_CONFIG_JSON", "")
 	t.Setenv("JT_EDITOR", "")
 	t.Setenv("JT_COLS", "")
@@ -304,5 +310,223 @@ func TestHasRouterBug(t *testing.T) {
 				t.Errorf("hasRouterBug() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func startFakeJenkins(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/json", "/job/DevTeam/job/Frontend/job/mobile-app/api/json":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func buildFakeApp(t *testing.T) string {
+	t.Helper()
+	srcDir := t.TempDir()
+	src := `package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+)
+
+func main() {
+	home := os.Getenv("HOME")
+	logDir := filepath.Join(home, ".local", "share", "JenkTui", "logs")
+	_ = os.MkdirAll(logDir, 0o755)
+	_ = os.WriteFile(filepath.Join(logDir, "jenktui.log"), []byte("Starting JenkTui version=fake\n"), 0o644)
+
+	var cfg struct {
+		Mode string ` + "`json:\"mode\"`" + `
+	}
+	if raw, err := os.ReadFile(filepath.Join(home, ".config", "JenkTui", "config.json")); err == nil {
+		_ = json.Unmarshal(raw, &cfg)
+	}
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-sigCh
+		os.Exit(0)
+	}()
+
+	switch cfg.Mode {
+	case "exit-immediately":
+		fmt.Println("CRASHED before ready")
+		os.Exit(1)
+	case "hang":
+		fmt.Println("Loading forever...")
+		select {}
+	case "server-picker":
+		fmt.Println("Select Jenkins server")
+	default:
+		fmt.Println("Jenkins   2.492.1")
+		fmt.Println("footer: home")
+	}
+
+	sc := bufio.NewScanner(os.Stdin)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "DIE" {
+			fmt.Println("DYING ON COMMAND")
+			os.Exit(1)
+		}
+		fmt.Printf("ECHO:%s\n", line)
+		fmt.Printf("footer: %s\n", line)
+	}
+}
+`
+	if err := os.WriteFile(filepath.Join(srcDir, "go.mod"), []byte("module fakeapp\n\ngo 1.25\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "main.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(srcDir, "fake-jenktui")
+	cmd := exec.CommandContext(context.Background(), "go", "build", "-o", bin, ".")
+	cmd.Dir = srcDir
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build fake app: %v\n%s", err, out)
+	}
+	return bin
+}
+
+func TestBinaryPathValidation(t *testing.T) {
+	dir := t.TempDir()
+	nonExec := filepath.Join(dir, "plain.txt")
+	if err := os.WriteFile(nonExec, []byte("hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	execFile := filepath.Join(dir, "jenktui")
+	if err := os.WriteFile(execFile, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, path := range map[string]string{
+		"missing":        filepath.Join(dir, "nope"),
+		"directory":      dir,
+		"not executable": nonExec,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := NormalizeConfig(Config{BinaryPath: path, StateRoot: dir, EvidenceRoot: dir})
+			if !errors.Is(err, ErrInvalidConfig) {
+				t.Errorf("NormalizeConfig(%s) = %v, want ErrInvalidConfig", name, err)
+			}
+		})
+	}
+
+	s, err := NewSession(Config{BinaryPath: execFile, StateRoot: dir, EvidenceRoot: dir}, "prebuilt")
+	if err != nil {
+		t.Fatalf("valid prebuilt binary rejected: %v", err)
+	}
+	if s.BinaryPath() != execFile {
+		t.Errorf("BinaryPath() = %q, want %q", s.BinaryPath(), execFile)
+	}
+	cmd := s.appCommand()
+	if cmd[len(cmd)-1] != execFile {
+		t.Errorf("appCommand binary = %q, want %q", cmd[len(cmd)-1], execFile)
+	}
+
+	defaultSess, err := NewSession(Config{StateRoot: dir, EvidenceRoot: dir}, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDefault := filepath.Join(dir, "default", "jenktui")
+	if defaultSess.BinaryPath() != wantDefault {
+		t.Errorf("default BinaryPath() = %q, want %q", defaultSess.BinaryPath(), wantDefault)
+	}
+}
+
+func TestBuildBinaryRequiresArgs(t *testing.T) {
+	if _, err := BuildBinary(context.Background(), "", filepath.Join(t.TempDir(), "bin")); !errors.Is(err, ErrInvalidConfig) {
+		t.Errorf("empty repo: got %v, want ErrInvalidConfig", err)
+	}
+	if _, err := BuildBinary(context.Background(), t.TempDir(), ""); !errors.Is(err, ErrInvalidArg) {
+		t.Errorf("empty outputPath: got %v, want ErrInvalidArg", err)
+	}
+}
+
+func TestPrebuiltBinaryLaunchDoctorAndDown(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not installed")
+	}
+	jenkins := startFakeJenkins(t)
+	bin := buildFakeApp(t)
+	root := t.TempDir()
+	stateRoot := filepath.Join(root, "state")
+	evidRoot := filepath.Join(root, "evidence")
+	runID := "prebuilt-ok"
+
+	// Intentionally leave Repo empty to prove build-on-launch is skipped.
+	cfg := Config{
+		BinaryPath:   bin,
+		JenkinsURL:   jenkins.URL,
+		StateRoot:    stateRoot,
+		EvidenceRoot: evidRoot,
+	}
+	s, err := NewSession(cfg, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = s.Down(context.Background())
+	})
+
+	ctx := context.Background()
+	res, err := s.Up(ctx)
+	if err != nil {
+		t.Fatalf("Up failed: %v", err)
+	}
+	if res.State != "home" || res.BinaryPath != bin {
+		t.Errorf("UpResult = %+v, want state=home binary=%s", res, bin)
+	}
+
+	// Doctor from a second handle that did NOT set BinaryPath must still pass
+	// the binary check via the recorded binary-path metadata.
+	attacher, err := NewSession(Config{
+		JenkinsURL:   jenkins.URL,
+		StateRoot:    stateRoot,
+		EvidenceRoot: evidRoot,
+	}, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := attacher.Doctor(ctx)
+	if err != nil {
+		var buf bytes.Buffer
+		report.Format(&buf)
+		t.Fatalf("Doctor failed: %v\n%s", err, buf.String())
+	}
+
+	if err := attacher.Type(ctx, "hello"); err != nil {
+		t.Fatal(err)
+	}
+	if err := attacher.SendKeys(ctx, "Enter"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := attacher.Wait(ctx, regexp.MustCompile(`ECHO:hello`), 5*time.Second); err != nil {
+		t.Fatalf("Wait failed: %v", err)
+	}
+
+	if _, err := s.Down(ctx); err != nil {
+		t.Fatalf("Down failed: %v", err)
+	}
+	if _, err := os.Stat(bin); err != nil {
+		t.Errorf("Down must not delete caller-supplied prebuilt binary: %v", err)
 	}
 }

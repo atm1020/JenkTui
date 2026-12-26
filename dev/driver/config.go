@@ -58,6 +58,7 @@ var runPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 // Config configures isolated session paths, Jenkins target, and terminal geometry.
 type Config struct {
 	Repo         string
+	BinaryPath   string
 	JenkinsURL   string
 	CACertPath   string
 	User         string
@@ -117,6 +118,7 @@ func LoadConfigFromEnv(ctx context.Context) (Config, error) {
 	}
 	cfg := Config{
 		Repo:         repo,
+		BinaryPath:   os.Getenv("JT_BINARY"),
 		JenkinsURL:   envOr("JT_JENKINS_URL", DefaultJenkinsURL),
 		CACertPath:   os.Getenv("JT_CA_CERT"),
 		User:         envOr("JT_JENKINS_USER", DefaultJenkinsUser),
@@ -177,6 +179,13 @@ func NormalizeConfig(cfg Config) (Config, error) {
 	if !IsLocalURL(cfg.JenkinsURL) {
 		return Config{}, fmt.Errorf("%w: JT_JENKINS_URL=%s is not local; refusing to drive a non-disposable Jenkins", ErrNonLocalURL, cfg.JenkinsURL)
 	}
+	if cfg.BinaryPath != "" {
+		abs, err := validateBinaryPath(cfg.BinaryPath)
+		if err != nil {
+			return Config{}, err
+		}
+		cfg.BinaryPath = abs
+	}
 	if cfg.CACertPath != "" {
 		abs, err := filepath.Abs(cfg.CACertPath)
 		if err != nil {
@@ -233,4 +242,47 @@ func envInt(key string, def int) (int, error) {
 		return 0, fmt.Errorf("%w: %s=%q must be an integer >= 20", ErrInvalidConfig, key, v)
 	}
 	return n, nil
+}
+
+// BuildBinary compiles JenkTui from repo into outputPath with CGO_ENABLED=0 and
+// returns the absolute path to the resulting executable. Suites can call this
+// once and pass the result via Config.BinaryPath to avoid rebuilding per session.
+func BuildBinary(ctx context.Context, repo, outputPath string) (string, error) {
+	if repo == "" {
+		return "", fmt.Errorf("%w: repo path is required to build jenktui", ErrInvalidConfig)
+	}
+	if outputPath == "" {
+		return "", fmt.Errorf("%w: output path is required to build jenktui", ErrInvalidArg)
+	}
+	absOut, err := filepath.Abs(outputPath)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(absOut), 0o700); err != nil {
+		return "", err
+	}
+	build := exec.CommandContext(ctx, "go", "build", "-o", absOut, ".")
+	build.Dir, build.Env = repo, append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("go build failed: %w\n%s", err, out)
+	}
+	return absOut, nil
+}
+
+func validateBinaryPath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("%w: JT_BINARY=%q: %w", ErrInvalidConfig, path, err)
+	}
+	st, err := os.Stat(abs)
+	if err != nil {
+		return "", fmt.Errorf("%w: JT_BINARY=%s is not readable: %w", ErrInvalidConfig, abs, err)
+	}
+	if !st.Mode().IsRegular() {
+		return "", fmt.Errorf("%w: JT_BINARY=%s must be a regular executable file", ErrInvalidConfig, abs)
+	}
+	if st.Mode()&0o111 == 0 {
+		return "", fmt.Errorf("%w: JT_BINARY=%s is not executable", ErrInvalidConfig, abs)
+	}
+	return abs, nil
 }

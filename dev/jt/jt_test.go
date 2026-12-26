@@ -24,6 +24,7 @@ func isolate(t *testing.T) string {
 	t.Setenv("JT_EVIDENCE_ROOT", filepath.Join(root, "evidence"))
 	t.Setenv("JT_JENKINS_URL", "")
 	t.Setenv("JT_CA_CERT", "")
+	t.Setenv("JT_BINARY", "")
 	t.Setenv("JT_CONFIG_JSON", "")
 	t.Setenv("JT_EDITOR", "")
 	t.Setenv("JT_COLS", "")
@@ -58,8 +59,11 @@ func TestUsageErrors(t *testing.T) {
 
 func TestHelp(t *testing.T) {
 	isolate(t)
-	if code, out, _ := runJT(t); code != 0 || !strings.Contains(out, "jt up      RUN") {
+	if code, out, _ := runJT(t); code != 0 || !strings.Contains(out, "jt up      RUN") || !strings.Contains(out, "JT_BINARY") {
 		t.Errorf("no args: code=%d", code)
+	}
+	if code, out, _ := runJT(t, "up", "--help"); code != 0 || !strings.Contains(out, "JT_BINARY") {
+		t.Errorf("up --help: code=%d out=%q", code, out)
 	}
 	if code, out, _ := runJT(t, "wait", "--help"); code != 0 || !strings.HasPrefix(out, "jt wait RUN REGEX") {
 		t.Errorf("wait --help: code=%d out=%q", code, out)
@@ -102,6 +106,11 @@ func TestLoadConfigGuards(t *testing.T) {
 	}
 	if code, _, stderr := runJT(t, "doctor", "demo"); code != 2 || !strings.Contains(stderr, "JT_COLS") {
 		t.Errorf("bad JT_COLS CLI exit: code=%d %q", code, stderr)
+	}
+	t.Setenv("JT_COLS", "")
+	t.Setenv("JT_BINARY", filepath.Join(t.TempDir(), "missing-bin"))
+	if code, _, stderr := runJT(t, "up", "demo"); code != 2 || !strings.Contains(stderr, "JT_BINARY") {
+		t.Errorf("bad JT_BINARY CLI exit: code=%d %q", code, stderr)
 	}
 }
 

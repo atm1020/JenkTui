@@ -109,12 +109,16 @@ func NewSession(cfg Config, runID string) (*Session, error) {
 	}
 	state := filepath.Join(norm.StateRoot, runID)
 	home := filepath.Join(state, "home")
+	bin := filepath.Join(state, "jenktui")
+	if norm.BinaryPath != "" {
+		bin = norm.BinaryPath
+	}
 	return &Session{
 		cfg:   norm,
 		run:   runID,
 		state: state,
 		home:  home,
-		bin:   filepath.Join(state, "jenktui"),
+		bin:   bin,
 		evid:  filepath.Join(norm.EvidenceRoot, runID),
 		data:  filepath.Join(home, ".local", "share", "JenkTui"),
 		sock:  "jtv-" + runID,
@@ -240,8 +244,9 @@ func (s *Session) jenkinsClient() (*http.Client, error) {
 	return jenkinshttp.New(jenkinshttp.Options{CACertPath: s.cfg.CACertPath})
 }
 
-// Up builds JenkTui into this RUN's isolated state, writes isolated config,
-// starts the private tmux server, and waits for the home or server-picker screen.
+// Up prepares the JenkTui binary (building into isolated state by default, or
+// using Config.BinaryPath when supplied), writes isolated config, starts the
+// private tmux server, and waits for the home or server-picker screen.
 func (s *Session) Up(ctx context.Context) (UpResult, error) {
 	if s.Alive(ctx) {
 		return UpResult{}, fmt.Errorf("%w: RUN=%s already running", ErrAlreadyRunning, s.run)
@@ -268,10 +273,10 @@ func (s *Session) Up(ctx context.Context) (UpResult, error) {
 		}
 	}
 
-	build := exec.CommandContext(ctx, "go", "build", "-o", s.bin, ".")
-	build.Dir, build.Env = s.cfg.Repo, append(os.Environ(), "CGO_ENABLED=0")
-	if out, err := build.CombinedOutput(); err != nil {
-		return UpResult{}, fmt.Errorf("go build failed: %w\n%s", err, out)
+	if s.cfg.BinaryPath == "" {
+		if _, err := BuildBinary(ctx, s.cfg.Repo, s.bin); err != nil {
+			return UpResult{}, err
+		}
 	}
 
 	servers, err := s.serverJSON()
@@ -280,9 +285,10 @@ func (s *Session) Up(ctx context.Context) (UpResult, error) {
 	}
 	tmuxConf := filepath.Join(s.state, "tmux.conf")
 	files := map[string][]byte{
-		filepath.Join(cfgDir, "server.json"): servers,
-		filepath.Join(cfgDir, "config.json"): []byte(s.cfg.ConfigJSON + "\n"),
-		tmuxConf:                             []byte(tmuxConfig),
+		filepath.Join(cfgDir, "server.json"):  servers,
+		filepath.Join(cfgDir, "config.json"):  []byte(s.cfg.ConfigJSON + "\n"),
+		tmuxConf:                              []byte(tmuxConfig),
+		filepath.Join(s.state, "binary-path"): []byte(resolvePath(s.bin) + "\n"),
 	}
 	for path, content := range files {
 		if err := os.WriteFile(path, content, 0o600); err != nil {
@@ -347,7 +353,8 @@ func (s *Session) Doctor(ctx context.Context) (DoctorReport, error) {
 		check(dead == "0", fmt.Sprintf("app process still running (pane_dead=%s)", dead))
 		if runtime.GOOS == "linux" {
 			exe, _ := os.Readlink("/proc/" + s.paneValue(ctx, "#{pane_pid}") + "/exe")
-			check(exe == s.bin, fmt.Sprintf("pane runs our binary (%s)", exe))
+			expected := s.expectedBinary()
+			check(exe != "" && exe == expected, fmt.Sprintf("pane runs our binary (%s)", exe))
 		} else {
 			info("pane binary check skipped (needs /proc)")
 		}
@@ -481,4 +488,20 @@ func orNone(value string) string {
 		return "none"
 	}
 	return value
+}
+
+func resolvePath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return path
+}
+
+func (s *Session) expectedBinary() string {
+	if raw, err := os.ReadFile(filepath.Join(s.state, "binary-path")); err == nil {
+		if p := strings.TrimSpace(string(raw)); p != "" {
+			return resolvePath(p)
+		}
+	}
+	return resolvePath(s.bin)
 }

@@ -54,6 +54,8 @@ Env overrides:
   JT_JENKINS_USER     (default admin)    JT_JENKINS_TOKEN (default admin)
   JT_STATE_ROOT       (default ${TMPDIR:-/tmp}/jenktui-verify)  — deleted by down
   JT_EVIDENCE_ROOT    (default <repo>/dist/verify)              — survives down
+  JT_BINARY           path to an already-built jenktui binary (default: go build
+                      into $JT_STATE_ROOT/RUN/jenktui on launch)
   JT_COLS / JT_ROWS   terminal size (default 160x45)
   JT_CONFIG_JSON      replacement config.json (JSON object; missing fields use defaults)
   JT_EDITOR           set EDITOR in the app environment (e.g., a script for
@@ -200,6 +202,8 @@ func mapConfigErr(err error) error {
 	switch {
 	case strings.Contains(msg, "JT_CONFIG_JSON"):
 		return usageErr(msg, `JT_CONFIG_JSON='{"theme":"Nord","notification":{"desktop_enabled":false}}' jt up demo`)
+	case strings.Contains(msg, "JT_BINARY"):
+		return usageErr(msg, "JT_BINARY=dist/bin/jenktui jt up demo")
 	case strings.Contains(msg, "JT_ROWS"):
 		return usageErr(msg, "JT_ROWS=200 jt up demo")
 	default:

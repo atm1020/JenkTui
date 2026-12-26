@@ -62,6 +62,8 @@ dumps the screen. After a failed `up`, run `down`.
 
 Options:
 
+- `JT_BINARY` launches an already-built `jenktui` binary instead of running
+  `go build` on `up` (build-on-launch remains the default when unset).
 - `JT_COLS`/`JT_ROWS` change the terminal size.
 - `JT_CONFIG_JSON='{"theme":"Nord"}'` replaces config.json. Fields you leave
   out fall back to defaults (for example `log_timestamp_mode` defaults to
