@@ -7,8 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
+	"strings"
 
 	"github.com/atm1020/jenktui/dev/driver"
+	"github.com/atm1020/jenktui/src/config"
 )
 
 const (
@@ -58,18 +61,29 @@ func runHomeAuthenticated(ctx context.Context, sc *ScenarioContext) error {
 		return err
 	}
 
-	// Verify fresh isolated config.json did not inherit state from any other scenario.
-	theme, err := readConfigTheme(sc.Session().HomeDir())
+	// Verify fresh isolated config.json uses the application's default theme.
+	defaultTheme := config.GetDefaultConfig().Theme
+	rawTheme, err := readConfigTheme(sc.Session().HomeDir())
 	if err != nil {
 		return err
 	}
-	if theme == "Gruvbox" {
-		return fmt.Errorf("isolated config.json unexpectedly inherited theme %q from another scenario", theme)
+	if rawTheme != "" && rawTheme != defaultTheme {
+		return fmt.Errorf("expected fresh isolated config.json theme to be unset or default %q, got %q", defaultTheme, rawTheme)
+	}
+	cfgDir := filepath.Join(sc.Session().HomeDir(), ".config", "JenkTui")
+	loadedCfg, err := config.LoadConfig(cfgDir)
+	if err != nil {
+		return fmt.Errorf("loading isolated config.json: %w", err)
+	}
+	if loadedCfg.Theme != defaultTheme {
+		return fmt.Errorf("expected fresh isolated effective theme %q, got %q", defaultTheme, loadedCfg.Theme)
 	}
 
-	// Verify fresh isolated SQLite database is present and queryable in this scenario's HOME.
-	if _, err := sc.Session().QueryDB(ctx, "SELECT count(*) AS cnt FROM favorites"); err != nil {
-		return fmt.Errorf("querying isolated runs.db: %w", err)
+	// Verify fresh isolated SQLite database has zero rows in favorites and run tables.
+	for _, table := range []string{"favorites", "runs", "trigger_intents", "completion_outbox"} {
+		if err := assertTableRowCount(ctx, sc.Session(), table, 0); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -227,4 +241,28 @@ func readConfigTheme(homeDir string) (string, error) {
 		return "", fmt.Errorf("parsing isolated config.json (%s): %w", cfgPath, err)
 	}
 	return parsed.Theme, nil
+}
+
+func assertTableRowCount(ctx context.Context, sess DriverSession, table string, want int) error {
+	out, err := sess.QueryDB(ctx, fmt.Sprintf("SELECT count(*) AS cnt FROM %s", table))
+	if err != nil {
+		return fmt.Errorf("querying isolated runs.db table %s: %w", table, err)
+	}
+	got, err := parseCountQueryOutput(out)
+	if err != nil {
+		return fmt.Errorf("parsing row count for table %s (%q): %w", table, strings.TrimSpace(out), err)
+	}
+	if got != want {
+		return fmt.Errorf("expected %d rows in isolated runs.db table %s, got %d", want, table, got)
+	}
+	return nil
+}
+
+func parseCountQueryOutput(out string) (int, error) {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) < 3 {
+		return 0, fmt.Errorf("expected header, separator, and count row, got %d line(s)", len(lines))
+	}
+	val := strings.TrimSpace(lines[len(lines)-1])
+	return strconv.Atoi(val)
 }

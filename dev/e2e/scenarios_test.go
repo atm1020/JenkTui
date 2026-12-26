@@ -18,6 +18,8 @@ type interactiveHomeFakeSession struct {
 	*fakeDriverSession
 	jenkinsVersion string
 	route          string
+	initialTheme   string
+	tableCounts    map[string]int
 	themeOpen      bool
 	selectedTheme  string
 	savedTheme     string
@@ -61,10 +63,27 @@ func (s *interactiveHomeFakeSession) Up(ctx context.Context) (driver.UpResult, e
 	if err != nil {
 		return res, err
 	}
+	if s.initialTheme != "" {
+		cfgPath := filepath.Join(s.home, ".config", "JenkTui", "config.json")
+		data, _ := json.Marshal(map[string]any{"theme": s.initialTheme})
+		if err := os.WriteFile(cfgPath, data, 0o600); err != nil {
+			return driver.UpResult{}, err
+		}
+	}
 	s.loadThemeFromDisk()
 	s.themeOpen = false
 	s.render()
 	return res, nil
+}
+
+func (s *interactiveHomeFakeSession) QueryDB(_ context.Context, query string) (string, error) {
+	lower := strings.ToLower(query)
+	for table, count := range s.tableCounts {
+		if strings.Contains(lower, "from "+strings.ToLower(table)) {
+			return fmt.Sprintf("cnt\n---\n%d\n", count), nil
+		}
+	}
+	return "cnt\n---\n0\n", nil
 }
 
 func (s *interactiveHomeFakeSession) Restart(ctx context.Context) (driver.UpResult, error) {
@@ -210,6 +229,76 @@ func TestHomeScenarioFailsOnVersionOrBreadcrumbMismatchOffline(t *testing.T) {
 		_, err := runner.Run(context.Background())
 		if err == nil || !strings.Contains(err.Error(), "footer breadcrumb") {
 			t.Fatalf("expected footer breadcrumb mismatch failure, got %v", err)
+		}
+	})
+}
+
+func TestHomeAuthenticatedRejectsInheritedStateOffline(t *testing.T) {
+	t.Parallel()
+
+	t.Run("inherited non-default theme fails", func(t *testing.T) {
+		t.Parallel()
+
+		reg := defaultRegistry()
+		_, err := NewSuiteRunner(reg, SuiteConfig{
+			RepoRoot:     t.TempDir(),
+			StateRoot:    t.TempDir(),
+			EvidenceRoot: t.TempDir(),
+			Selection:    Selection{ScenarioIDs: []string{scenarioHomeAuthenticated}},
+			Builder:      func(_ context.Context, _, out string) (string, error) { return out, nil },
+			Env:          &fakeEnvBackend{},
+			SessionFactory: func(cfg driver.Config, runID string) (DriverSession, error) {
+				s := newInteractiveHomeFakeSession(cfg, runID, "2.541.2")
+				s.initialTheme = "Nord"
+				return s, nil
+			},
+		}).Run(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "Nord") {
+			t.Fatalf("expected inherited theme failure mentioning Nord, got %v", err)
+		}
+	})
+
+	t.Run("inherited favorite row fails", func(t *testing.T) {
+		t.Parallel()
+
+		reg := defaultRegistry()
+		_, err := NewSuiteRunner(reg, SuiteConfig{
+			RepoRoot:     t.TempDir(),
+			StateRoot:    t.TempDir(),
+			EvidenceRoot: t.TempDir(),
+			Selection:    Selection{ScenarioIDs: []string{scenarioHomeAuthenticated}},
+			Builder:      func(_ context.Context, _, out string) (string, error) { return out, nil },
+			Env:          &fakeEnvBackend{},
+			SessionFactory: func(cfg driver.Config, runID string) (DriverSession, error) {
+				s := newInteractiveHomeFakeSession(cfg, runID, "2.541.2")
+				s.tableCounts = map[string]int{"favorites": 1}
+				return s, nil
+			},
+		}).Run(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "favorites") {
+			t.Fatalf("expected inherited favorites failure, got %v", err)
+		}
+	})
+
+	t.Run("inherited run row fails", func(t *testing.T) {
+		t.Parallel()
+
+		reg := defaultRegistry()
+		_, err := NewSuiteRunner(reg, SuiteConfig{
+			RepoRoot:     t.TempDir(),
+			StateRoot:    t.TempDir(),
+			EvidenceRoot: t.TempDir(),
+			Selection:    Selection{ScenarioIDs: []string{scenarioHomeAuthenticated}},
+			Builder:      func(_ context.Context, _, out string) (string, error) { return out, nil },
+			Env:          &fakeEnvBackend{},
+			SessionFactory: func(cfg driver.Config, runID string) (DriverSession, error) {
+				s := newInteractiveHomeFakeSession(cfg, runID, "2.541.2")
+				s.tableCounts = map[string]int{"runs": 2}
+				return s, nil
+			},
+		}).Run(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "runs") {
+			t.Fatalf("expected inherited runs failure, got %v", err)
 		}
 	})
 }
