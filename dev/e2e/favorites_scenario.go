@@ -9,21 +9,22 @@ import (
 	"time"
 
 	"github.com/atm1020/jenktui/dev/driver"
+	"github.com/atm1020/jenktui/src/ui/styles"
 )
 
 const (
-	favoritesJobName      = "mobile-app"
-	favoritesJobPath      = "DevTeam/Frontend/mobile-app"
-	favoritesJobURLPath   = "/job/DevTeam/job/Frontend/job/mobile-app/"
-	favoritesServerID     = "local"
-	favoritesJobKind      = "job"
-	favoritesBookmarkIcon = ""
+	favoritesJobName    = "mobile-app"
+	favoritesJobPath    = "DevTeam/Frontend/mobile-app"
+	favoritesJobURLPath = "/job/DevTeam/job/Frontend/job/mobile-app/"
+	favoritesServerID   = "local"
+	favoritesJobKind    = "job"
+	favoritesTitle      = "Favorites"
 )
 
 var (
-	selectedBuildRowRe = regexp.MustCompile(`│▸ .*#[0-9]+`)
-	mobileAppCrumbRe   = regexp.MustCompile(`Frontend.*mobile-app`)
-	favoritesTitle     = "Favorites"
+	selectedBuildRowRe    = regexp.MustCompile(`│▸ .*#[0-9]+`)
+	mobileAppCrumbRe      = regexp.MustCompile(`Frontend.*mobile-app`)
+	favoritesBookmarkIcon = strings.TrimSpace(styles.BookmarkIcon)
 )
 
 type assertCapableSession interface {
