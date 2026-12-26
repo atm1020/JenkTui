@@ -17,6 +17,8 @@ type interactiveNavFakeSession struct {
 	*fakeDriverSession
 	jenkinsVersion string
 	fixtureBuild   int
+	stages         []fixtureStage
+	selectedStage  int
 	route          string
 	searchOpen     bool
 	resultsFocused bool
@@ -30,7 +32,12 @@ func newInteractiveNavFakeSession(cfg driver.Config, runID, jenkinsVersion strin
 		fakeDriverSession: base,
 		jenkinsVersion:    jenkinsVersion,
 		fixtureBuild:      fixtureBuild,
-		route:             "home",
+		stages: []fixtureStage{
+			{ID: "6", Name: "Checkout", Status: "SUCCESS"},
+			{ID: "12", Name: "Dependencies", Status: "SUCCESS"},
+			{ID: "18", Name: "Unit Tests", Status: "SUCCESS"},
+		},
+		route: "home",
 	}
 	s.render()
 	return s
@@ -54,6 +61,23 @@ func (s *interactiveNavFakeSession) render() {
 		b.WriteString(fakeBoxLine("╭─ [1] builds ", "─", "╮", 40))
 		fmt.Fprintf(&b, "│%s▸ ● #%-3d  SUCCESS  1m 12s             %s│\n", bgSel, s.fixtureBuild, reset)
 		b.WriteString(fakeBoxLine("╰", "─", "╯", 40))
+	case "build":
+		b.WriteString(fakeBoxLine(fmt.Sprintf("╭─ build ─ Build #%d ", s.fixtureBuild), "─", "╮", 72))
+		b.WriteString("│ Status: SUCCESS  Started by: seed                                    │\n")
+		b.WriteString(fakeBoxLine("╰", "─", "╯", 72))
+		b.WriteString(fakeBoxLine("╭─ [1] stages ", "─", "╮", 72))
+		for i, st := range s.stages {
+			if i == s.selectedStage {
+				b.WriteString(fakeBoxContent(fmt.Sprintf("▸ ● %s", st.Name), 72, bgSel, reset))
+			} else {
+				b.WriteString(fakeBoxContent(fmt.Sprintf("  ● %s", st.Name), 72, "", ""))
+			}
+		}
+		b.WriteString(fakeBoxLine("╰", "─", "╯", 72))
+		active := s.stages[s.selectedStage]
+		b.WriteString(fakeBoxLine("╭─ [2] steps ", "─", "╮", 72))
+		b.WriteString(fakeBoxContent(fmt.Sprintf("Stage: %s  Stage ID: %s", active.Name, active.ID), 72, "", ""))
+		b.WriteString(fakeBoxLine("╰", "─", "╯", 72))
 	}
 
 	if s.searchOpen {
@@ -85,6 +109,8 @@ func (s *interactiveNavFakeSession) render() {
 		b.WriteString("local  Local  home\n")
 	case "job":
 		b.WriteString("local  DevTeam  Frontend  mobile-app\n")
+	case "build":
+		fmt.Fprintf(&b, "local  DevTeam  Frontend  mobile-app  %d\n", s.fixtureBuild)
 	}
 	s.screen = b.String()
 }
@@ -92,6 +118,9 @@ func (s *interactiveNavFakeSession) render() {
 func (s *interactiveNavFakeSession) Jenkins(_ context.Context, path string) ([]byte, error) {
 	if strings.Contains(path, "lastCompletedBuild") {
 		return []byte(fmt.Sprintf(`{"lastCompletedBuild":{"number":%d,"result":"SUCCESS"}}`, s.fixtureBuild)), nil
+	}
+	if strings.Contains(path, "wfapi/describe") {
+		return []byte(`{"id":"17","name":"#17","status":"SUCCESS","stages":[{"id":"6","name":"Checkout","status":"SUCCESS"},{"id":"12","name":"Dependencies","status":"SUCCESS"},{"id":"18","name":"Unit Tests","status":"SUCCESS"}]}`), nil
 	}
 	return nil, fmt.Errorf("unexpected Jenkins GET path: %s", path)
 }
@@ -130,6 +159,13 @@ func (s *interactiveNavFakeSession) SendKeys(_ context.Context, keys ...string) 
 					s.resultsFocused = false
 					s.route = "job"
 				}
+			} else if s.route == "job" {
+				s.route = "build"
+				s.selectedStage = 0
+			}
+		case "j":
+			if !s.searchOpen && s.route == "build" && s.selectedStage+1 < len(s.stages) {
+				s.selectedStage++
 			}
 		}
 		s.render()
@@ -143,6 +179,14 @@ func fakeBoxLine(prefix, fill, suffix string, width int) string {
 		n = 0
 	}
 	return prefix + strings.Repeat(fill, n) + suffix + "\n"
+}
+
+func fakeBoxContent(text string, width int, styleStart, styleEnd string) string {
+	pad := width - 2 - len([]rune(text))
+	if pad < 0 {
+		pad = 0
+	}
+	return fmt.Sprintf("│%s%s%s%s│\n", styleStart, text, strings.Repeat(" ", pad), styleEnd)
 }
 
 func TestSearchJobBuildLogRegisteredInSmoke(t *testing.T) {
@@ -188,7 +232,7 @@ func TestSearchJobBuildLogStepA(t *testing.T) {
 	if err := runSearchJobBuildLog(context.Background(), sc); err != nil {
 		t.Fatalf("runSearchJobBuildLog failed: %v", err)
 	}
-	for _, wantSnap := range []string{"nav-01-home", "nav-02-search-results", "nav-03-job-page"} {
+	for _, wantSnap := range []string{"nav-01-home", "nav-02-search-results", "nav-03-job-page", "nav-04-build-page", "nav-05-build-stage-selected"} {
 		if !slices.Contains(fake.snaps, wantSnap) {
 			t.Fatalf("expected snap %q, got %v", wantSnap, fake.snaps)
 		}

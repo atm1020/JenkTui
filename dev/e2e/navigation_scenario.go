@@ -17,16 +17,34 @@ const (
 	navJobURLPath   = "/job/DevTeam/job/Frontend/job/mobile-app"
 	navSearchTitle  = "Global Search"
 	navBuildsTitle  = `\[1\] builds`
+	navStagesTitle  = `\[1\] stages`
+	navStepsTitle   = `\[2\] steps`
 )
 
 var (
-	navJobCrumbRe  = regexp.MustCompile(`DevTeam.*Frontend.*mobile-app`)
-	navBuildsRe    = regexp.MustCompile(navBuildsTitle)
+	navJobCrumbRe = regexp.MustCompile(`DevTeam.*Frontend.*mobile-app`)
+	navBuildsRe   = regexp.MustCompile(navBuildsTitle)
+	navStagesRe   = regexp.MustCompile(navStagesTitle)
+	navStepsRe    = regexp.MustCompile(navStepsTitle)
+	navLoadingRe  = regexp.MustCompile(`Loading (?:job|build|stages|\S+ stage)\.\.\.|Loading .* stage…`)
 )
 
 type fixtureBuildInfo struct {
 	Number int    `json:"number"`
 	Result string `json:"result"`
+}
+
+type fixtureStage struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Status string `json:"status"`
+}
+
+type fixtureRunDescribe struct {
+	ID     string         `json:"id"`
+	Name   string         `json:"name"`
+	Status string         `json:"status"`
+	Stages []fixtureStage `json:"stages"`
 }
 
 // runSearchJobBuildLog exercises Global Search -> job -> build -> log -> back
@@ -65,7 +83,97 @@ func runSearchJobBuildLog(ctx context.Context, sc *ScenarioContext) error {
 		return err
 	}
 
+	stages, err := fetchFixtureStages(ctx, sess, navJobURLPath, buildInfo.Number)
+	if err != nil {
+		return err
+	}
+	if err := openBuildAndVerifyStages(ctx, sess, navJobName, buildInfo.Number, stages); err != nil {
+		return err
+	}
+
 	return nil
+}
+
+// fetchFixtureStages reads the wfapi stage list for a specific build number
+// from Jenkins' read-only API.
+func fetchFixtureStages(ctx context.Context, sess DriverSession, jobURLPath string, buildNum int) ([]fixtureStage, error) {
+	apiPath := fmt.Sprintf("%s/%d/wfapi/describe", strings.TrimRight(jobURLPath, "/"), buildNum)
+	raw, err := sess.Jenkins(ctx, apiPath)
+	if err != nil {
+		return nil, fmt.Errorf("fetching fixture stages from %s: %w", apiPath, err)
+	}
+	var desc fixtureRunDescribe
+	if err := json.Unmarshal(raw, &desc); err != nil {
+		return nil, fmt.Errorf("parsing fixture stages from %s: %w", apiPath, err)
+	}
+	if len(desc.Stages) < 2 {
+		return nil, fmt.Errorf("fixture %s #%d has %d stage(s), need at least 2 to verify stage selection movement", jobURLPath, buildNum, len(desc.Stages))
+	}
+	return desc.Stages, nil
+}
+
+// openBuildAndVerifyStages opens the currently selected build from [1] builds,
+// waits for loaded build details (rejecting loading/spinner placeholders),
+// verifies all fixture stage names inside [1] stages, checks the initial
+// selected stage in [1] stages, then moves down one stage and verifies both
+// [1] stages selection and [2] steps context update.
+func openBuildAndVerifyStages(
+	ctx context.Context,
+	sess DriverSession,
+	jobName string,
+	buildNum int,
+	stages []fixtureStage,
+) error {
+	if err := sess.SendKeys(ctx, "Enter"); err != nil {
+		return fmt.Errorf("opening build #%d from [1] builds: %w", buildNum, err)
+	}
+	buildCrumbRe := regexp.MustCompile(regexp.QuoteMeta(jobName) + `.*\b` + fmt.Sprintf("%d", buildNum) + `\b`)
+	if _, err := sess.WaitCrumb(ctx, buildCrumbRe, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("waiting for build #%d breadcrumb: %w", buildNum, err)
+	}
+	if err := waitBuildLoaded(ctx, sess, buildNum); err != nil {
+		return err
+	}
+
+	stagesPane := driver.PaneRegionRegex(navStagesRe)
+	clauses := make([]driver.Clause, 0, len(stages)+1)
+	for _, st := range stages {
+		clauses = append(clauses, driver.Present(st.Name))
+	}
+	clauses = append(clauses, driver.Selected(stages[0].Name))
+	if err := mustWait(ctx, sess, fmt.Sprintf("verifying build #%d stages and initial selection %q in [1] stages pane", buildNum, stages[0].Name),
+		stagesPane, clauses...); err != nil {
+		return err
+	}
+	if err := snap(ctx, sess, "nav-04-build-page"); err != nil {
+		return err
+	}
+
+	// Move selection down in [1] stages and verify [2] steps reflects the new stage.
+	if err := sess.SendKeys(ctx, "j"); err != nil {
+		return fmt.Errorf("moving stage selection to %q: %w", stages[1].Name, err)
+	}
+	if err := mustWait(ctx, sess, fmt.Sprintf("verifying %q selected in [1] stages pane", stages[1].Name),
+		stagesPane, driver.Selected(stages[1].Name)); err != nil {
+		return err
+	}
+	stepsPane := driver.PaneRegionRegex(navStepsRe)
+	if err := mustWait(ctx, sess, fmt.Sprintf("verifying [2] steps shows Stage: %s", stages[1].Name),
+		stepsPane, driver.Present("Stage: "+stages[1].Name)); err != nil {
+		return err
+	}
+	return snap(ctx, sess, "nav-05-build-stage-selected")
+}
+
+// waitBuildLoaded waits until the build header matches buildNum, loaded stage
+// metadata ("Stage ID:") is visible, and no loading placeholder remains.
+func waitBuildLoaded(ctx context.Context, sess DriverSession, buildNum int) error {
+	return mustWait(ctx, sess, fmt.Sprintf("waiting for build #%d loaded details", buildNum),
+		driver.ScreenRegion(),
+		driver.Present(fmt.Sprintf("Build #%d", buildNum)),
+		driver.Present("Stage ID:"),
+		driver.AbsentRegex(navLoadingRe),
+	)
 }
 
 // fetchFixtureBuild reads the latest completed build for jobURLPath from Jenkins'
