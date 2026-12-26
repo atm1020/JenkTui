@@ -57,8 +57,10 @@ type EnvInfo struct {
 	InstanceID     string      `json:"instance_id"`
 	ContainerName  string      `json:"container_name"`
 	VolumeName     string      `json:"volume_name"`
+	Image          string      `json:"image,omitempty"`
 	JenkinsURL     string      `json:"jenkins_url"`
 	JenkinsVersion string      `json:"jenkins_version"`
+	FixtureVersion string      `json:"fixture_version,omitempty"`
 	User           string      `json:"user"`
 	Token          string      `json:"-"`
 	SeedProfile    SeedProfile `json:"seed_profile"`
@@ -81,6 +83,15 @@ type smokeProvenanceFile struct {
 	VolumeName     string `json:"volume_name"`
 	JenkinsURL     string `json:"jenkins_url"`
 	JenkinsVersion string `json:"jenkins_version"`
+	Image          struct {
+		Ref string `json:"ref"`
+		ID  string `json:"id"`
+	} `json:"image"`
+	FixtureRevision struct {
+		Digest    string `json:"digest"`
+		GitCommit string `json:"git_commit"`
+		GitDirty  bool   `json:"git_dirty"`
+	} `json:"fixture_revision"`
 }
 
 // SmokeCLIBackend delegates disposable container ownership and fixture seeding
@@ -197,13 +208,41 @@ func (b *SmokeCLIBackend) Start(ctx context.Context, opts EnvStartOptions) (EnvI
 		InstanceID:     prov.InstanceID,
 		ContainerName:  prov.ContainerName,
 		VolumeName:     prov.VolumeName,
+		Image:          formatProvenanceImage(prov.Image.Ref, prov.Image.ID),
 		JenkinsURL:     prov.JenkinsURL,
 		JenkinsVersion: prov.JenkinsVersion,
+		FixtureVersion: formatFixtureVersion(prov.FixtureRevision.Digest, prov.FixtureRevision.GitCommit, prov.FixtureRevision.GitDirty),
 		User:           defaultJenkinsUser,
 		Token:          apiToken,
 		SeedProfile:    opts.SeedProfile,
 		ProvenancePath: provPath,
 	}, nil
+}
+
+func formatProvenanceImage(ref, id string) string {
+	switch {
+	case ref != "" && id != "":
+		return ref + " (" + id + ")"
+	case ref != "":
+		return ref
+	default:
+		return id
+	}
+}
+
+func formatFixtureVersion(digest, commit string, dirty bool) string {
+	parts := make([]string, 0, 2)
+	if commit != "" {
+		c := commit
+		if dirty {
+			c += "-dirty"
+		}
+		parts = append(parts, c)
+	}
+	if digest != "" {
+		parts = append(parts, digest)
+	}
+	return strings.Join(parts, " ")
 }
 
 // generateDisposableAPIToken issues a fresh per-run Jenkins API token on the

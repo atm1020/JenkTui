@@ -206,6 +206,24 @@ func (s *Sanitizer) SanitizeTypedInput(raw string, markedSensitive bool) (string
 	return clean, redacted
 }
 
+// SanitizeKeySequence sanitizes a space-separated SendKeys sequence, also
+// detecting known secrets that were typed as separate single-character keys
+// (e.g. "s e c r e t").
+func (s *Sanitizer) SanitizeKeySequence(raw string, markedSensitive bool) (string, bool) {
+	if markedSensitive {
+		return "[REDACTED_INPUT]", true
+	}
+	if len(s.Secrets) > 0 && strings.Contains(raw, " ") {
+		collapsed := strings.ReplaceAll(raw, " ", "")
+		for _, sec := range s.Secrets {
+			if sec != "" && strings.Contains(collapsed, sec) {
+				return "[REDACTED]", true
+			}
+		}
+	}
+	return s.SanitizeTypedInput(raw, false)
+}
+
 // SanitizeJSONValue recursively sanitizes maps, slices, and strings, redacting
 // values under sensitive key names.
 func (s *Sanitizer) SanitizeJSONValue(v any) (any, bool) {

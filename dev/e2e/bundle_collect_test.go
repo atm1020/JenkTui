@@ -236,3 +236,232 @@ func TestCollectFailureBundleRetainsOriginalErrorOnCollectionFailure(t *testing.
 		t.Fatal("expected collection_errors recorded")
 	}
 }
+
+func TestCollectFailureBundleSanitizesManifestAndSummary(t *testing.T) {
+	t.Parallel()
+
+	const sentinel = "MANIFEST_SENTINEL_9988776655"
+	const fakeHome = "/home/real-dev-user-xyz"
+	tmp := t.TempDir()
+	cfg := driver.Config{
+		StateRoot:    filepath.Join(tmp, "state"),
+		EvidenceRoot: filepath.Join(tmp, "evid"),
+		JenkinsURL:   "http://127.0.0.1:18080",
+	}
+	fake := newFakeDriverSession(cfg, "col-san-01")
+	sess := &bundleTestSession{
+		fakeDriverSession: fake,
+		screenErr:         fmt.Errorf("read %s/secret-screen failed: %s", fakeHome, sentinel),
+	}
+
+	rec := driver.NewMemoryRecorder(20)
+	rec.Record(driver.RecordedEvent{Kind: driver.EventAction, Name: "step-ok-" + sentinel, Outcome: driver.OutcomeOK})
+	rec.Record(driver.RecordedEvent{Kind: driver.EventAssert, Name: "step-fail-" + sentinel, Expected: "ok", Actual: "bad", Outcome: driver.OutcomeFailed, Error: "boom " + sentinel})
+
+	bundleDir := filepath.Join(fake.EvidenceDir(), BundleDirName)
+	manifest, err := CollectFailureBundle(context.Background(), BundleCollectRequest{
+		BundleDir: bundleDir,
+		Scenario: Scenario{
+			ID:          "col-san",
+			Suite:       "smoke",
+			Description: "desc with " + sentinel + " at " + fakeHome,
+			SeedProfile: SeedProfileSmoke,
+		},
+		ScenarioRunID: "col-san-01",
+		RealHome:      fakeHome,
+		Env: EnvInfo{
+			ContainerName: "ctr-" + sentinel,
+			Token:         sentinel,
+			SeedProfile:   SeedProfileSmoke,
+		},
+		EnvImage:      "img-" + sentinel,
+		OriginalError: errors.New("unknown failure"),
+		Session:       sess,
+		Recorder:      rec,
+		DoctorReport: &driver.DoctorReport{
+			Checks: []driver.DoctorCheck{{OK: false, Description: "check failed: " + sentinel}},
+		},
+		DoctorErr: errors.New("doctor boom: " + sentinel),
+	})
+	if err != nil {
+		t.Fatalf("CollectFailureBundle failed: %v", err)
+	}
+
+	for _, rel := range []string{bundleManifestFile, bundleSummaryFile} {
+		data, readErr := os.ReadFile(filepath.Join(bundleDir, rel))
+		if readErr != nil {
+			t.Fatalf("read %s: %v", rel, readErr)
+		}
+		if strings.Contains(string(data), sentinel) {
+			t.Errorf("sentinel leaked into %s:\n%s", rel, string(data))
+		}
+		if strings.Contains(string(data), fakeHome) {
+			t.Errorf("raw real home path leaked into %s:\n%s", rel, string(data))
+		}
+	}
+	if strings.Contains(manifest.Scenario.Description, sentinel) {
+		t.Errorf("returned manifest.Scenario.Description contains sentinel: %q", manifest.Scenario.Description)
+	}
+	if strings.Contains(strings.Join(manifest.Classification.Signals, " "), sentinel) {
+		t.Errorf("classification signals contain sentinel: %v", manifest.Classification.Signals)
+	}
+	if strings.Contains(strings.Join(manifest.CollectionErrors, " "), sentinel) {
+		t.Errorf("collection_errors contain sentinel: %v", manifest.CollectionErrors)
+	}
+	if !strings.Contains(strings.Join(manifest.CollectionErrors, " "), "<USER_HOME>") {
+		t.Errorf("expected <USER_HOME> placeholder in collection_errors, got %v", manifest.CollectionErrors)
+	}
+}
+
+func TestCollectFailureBundleRedactsTypedAndJoinedKeyInputs(t *testing.T) {
+	t.Parallel()
+
+	const extraSecret = "XYZ99"
+	tmp := t.TempDir()
+	cfg := driver.Config{
+		StateRoot:    filepath.Join(tmp, "state"),
+		EvidenceRoot: filepath.Join(tmp, "evid"),
+		JenkinsURL:   "http://127.0.0.1:18080",
+	}
+	fake := newFakeDriverSession(cfg, "col-key-01")
+
+	rec := driver.NewMemoryRecorder(20)
+	rec.Record(driver.RecordedEvent{Kind: driver.EventAction, Name: "type", Input: "arbitrary-private-text", Sensitive: true, Outcome: driver.OutcomeOK})
+	rec.Record(driver.RecordedEvent{Kind: driver.EventAction, Name: "keys", Input: "X Y Z 9 9 Enter", Outcome: driver.OutcomeOK})
+	rec.Record(driver.RecordedEvent{Kind: driver.EventAction, Name: "keys", Input: "j k Enter", Outcome: driver.OutcomeOK})
+	rec.Record(driver.RecordedEvent{Kind: driver.EventAssert, Name: "assert", Outcome: driver.OutcomeFailed, Error: "assertion failed"})
+
+	bundleDir := filepath.Join(fake.EvidenceDir(), BundleDirName)
+	if _, err := CollectFailureBundle(context.Background(), BundleCollectRequest{
+		BundleDir:     bundleDir,
+		Scenario:      Scenario{ID: "col-key", Suite: "smoke", SeedProfile: SeedProfileSmoke},
+		ScenarioRunID: "col-key-01",
+		OriginalError: errors.New("assertion failed"),
+		Recorder:      rec,
+		ExtraSecrets:  []string{extraSecret},
+	}); err != nil {
+		t.Fatalf("CollectFailureBundle failed: %v", err)
+	}
+
+	evData, err := os.ReadFile(filepath.Join(bundleDir, bundleEventsFile))
+	if err != nil {
+		t.Fatalf("read events.json: %v", err)
+	}
+	evStr := string(evData)
+	if strings.Contains(evStr, "arbitrary-private-text") {
+		t.Errorf("sensitive type input leaked into events.json:\n%s", evStr)
+	}
+	if !strings.Contains(evStr, "[REDACTED_INPUT]") {
+		t.Errorf("expected [REDACTED_INPUT] in events.json:\n%s", evStr)
+	}
+	if strings.Contains(evStr, "X Y Z 9 9") {
+		t.Errorf("joined SendKeys secret leaked into events.json:\n%s", evStr)
+	}
+	if !strings.Contains(evStr, "j k Enter") {
+		t.Errorf("expected non-secret keys preserved in events.json:\n%s", evStr)
+	}
+}
+
+func TestCollectFailureBundleStepSelectionIgnoresPostFailureAndRecoveredFailures(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	cfg := driver.Config{
+		StateRoot:    filepath.Join(tmp, "state"),
+		EvidenceRoot: filepath.Join(tmp, "evid"),
+		JenkinsURL:   "http://127.0.0.1:18080",
+	}
+	fake := newFakeDriverSession(cfg, "col-step-01")
+
+	rec := driver.NewMemoryRecorder(20)
+	rec.Record(driver.RecordedEvent{Kind: driver.EventPrecondition, Name: "verify_baseline", Outcome: driver.OutcomeOK})
+	rec.Record(driver.RecordedEvent{Kind: driver.EventWait, Name: "wait_absent", Expected: "absent /spinner/", Actual: "pattern still visible", Outcome: driver.OutcomeTimeout, Error: "timed out"})
+	rec.Record(driver.RecordedEvent{Kind: driver.EventJenkins, Name: "jenkins", Target: "/job/optional", Outcome: driver.OutcomeFailed, Error: "HTTP 404"})
+	rec.Record(driver.RecordedEvent{Kind: driver.EventAction, Name: "keys", Input: "Enter", Outcome: driver.OutcomeOK})
+	rec.Record(driver.RecordedEvent{Kind: driver.EventAssert, Name: "assert", Expected: "Build #99 SUCCESS", Actual: "FAILURE", Outcome: driver.OutcomeFailed, Error: "assertion failed"})
+	cutoff := rec.LastSeq()
+	// Post-failure teardown diagnostics must be excluded from last_passing_step.
+	rec.Record(driver.RecordedEvent{Kind: driver.EventSnap, Name: "snap", Target: "after", Outcome: driver.OutcomeOK})
+	rec.Record(driver.RecordedEvent{Kind: driver.EventPrecondition, Name: "doctor", Target: "after", Outcome: driver.OutcomeOK})
+
+	bundleDir := filepath.Join(fake.EvidenceDir(), BundleDirName)
+	manifest, err := CollectFailureBundle(context.Background(), BundleCollectRequest{
+		BundleDir:        bundleDir,
+		Scenario:         Scenario{ID: "col-step", Suite: "smoke", SeedProfile: SeedProfileSmoke},
+		ScenarioRunID:    "col-step-01",
+		OriginalError:    errors.New("assertion failed"),
+		Recorder:         rec,
+		FailureCutoffSeq: cutoff,
+	})
+	if err != nil {
+		t.Fatalf("CollectFailureBundle failed: %v", err)
+	}
+
+	if manifest.LastPassingStep == nil || manifest.LastPassingStep.Name != "keys" {
+		t.Fatalf("LastPassingStep=%+v, want keys (ignoring post-failure snap/doctor)", manifest.LastPassingStep)
+	}
+	if manifest.FailedStep == nil || manifest.FailedStep.Name != "assert" {
+		t.Fatalf("FailedStep=%+v, want assert (ignoring earlier tolerated timeout/404)", manifest.FailedStep)
+	}
+	if manifest.Expected != "Build #99 SUCCESS" || manifest.Actual != "FAILURE" {
+		t.Fatalf("expected/actual = %q / %q, want %q / %q", manifest.Expected, manifest.Actual, "Build #99 SUCCESS", "FAILURE")
+	}
+}
+
+func TestCollectFailureBundlePopulatesInvocationAndEnvironment(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	cfg := driver.Config{
+		StateRoot:    filepath.Join(tmp, "state"),
+		EvidenceRoot: filepath.Join(tmp, "evid"),
+		JenkinsURL:   "http://127.0.0.1:18080",
+	}
+	fake := newFakeDriverSession(cfg, "col-inv-01")
+	bundleDir := filepath.Join(fake.EvidenceDir(), BundleDirName)
+
+	manifest, err := CollectFailureBundle(context.Background(), BundleCollectRequest{
+		BundleDir:     bundleDir,
+		Scenario:      Scenario{ID: "col-inv", Suite: "smoke", SeedProfile: SeedProfileSmoke},
+		SuiteRunID:    "e2e-inv-suite",
+		ScenarioRunID: "col-inv-01",
+		Index:         2,
+		CommandArgs:   []string{"-suite", "smoke", "-fail-fast"},
+		FailFast:      true,
+		Env: EnvInfo{
+			InstanceID:     "e2e-inv-suite",
+			JenkinsURL:     "http://127.0.0.1:18080",
+			JenkinsVersion: "2.541.2",
+			Image:          formatProvenanceImage("docker-jenkins-lts:latest", "sha256:abc123"),
+			FixtureVersion: formatFixtureVersion("sha256:deadbeef", "1702ab4", true),
+			SeedProfile:    SeedProfileSmoke,
+		},
+		OriginalError: errors.New("boom"),
+	})
+	if err != nil {
+		t.Fatalf("CollectFailureBundle failed: %v", err)
+	}
+
+	if !manifest.Invocation.FailFast {
+		t.Error("expected Invocation.FailFast=true")
+	}
+	if strings.Join(manifest.Invocation.CommandArgs, " ") != "-suite smoke -fail-fast" {
+		t.Errorf("Invocation.CommandArgs=%v, want [-suite smoke -fail-fast]", manifest.Invocation.CommandArgs)
+	}
+	if manifest.Environment.Image != "docker-jenkins-lts:latest (sha256:abc123)" {
+		t.Errorf("Environment.Image=%q", manifest.Environment.Image)
+	}
+	if manifest.Environment.FixtureVersion != "1702ab4-dirty sha256:deadbeef" {
+		t.Errorf("Environment.FixtureVersion=%q", manifest.Environment.FixtureVersion)
+	}
+	summaryBytes, err := os.ReadFile(filepath.Join(bundleDir, bundleSummaryFile))
+	if err != nil {
+		t.Fatalf("read summary.md: %v", err)
+	}
+	summary := string(summaryBytes)
+	for _, want := range []string{"-suite smoke -fail-fast", "docker-jenkins-lts:latest (sha256:abc123)", "1702ab4-dirty sha256:deadbeef"} {
+		if !strings.Contains(summary, want) {
+			t.Errorf("summary.md missing %q:\n%s", want, summary)
+		}
+	}
+}

@@ -44,13 +44,14 @@ type BundleCollectRequest struct {
 	StartedAt       time.Time
 	FailedAt        time.Time
 	OriginalError   error
-	Session         DriverSession
-	Recorder        *driver.MemoryRecorder
-	DoctorReport    *driver.DoctorReport
-	DoctorErr       error
-	Limits          BundleSizeLimits
-	JenkinsJobPaths []string
-	ExtraSecrets    []string
+	Session          DriverSession
+	Recorder         *driver.MemoryRecorder
+	FailureCutoffSeq int
+	DoctorReport     *driver.DoctorReport
+	DoctorErr        error
+	Limits           BundleSizeLimits
+	JenkinsJobPaths  []string
+	ExtraSecrets     []string
 }
 
 // frameCellSummary is a bounded, JSON-friendly snapshot of a parsed ANSI frame.
@@ -208,10 +209,11 @@ func CollectFailureBundle(ctx context.Context, req BundleCollectRequest) (Failur
 			JenkinsURL:     req.Env.JenkinsURL,
 			JenkinsVersion: req.Env.JenkinsVersion,
 			SeedProfile:    req.Env.SeedProfile,
+			FixtureVersion: req.Env.FixtureVersion,
 			InstanceID:     req.Env.InstanceID,
 			ContainerName:  req.Env.ContainerName,
 			VolumeName:     req.Env.VolumeName,
-			Image:          req.EnvImage,
+			Image:          firstNonEmpty(req.EnvImage, req.Env.Image),
 			OS:             runtime.GOOS,
 			Arch:           runtime.GOARCH,
 		},
@@ -242,7 +244,12 @@ func CollectFailureBundle(ctx context.Context, req BundleCollectRequest) (Failur
 		events = req.Recorder.Events()
 		sanEvents := make([]driver.RecordedEvent, len(events))
 		for i, ev := range events {
-			ev.Input, _ = san.SanitizeTypedInput(ev.Input, ev.Sensitive)
+			if ev.Name == "keys" {
+				ev.Input, _ = san.SanitizeKeySequence(ev.Input, ev.Sensitive)
+			} else {
+				ev.Input, _ = san.SanitizeTypedInput(ev.Input, ev.Sensitive)
+			}
+			ev.Name, _ = san.SanitizeText(ev.Name)
 			ev.Target, _ = san.SanitizeText(ev.Target)
 			ev.Expected, _ = san.SanitizeText(ev.Expected)
 			ev.Actual, _ = san.SanitizeText(ev.Actual)
@@ -250,10 +257,11 @@ func CollectFailureBundle(ctx context.Context, req BundleCollectRequest) (Failur
 			sanEvents[i] = ev
 		}
 		if err := writer.writeJSON(bundleEventsFile, "replay", "Ordered timestamped replay events", sanEvents); err != nil {
-			manifest.CollectionErrors = append(manifest.CollectionErrors, fmt.Sprintf("events: %v", err))
+			manifest.CollectionErrors = append(manifest.CollectionErrors, "events: "+sanitizeErrShort(san, err))
 		}
-		if last := req.Recorder.LastPassing(); last != nil {
-			detail, _ := san.SanitizeText(firstNonEmpty(last.Expected, last.Target, last.Input))
+		last, fail := selectBundleSteps(sanEvents, req.FailureCutoffSeq)
+		if last != nil {
+			detail := firstNonEmpty(last.Expected, last.Target, last.Input)
 			manifest.LastPassingStep = &BundleStepRef{
 				Seq:    last.Seq,
 				Kind:   string(last.Kind),
@@ -262,21 +270,18 @@ func CollectFailureBundle(ctx context.Context, req BundleCollectRequest) (Failur
 				Detail: detail,
 			}
 		}
-		if fail := req.Recorder.FirstFailed(); fail != nil {
-			exp, _ := san.SanitizeText(fail.Expected)
-			act, _ := san.SanitizeText(fail.Actual)
-			detail, _ := san.SanitizeText(fail.Error)
+		if fail != nil {
 			manifest.FailedStep = &BundleStepRef{
 				Seq:      fail.Seq,
 				Kind:     string(fail.Kind),
 				Name:     fail.Name,
 				At:       fail.Timestamp,
-				Detail:   detail,
-				Expected: exp,
-				Actual:   act,
+				Detail:   fail.Error,
+				Expected: fail.Expected,
+				Actual:   fail.Actual,
 			}
-			manifest.Expected = exp
-			manifest.Actual = act
+			manifest.Expected = fail.Expected
+			manifest.Actual = fail.Actual
 		}
 	} else {
 		manifest.Omissions = append(manifest.Omissions, BundleOmission{
@@ -300,13 +305,13 @@ func CollectFailureBundle(ctx context.Context, req BundleCollectRequest) (Failur
 		var err error
 		failPlain, err = req.Session.Screen(colCtx)
 		if err != nil {
-			manifest.CollectionErrors = append(manifest.CollectionErrors, fmt.Sprintf("failure screen: %v", err))
+			manifest.CollectionErrors = append(manifest.CollectionErrors, "failure screen: "+sanitizeErrShort(san, err))
 		} else {
 			_ = writer.writeText("screens/failure.txt", "screen", "Failure screen captured before teardown", failPlain)
 		}
 		failANSI, err = req.Session.ScreenANSI(colCtx)
 		if err != nil {
-			manifest.CollectionErrors = append(manifest.CollectionErrors, fmt.Sprintf("failure ANSI screen: %v", err))
+			manifest.CollectionErrors = append(manifest.CollectionErrors, "failure ANSI screen: "+sanitizeErrShort(san, err))
 		} else {
 			_ = writer.writeANSI("screens/failure.ansi", "screen", "Failure ANSI screen captured before teardown", failANSI)
 			cellSummary := buildFrameCellSummary(failANSI, limits.MaxCellRows, san)
@@ -352,7 +357,7 @@ func CollectFailureBundle(ctx context.Context, req BundleCollectRequest) (Failur
 				}
 				raw, readErr := os.ReadFile(filepath.Join(logsDir, name))
 				if readErr != nil {
-					manifest.CollectionErrors = append(manifest.CollectionErrors, fmt.Sprintf("read log %s: %v", name, readErr))
+					manifest.CollectionErrors = append(manifest.CollectionErrors, fmt.Sprintf("read log %s: %s", san.SanitizeFilename(name), sanitizeErrShort(san, readErr)))
 					continue
 				}
 				tail := tailLines(string(raw), limits.MaxLogLines)
@@ -409,10 +414,116 @@ func CollectFailureBundle(ctx context.Context, req BundleCollectRequest) (Failur
 	manifest.Timing.BundleFinishedAt = finishedAt.Format(time.RFC3339Nano)
 	manifest.Timing.CollectionMS = max(0, finishedAt.Sub(colStart).Milliseconds())
 
-	if err := WriteFailureBundle(req.BundleDir, manifest); err != nil {
+	if err := writeFailureBundle(req.BundleDir, manifest, san); err != nil {
 		return manifest, err
 	}
-	return manifest, nil
+	return sanitizeManifest(san, manifest), nil
+}
+
+// selectBundleSteps chooses the last passing step and the failing step from
+// events recorded up to cutoffSeq (when positive). Walking backward ensures
+// recovered earlier failures (e.g. a retried wait or tolerated 404 probe) do
+// not mask the failure that actually failed the scenario, and cutoffSeq
+// excludes post-failure "after" snap/doctor events.
+func selectBundleSteps(events []driver.RecordedEvent, cutoffSeq int) (lastPassing, failed *driver.RecordedEvent) {
+	for i := len(events) - 1; i >= 0; i-- {
+		ev := events[i]
+		if cutoffSeq > 0 && ev.Seq > cutoffSeq {
+			continue
+		}
+		if lastPassing == nil && ev.Outcome == driver.OutcomeOK {
+			copyEv := ev
+			lastPassing = &copyEv
+		}
+		if failed == nil && ev.Outcome != driver.OutcomeOK && ev.Outcome != driver.OutcomeSkipped {
+			copyEv := ev
+			failed = &copyEv
+		}
+		if lastPassing != nil && failed != nil {
+			break
+		}
+	}
+	return lastPassing, failed
+}
+
+func sanitizeManifest(san *Sanitizer, m FailureBundleManifest) FailureBundleManifest {
+	m.BundleID, _ = san.SanitizeText(m.BundleID)
+	m.Status, _ = san.SanitizeText(m.Status)
+
+	m.Classification.Confidence, _ = san.SanitizeText(m.Classification.Confidence)
+	m.Classification.Summary, _ = san.SanitizeText(m.Classification.Summary)
+	m.Classification.Signals = sanitizeSlice(san, m.Classification.Signals)
+
+	m.Scenario.ID, _ = san.SanitizeText(m.Scenario.ID)
+	m.Scenario.RecipeID, _ = san.SanitizeText(m.Scenario.RecipeID)
+	m.Scenario.Suite, _ = san.SanitizeText(m.Scenario.Suite)
+	m.Scenario.Description, _ = san.SanitizeText(m.Scenario.Description)
+
+	m.Revision.GitCommit, _ = san.SanitizeText(m.Revision.GitCommit)
+	m.Revision.GitDescribe, _ = san.SanitizeText(m.Revision.GitDescribe)
+	m.Revision.GoVersion, _ = san.SanitizeText(m.Revision.GoVersion)
+	m.Revision.BinaryName, _ = san.SanitizeText(m.Revision.BinaryName)
+	m.Revision.BinarySHA, _ = san.SanitizeText(m.Revision.BinarySHA)
+
+	m.Invocation.SuiteRunID, _ = san.SanitizeText(m.Invocation.SuiteRunID)
+	m.Invocation.ScenarioRunID, _ = san.SanitizeText(m.Invocation.ScenarioRunID)
+	m.Invocation.CommandArgs = sanitizeSlice(san, m.Invocation.CommandArgs)
+
+	m.Environment.JenkinsURL, _ = san.SanitizeText(m.Environment.JenkinsURL)
+	m.Environment.JenkinsVersion, _ = san.SanitizeText(m.Environment.JenkinsVersion)
+	m.Environment.FixtureVersion, _ = san.SanitizeText(m.Environment.FixtureVersion)
+	m.Environment.InstanceID, _ = san.SanitizeText(m.Environment.InstanceID)
+	m.Environment.ContainerName, _ = san.SanitizeText(m.Environment.ContainerName)
+	m.Environment.VolumeName, _ = san.SanitizeText(m.Environment.VolumeName)
+	m.Environment.Image, _ = san.SanitizeText(m.Environment.Image)
+	m.Environment.OS, _ = san.SanitizeText(m.Environment.OS)
+	m.Environment.Arch, _ = san.SanitizeText(m.Environment.Arch)
+
+	m.Terminal.Term, _ = san.SanitizeText(m.Terminal.Term)
+	m.Terminal.ColorTerm, _ = san.SanitizeText(m.Terminal.ColorTerm)
+
+	if m.LastPassingStep != nil {
+		cp := *m.LastPassingStep
+		cp.Kind, _ = san.SanitizeText(cp.Kind)
+		cp.Name, _ = san.SanitizeText(cp.Name)
+		cp.Detail, _ = san.SanitizeText(cp.Detail)
+		cp.Expected, _ = san.SanitizeText(cp.Expected)
+		cp.Actual, _ = san.SanitizeText(cp.Actual)
+		m.LastPassingStep = &cp
+	}
+	if m.FailedStep != nil {
+		cp := *m.FailedStep
+		cp.Kind, _ = san.SanitizeText(cp.Kind)
+		cp.Name, _ = san.SanitizeText(cp.Name)
+		cp.Detail, _ = san.SanitizeText(cp.Detail)
+		cp.Expected, _ = san.SanitizeText(cp.Expected)
+		cp.Actual, _ = san.SanitizeText(cp.Actual)
+		m.FailedStep = &cp
+	}
+
+	m.Expected, _ = san.SanitizeText(m.Expected)
+	m.Actual, _ = san.SanitizeText(m.Actual)
+	m.OriginalError, _ = san.SanitizeText(m.OriginalError)
+	m.CollectionErrors = sanitizeSlice(san, m.CollectionErrors)
+
+	if len(m.Omissions) > 0 {
+		om := make([]BundleOmission, len(m.Omissions))
+		for i, o := range m.Omissions {
+			om[i].Item, _ = san.SanitizeText(o.Item)
+			om[i].Reason, _ = san.SanitizeText(o.Reason)
+		}
+		m.Omissions = om
+	}
+	if len(m.Artifacts) > 0 {
+		arts := make([]BundleArtifact, len(m.Artifacts))
+		for i, a := range m.Artifacts {
+			arts[i] = a
+			arts[i].Category, _ = san.SanitizeText(a.Category)
+			arts[i].Description, _ = san.SanitizeText(a.Description)
+		}
+		m.Artifacts = arts
+	}
+	return m
 }
 
 type bundleWriter struct {

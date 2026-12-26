@@ -90,6 +90,7 @@ type BundleEnvironmentInfo struct {
 	JenkinsURL     string      `json:"jenkins_url,omitempty"`
 	JenkinsVersion string      `json:"jenkins_version,omitempty"`
 	SeedProfile    SeedProfile `json:"seed_profile,omitempty"`
+	FixtureVersion string      `json:"fixture_version,omitempty"`
 	InstanceID     string      `json:"instance_id,omitempty"`
 	ContainerName  string      `json:"container_name,omitempty"`
 	VolumeName     string      `json:"volume_name,omitempty"`
@@ -251,6 +252,10 @@ func validateArtifactRelPath(rel string) error {
 // WriteFailureBundle validates m and writes manifest.json and summary.md into
 // bundleDir with owner-only permissions.
 func WriteFailureBundle(bundleDir string, m FailureBundleManifest) error {
+	return writeFailureBundle(bundleDir, m, nil)
+}
+
+func writeFailureBundle(bundleDir string, m FailureBundleManifest, san *Sanitizer) error {
 	if m.SchemaVersion == "" {
 		m.SchemaVersion = BundleSchemaVersion
 	}
@@ -267,6 +272,9 @@ func WriteFailureBundle(bundleDir string, m FailureBundleManifest) error {
 			Summary:    "failure could not be classified from observable signals",
 		}
 	}
+	if san != nil {
+		m = sanitizeManifest(san, m)
+	}
 	if err := m.Validate(); err != nil {
 		return err
 	}
@@ -274,20 +282,68 @@ func WriteFailureBundle(bundleDir string, m FailureBundleManifest) error {
 		return fmt.Errorf("creating failure bundle dir: %w", err)
 	}
 
+	summary := RenderFailureSummary(m)
+	writeSummary := true
+	if san != nil && san.IsUnsafe([]byte(summary)) {
+		writeSummary = false
+		m.Omissions = append(m.Omissions, BundleOmission{
+			Item:   bundleSummaryFile,
+			Reason: "unsafe output detected after sanitization; omitted",
+		})
+	}
+
 	manifestBytes, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshaling failure bundle manifest: %w", err)
 	}
 	manifestBytes = append(manifestBytes, '\n')
+	if san != nil && san.IsUnsafe(manifestBytes) {
+		m = minimalSafeManifest(m)
+		manifestBytes, err = json.MarshalIndent(m, "", "  ")
+		if err != nil {
+			return fmt.Errorf("marshaling redacted failure bundle manifest: %w", err)
+		}
+		manifestBytes = append(manifestBytes, '\n')
+		if san.IsUnsafe(manifestBytes) {
+			return errors.New("refusing to write unsafe failure bundle manifest")
+		}
+		writeSummary = false
+	}
 	if err := os.WriteFile(filepath.Join(bundleDir, bundleManifestFile), manifestBytes, bundleFileMode); err != nil {
 		return fmt.Errorf("writing %s: %w", bundleManifestFile, err)
 	}
 
-	summary := RenderFailureSummary(m)
-	if err := os.WriteFile(filepath.Join(bundleDir, bundleSummaryFile), []byte(summary), bundleFileMode); err != nil {
-		return fmt.Errorf("writing %s: %w", bundleSummaryFile, err)
+	if writeSummary {
+		if err := os.WriteFile(filepath.Join(bundleDir, bundleSummaryFile), []byte(summary), bundleFileMode); err != nil {
+			return fmt.Errorf("writing %s: %w", bundleSummaryFile, err)
+		}
 	}
 	return nil
+}
+
+func minimalSafeManifest(m FailureBundleManifest) FailureBundleManifest {
+	return FailureBundleManifest{
+		SchemaVersion: m.SchemaVersion,
+		BundleID:      m.BundleID,
+		CreatedAt:     m.CreatedAt,
+		Status:        m.Status,
+		Classification: FailureClassification{
+			Category:   m.Classification.Category,
+			Confidence: m.Classification.Confidence,
+			Summary:    "[REDACTED: unsafe output detected]",
+		},
+		Scenario: BundleScenarioInfo{
+			ID:          m.Scenario.ID,
+			Suite:       m.Scenario.Suite,
+			SeedProfile: m.Scenario.SeedProfile,
+		},
+		Timing:        m.Timing,
+		OriginalError: "[REDACTED: unsafe output detected]",
+		Omissions: append(m.Omissions, BundleOmission{
+			Item:   bundleManifestFile,
+			Reason: "unsafe output detected after sanitization; free-text fields redacted",
+		}),
+	}
 }
 
 // ReadFailureManifest loads and validates a failure bundle manifest.json file.
@@ -347,6 +403,9 @@ func RenderFailureSummary(m FailureBundleManifest) string {
 	fmt.Fprintf(&b, "- **Jenkins:** `%s` (version: `%s`)\n", orDash(m.Environment.JenkinsURL), orDash(m.Environment.JenkinsVersion))
 	if m.Environment.Image != "" {
 		fmt.Fprintf(&b, "- **Jenkins image:** `%s`\n", m.Environment.Image)
+	}
+	if m.Environment.FixtureVersion != "" {
+		fmt.Fprintf(&b, "- **Fixture version:** `%s`\n", m.Environment.FixtureVersion)
 	}
 	if m.Environment.ContainerName != "" {
 		fmt.Fprintf(&b, "- **Container:** `%s` (volume: `%s`)\n", m.Environment.ContainerName, orDash(m.Environment.VolumeName))

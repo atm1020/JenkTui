@@ -38,7 +38,7 @@ original failure.
 - `scenario`: `id`, `recipe_id`, `suite`, `description`, `seed_profile`
 - `revision`: `git_commit`, `git_describe`, `go_version`, `binary_name`, `binary_sha256`
 - `invocation`: `suite_run_id`, `scenario_run_id`, `index`, `command_args`, `fail_fast`, `timeout_ms`, `poll_interval_ms`
-- `environment`: `jenkins_url`, `jenkins_version`, `seed_profile`, `instance_id`, `container_name`, `volume_name`, `image`, `os`, `arch`
+- `environment`: `jenkins_url`, `jenkins_version`, `seed_profile`, `fixture_version`, `instance_id`, `container_name`, `volume_name`, `image`, `os`, `arch`
 - `terminal`: `cols`, `rows`, `term`, `colorterm`, `second_server`, `has_editor`
 - `timing`: `started_at`, `failed_at`, `bundle_started_at`, `bundle_finished_at`, `duration_ms`, `collection_ms`
 - `last_passing_step` / `failed_step` (`seq`, `kind`, `name`, `at`, `detail`, `expected`, `actual`)
@@ -57,10 +57,10 @@ Before any artifact is written:
 
 1. Known secrets and credential patterns (`Authorization`, `Cookie`/`JSESSIONID`, JSON secret fields, key/value secrets) are redacted with `[REDACTED]`.
 2. ANSI output strips OSC/DCS/APC and non-SGR CSI sequences (including OSC 52 clipboard and OSC 8 hyperlinks) while keeping safe SGR colors. Secrets split across SGR boundaries are detected and redacted.
-3. Typed input marked sensitive is replaced with `[REDACTED_INPUT]`.
+3. `Session.Type` marks all literal typed input as sensitive by default, so it is exported as `[REDACTED_INPUT]`. `Session.SendKeys` keeps non-secret key names visible for debugging, while `Session.SendKeysSensitive` marks input sensitive (`[REDACTED_INPUT]`), and space-separated `SendKeys` sequences whose joined form matches a known secret (the per-run Jenkins token or `ExtraSecrets`) or credential pattern are redacted to `[REDACTED]`.
 4. Structured JSON recursively redacts values under sensitive key names.
 5. Filenames reject path traversal, separators, null bytes, and reserved credential names (`server.json`, `runs.db`).
-6. A final `IsUnsafe` check runs before and after truncation. Any surviving secret or unredacted `"api_token"` causes the artifact to be **omitted** with an entry in `omissions`.
+6. A final `IsUnsafe` check runs on exported artifacts, `manifest.json`, and `summary.md` (before and after truncation). Any surviving secret or unredacted `"api_token"` causes the artifact or summary to be **omitted** with an entry in `omissions` (and unsafe manifest free-text fields to be redacted).
 
 ## Size Bounds (Defaults)
 

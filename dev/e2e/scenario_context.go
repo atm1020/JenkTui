@@ -105,6 +105,8 @@ type ScenarioContext struct {
 	envOpts        EnvStartOptions
 	envBackend     EnvironmentBackend
 	sessionFactory SessionFactory
+	commandArgs    []string
+	failFast       bool
 	stdout         io.Writer
 	stderr         io.Writer
 
@@ -284,7 +286,7 @@ func (sc *ScenarioContext) Start(ctx context.Context, opts ...StartOption) (driv
 		sc.ensureRecorder().Record(driver.RecordedEvent{
 			Kind:       driver.EventLifecycle,
 			Name:       "up",
-			Outcome:    eventOutcomeFromErr(err),
+			Outcome:    driver.OutcomeForError(err),
 			Error:      err.Error(),
 			DurationMS: time.Since(start).Milliseconds(),
 		})
@@ -414,7 +416,7 @@ func (sc *ScenarioContext) WaitUntilAbsent(ctx context.Context, pattern *regexp.
 				Kind:       driver.EventWait,
 				Name:       "wait_absent",
 				Expected:   "absent /" + pattern.String() + "/",
-				Outcome:    eventOutcomeFromErr(err),
+				Outcome:    driver.OutcomeForError(err),
 				Error:      err.Error(),
 				DurationMS: time.Since(start).Milliseconds(),
 			})
@@ -461,21 +463,6 @@ func (sc *ScenarioContext) WaitUntilAbsent(ctx context.Context, pattern *regexp.
 	}
 }
 
-func eventOutcomeFromErr(err error) driver.EventOutcome {
-	switch {
-	case err == nil:
-		return driver.OutcomeOK
-	case errors.Is(err, driver.ErrPaneDead):
-		return driver.OutcomeDead
-	case errors.Is(err, driver.ErrTimeout):
-		return driver.OutcomeTimeout
-	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		return driver.OutcomeCanceled
-	default:
-		return driver.OutcomeFailed
-	}
-}
-
 func newIsolatedScenarioExecutor(factory SessionFactory) ScenarioExecutor {
 	if factory == nil {
 		factory = defaultSessionFactory
@@ -500,6 +487,8 @@ func newIsolatedScenarioExecutor(factory SessionFactory) ScenarioExecutor {
 			envOpts:        req.EnvStartOptions,
 			envBackend:     req.EnvBackend,
 			sessionFactory: factory,
+			commandArgs:    slices.Clone(req.CommandArgs),
+			failFast:       req.FailFast,
 			stdout:         req.Stdout,
 			stderr:         req.Stderr,
 		}
@@ -529,6 +518,14 @@ func executeScenarioWithLifecycle(ctx context.Context, sc *ScenarioContext) (ret
 		teardownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
 
+		// Record the event sequence cutoff right when the scenario itself
+		// fails (or panics) so post-failure "after" snap/doctor events do not
+		// pollute last_passing_step or failed_step.
+		var failureCutoffSeq int
+		if retErr != nil && sc.recorder != nil {
+			failureCutoffSeq = sc.recorder.LastSeq()
+		}
+
 		// Capture post-drive screen and health BEFORE running scenario cleanups
 		// that may mutate the screen or Jenkins state, even when the scenario
 		// body failed, appending any diagnostics after retErr so the original
@@ -556,6 +553,10 @@ func executeScenarioWithLifecycle(ctx context.Context, sc *ScenarioContext) (ret
 			if evidDir := sc.EvidenceDir(); evidDir != "" {
 				realHome, _ := os.UserHomeDir()
 				bundleDir := filepath.Join(evidDir, BundleDirName)
+				var extraSecrets []string
+				if sc.lastCfg.Token != "" && sc.lastCfg.Token != sc.Env.Token {
+					extraSecrets = append(extraSecrets, sc.lastCfg.Token)
+				}
 				if _, colErr := CollectFailureBundle(teardownCtx, BundleCollectRequest{
 					BundleDir:     bundleDir,
 					Scenario:      sc.Scenario,
@@ -563,6 +564,7 @@ func executeScenarioWithLifecycle(ctx context.Context, sc *ScenarioContext) (ret
 					ScenarioRunID: sc.runID,
 					Index:         sc.Index,
 					Env:           sc.Env,
+					EnvImage:      sc.Env.Image,
 					BinaryPath:    sc.BinaryPath,
 					RepoRoot:      sc.RepoRoot,
 					RealHome:      realHome,
@@ -574,16 +576,19 @@ func executeScenarioWithLifecycle(ctx context.Context, sc *ScenarioContext) (ret
 						SecondServer: sc.lastCfg.SecondServer,
 						HasEditor:    sc.lastCfg.Editor != "",
 					},
-					FailFast:      false,
-					Timeout:       sc.envOpts.Timeout,
-					PollInterval:  sc.envOpts.PollInterval,
-					StartedAt:     sc.startedAt,
-					FailedAt:      time.Now().UTC(),
-					OriginalError: retErr,
-					Session:       sc.session,
-					Recorder:      sc.recorder,
-					DoctorReport:  afterDoc,
-					DoctorErr:     afterDocErr,
+					CommandArgs:      sc.commandArgs,
+					FailFast:         sc.failFast,
+					Timeout:          sc.envOpts.Timeout,
+					PollInterval:     sc.envOpts.PollInterval,
+					StartedAt:        sc.startedAt,
+					FailedAt:         time.Now().UTC(),
+					OriginalError:    retErr,
+					Session:          sc.session,
+					Recorder:         sc.recorder,
+					FailureCutoffSeq: failureCutoffSeq,
+					DoctorReport:     afterDoc,
+					DoctorErr:        afterDocErr,
+					ExtraSecrets:     extraSecrets,
 				}); colErr != nil {
 					retErr = errors.Join(retErr, fmt.Errorf("collecting failure bundle: %w", colErr))
 				}

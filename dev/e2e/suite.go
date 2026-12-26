@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/atm1020/jenktui/dev/driver"
@@ -42,6 +43,8 @@ type ScenarioExecRequest struct {
 	SuiteStateDir   string
 	SuiteEvidDir    string
 	RepoRoot        string
+	CommandArgs     []string
+	FailFast        bool
 	Stdout          io.Writer
 	Stderr          io.Writer
 }
@@ -57,6 +60,7 @@ type SuiteConfig struct {
 	Timeout      time.Duration
 	PollInterval time.Duration
 	FailFast     bool
+	CommandArgs  []string
 	Selection    Selection
 	Stdout       io.Writer
 	Stderr       io.Writer
@@ -308,6 +312,8 @@ func (r *SuiteRunner) Run(ctx context.Context) (report SuiteReport, retErr error
 			SuiteStateDir:   suiteStateDir,
 			SuiteEvidDir:    suiteEvidDir,
 			RepoRoot:        r.cfg.RepoRoot,
+			CommandArgs:     slices.Clone(r.cfg.CommandArgs),
+			FailFast:        r.cfg.FailFast,
 			Stdout:          out,
 			Stderr:          errOut,
 		})
