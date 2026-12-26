@@ -94,6 +94,11 @@ tasks:
     cmds:
       - go run ./dev/e2e {{.CLI_ARGS}}
 
+  validate:e2e:
+    desc: Validate scenario registrations, route baseline, fixtures and exceptions offline
+    cmds:
+      - go run ./dev/e2e -validate
+
   lint:e2e:
     desc: Check scenario boundaries without Docker or tmux
     cmds:
@@ -325,9 +330,10 @@ tasks:
       - go run golang.org/x/tools/go/analysis/passes/modernize/cmd/modernize@latest -fix -test ./...
 
   check:
-    desc: Run all checks (format, lint, test)
+    desc: Run all checks (format, lint, E2E registration, test)
     cmds:
       - task: fmt:check
+      - task: validate:e2e
       - task: lint
       - task: test
 
