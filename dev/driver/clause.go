@@ -217,38 +217,86 @@ func Evaluate(f *Frame, spec CheckSpec) CheckResult {
 }
 
 func evaluateRegionGone(f *Frame, spec RegionSpec) CheckResult {
-	boxes, _ := LocateBoxes(f)
+	boxes, malformed := LocateBoxes(f)
+	hasTitleFilter := spec.Title != "" || spec.TitlePattern != nil
+
 	var stillOpen []FramedBox
 	for _, b := range boxes {
-		if spec.Kind == RegionDialog && !b.IsDialog {
+		if hasTitleFilter {
+			// Any same-title box (occluded, covered, inactive, dialog, or pane)
+			// proves the target region is not gone.
+			if boxMatchesSpec(b, spec) {
+				stillOpen = append(stillOpen, b)
+			}
 			continue
 		}
-		if spec.Kind == RegionPane && !b.IsPane {
-			continue
-		}
-		if boxMatchesSpec(b, spec) {
-			stillOpen = append(stillOpen, b)
+		switch spec.Kind {
+		case RegionDialog:
+			if b.IsDialog || (len(b.OccludedBy) > 0 && !b.IsPane) {
+				stillOpen = append(stillOpen, b)
+			}
+		case RegionPane:
+			if b.IsPane {
+				stillOpen = append(stillOpen, b)
+			}
 		}
 	}
-	if len(stillOpen) == 0 {
+
+	var stillBroken []MalformedBorder
+	for _, mb := range malformed {
+		if hasTitleFilter {
+			if mb.Title != "" && titleMatchesSpec(mb.Title, spec) {
+				stillBroken = append(stillBroken, mb)
+			}
+			continue
+		}
+		stillBroken = append(stillBroken, mb)
+	}
+
+	if len(stillOpen) == 0 && len(stillBroken) == 0 {
 		return CheckResult{OK: true}
 	}
-	obs := make([]string, 0, len(stillOpen)+3)
+
+	obs := make([]string, 0, len(stillOpen)+len(stillBroken)+4)
+	var reasonParts []string
 	for _, b := range stillOpen {
-		obs = append(obs, fmt.Sprintf("still open: %q at %s", b.Title, b.Rect))
+		state := "box"
+		switch {
+		case len(b.OccludedBy) > 0:
+			state = "occluded box"
+		case b.IsDialog:
+			state = "open dialog"
+		case b.IsPane:
+			state = "open pane"
+		}
+		obs = append(obs, fmt.Sprintf("still present (%s): %q at %s", state, b.Title, b.Rect))
 	}
-	first := stillOpen[0]
-	obs = append(obs, observeRegionRows(f, ResolvedRegion{Spec: spec, Outer: first.Rect, Inner: first.Inner}, 4)...)
-	return CheckResult{
-		OK:        false,
-		HasRegion: true,
-		Region:    ResolvedRegion{Spec: spec, Outer: first.Rect, Inner: first.Inner, Title: first.Title, IsFramed: true},
+	if len(stillOpen) > 0 {
+		reasonParts = append(reasonParts, fmt.Sprintf("%d intact box(es) still present", len(stillOpen)))
+		first := stillOpen[0]
+		obs = append(obs, observeRegionRows(f, ResolvedRegion{Spec: spec, Outer: first.Rect, Inner: first.Inner}, 4)...)
+	}
+	for _, mb := range stillBroken {
+		obs = append(obs, fmt.Sprintf("malformed border for %q at row=%d col=%d: %s", mb.Title, mb.Row, mb.Col, mb.Reason))
+	}
+	if len(stillBroken) > 0 {
+		reasonParts = append(reasonParts, fmt.Sprintf("%d malformed/partial border(s) still present", len(stillBroken)))
+	}
+
+	res := CheckResult{
+		OK: false,
 		Failures: []ClauseFailure{{
 			Clause:   fmt.Sprintf("%s gone", spec),
-			Reason:   fmt.Sprintf("region still present (%d match(es))", len(stillOpen)),
+			Reason:   "region not proven gone: " + strings.Join(reasonParts, "; "),
 			Observed: obs,
 		}},
 	}
+	if len(stillOpen) > 0 {
+		first := stillOpen[0]
+		res.HasRegion = true
+		res.Region = ResolvedRegion{Spec: spec, Outer: first.Rect, Inner: first.Inner, Title: first.Title, IsFramed: true}
+	}
+	return res
 }
 
 // --- Present / Absent clauses ---

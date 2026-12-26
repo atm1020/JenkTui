@@ -217,7 +217,97 @@ func LocateBoxes(f *Frame) ([]FramedBox, []MalformedBorder) {
 	}
 
 	classifyBoxes(f, boxes)
+	malformed = append(malformed, scanPartialTopBorders(f, boxes, malformed)...)
 	return boxes, malformed
+}
+
+func scanPartialTopBorders(f *Frame, boxes []FramedBox, existing []MalformedBorder) []MalformedBorder {
+	// Detect half-drawn top borders whose top-left corner was covered by an
+	// overlay (e.g. "─ Favorites ────╮"), without matching ordinary body text.
+	var found []MalformedBorder
+	for y := range f.height {
+		row := f.rows[y]
+		for x2 := 3; x2 < f.width; x2++ {
+			c := row[x2]
+			if c.Continuation || (c.Text != "╮" && c.Text != "┐") {
+				continue
+			}
+			// Skip top-right corners already owned by an intact box.
+			owned := false
+			for i := range boxes {
+				if boxes[i].Rect.Y == y && boxes[i].Rect.Right()-1 == x2 {
+					owned = true
+					break
+				}
+			}
+			if owned {
+				continue
+			}
+			// Must have at least one ─ immediately left of the corner.
+			if row[x2-1].Continuation || row[x2-1].Text != "─" {
+				continue
+			}
+			// Scan left until a corner glyph, left edge, or non-border gap.
+			start := x2 - 1
+			hasLeftCorner := false
+			for start > 0 {
+				prev := row[start-1]
+				if prev.Continuation {
+					break
+				}
+				if prev.Text == "╭" || prev.Text == "┌" {
+					hasLeftCorner = true
+					break
+				}
+				if isCornerGlyph(prev.Text) || prev.Text == "│" {
+					break
+				}
+				start--
+			}
+			if hasLeftCorner {
+				// Already handled by tryParseBox from the top-left corner.
+				continue
+			}
+			// Require a ─ rule to the left of the title segment as well so plain
+			// text ending in "─╮" is never misclassified as a partial border.
+			firstDash := -1
+			for col := start; col < x2; col++ {
+				if !row[col].Continuation && row[col].Text == "─" {
+					firstDash = col
+					break
+				}
+			}
+			if firstDash < 0 || firstDash >= x2-2 {
+				continue
+			}
+			segs := scanBorderSegments(f, firstDash-1, y, x2)
+			if len(segs) == 0 {
+				continue
+			}
+			title := segs[0].text
+			// Must have at least one ─ after the title before ╮.
+			if segs[0].end >= (x2 - firstDash) {
+				continue
+			}
+			dup := false
+			for _, mb := range existing {
+				if mb.Row == y && mb.Title == title {
+					dup = true
+					break
+				}
+			}
+			if dup {
+				continue
+			}
+			found = append(found, MalformedBorder{
+				Row:    y,
+				Col:    firstDash,
+				Title:  title,
+				Reason: fmt.Sprintf("partial top border missing top-left corner before %s at row %d col %d", c.Text, y, x2),
+			})
+		}
+	}
+	return found
 }
 
 func tryParseBox(f *Frame, x, y int, bg borderGlyphs) (*FramedBox, *MalformedBorder) {
@@ -466,15 +556,33 @@ func parseBottomBorderMeta(f *Frame, x, y2, x2 int) string {
 }
 
 func extractBorderTitleHint(f *Frame, x, y, x2 int) string {
+	// Require the frame rule immediately after the top-left corner so stray
+	// corner glyphs in body text are never mistaken for malformed headers.
+	if x+1 >= f.width || f.rows[y][x+1].Continuation || f.rows[y][x+1].Text != "─" {
+		return ""
+	}
 	end := x2
 	if end < 0 {
 		end = min(f.width, x+60)
+		for col := x + 1; col < end; col++ {
+			c := f.rows[y][col]
+			if !c.Continuation && isCornerGlyph(c.Text) {
+				end = col
+				break
+			}
+		}
 	}
 	if end <= x+2 {
 		return ""
 	}
 	segs := scanBorderSegments(f, x, y, end)
 	if len(segs) == 0 {
+		return ""
+	}
+	// If only one segment exists and it sits flush-right next to ─╮, it is a
+	// right-side readout rather than a title.
+	innerW := end - x - 1
+	if x2 > 0 && len(segs) == 1 && segs[0].start > 1 && segs[0].end == innerW-1 {
 		return ""
 	}
 	return segs[0].text
@@ -675,14 +783,18 @@ func LocateRegion(f *Frame, spec RegionSpec) (ResolvedRegion, error) {
 	}
 }
 
-func boxMatchesSpec(b FramedBox, spec RegionSpec) bool {
+func titleMatchesSpec(title string, spec RegionSpec) bool {
 	if spec.TitlePattern != nil {
-		return spec.TitlePattern.MatchString(b.Title)
+		return spec.TitlePattern.MatchString(title)
 	}
 	if spec.Title == "" {
 		return true
 	}
-	return b.Title == spec.Title
+	return title == spec.Title
+}
+
+func boxMatchesSpec(b FramedBox, spec RegionSpec) bool {
+	return titleMatchesSpec(b.Title, spec)
 }
 
 func describeMissingBox(spec RegionSpec, candidates []FramedBox, malformed []MalformedBorder) string {

@@ -284,3 +284,122 @@ func TestEvaluateRegionGoneAndMultiClauseSingleFrame(t *testing.T) {
 		t.Fatalf("multi-clause evaluation = %+v, want 1 failure", rMulti)
 	}
 }
+
+func TestRegionGoneStrictProof(t *testing.T) {
+	t.Parallel()
+
+	bg := strings.Repeat(strings.Repeat(" ", 100)+"\n", 18) + makeFooterLine(100, " admin · Local │ Favorites   ? help ")
+	outerFav := makeBox("Favorites", "", 56, testAccentFG, []string{
+		"  > Search Favorites...",
+		strings.Repeat("─", 54),
+		"   ⚙  mobile-app",
+		"      DevTeam » Frontend",
+		"",
+		"",
+	})
+	nestedConfirm := makeBox("Confirm", "", 20, testAccentFG, []string{"  Delete? y/n"})
+	goneFav := CheckSpec{Region: DialogRegion("Favorites"), RegionGone: true}
+
+	t.Run("nested dialog fully inside target fails gone", func(t *testing.T) {
+		t.Parallel()
+		one := overlayAt(bg, outerFav, 22, 2)
+		nested := overlayAt(one, nestedConfirm, 30, 4)
+		res := Evaluate(ParseFrame(nested), goneFav)
+		if res.OK {
+			t.Fatal("RegionGone passed while Favorites was still open beneath nested Confirm dialog")
+		}
+		if len(res.Failures) == 0 || !strings.Contains(res.Failures[0].Reason+strings.Join(res.Failures[0].Observed, " "), "Favorites") {
+			t.Errorf("failure should name Favorites and location: %+v", res.Failures)
+		}
+	})
+
+	t.Run("nested dialog crossing target wall fails gone", func(t *testing.T) {
+		t.Parallel()
+		one := overlayAt(bg, outerFav, 22, 2)
+		crossing := overlayAt(one, nestedConfirm, 70, 4)
+		res := Evaluate(ParseFrame(crossing), goneFav)
+		if res.OK {
+			t.Fatal("RegionGone passed while Favorites wall was crossed by Confirm dialog")
+		}
+		if len(res.Failures) == 0 || !strings.Contains(strings.Join(res.Failures[0].Observed, " "), "row=2") {
+			t.Errorf("failure should name what was seen and where: %+v", res.Failures)
+		}
+	})
+
+	t.Run("broken border with target title fails gone", func(t *testing.T) {
+		t.Parallel()
+		lines := strings.Split(outerFav, "\n")
+		// Drop bottom border to simulate a half-drawn / broken dialog frame.
+		broken := overlayAt(bg, strings.Join(lines[:len(lines)-1], "\n"), 22, 2)
+		res := Evaluate(ParseFrame(broken), goneFav)
+		if res.OK {
+			t.Fatal("RegionGone passed on broken/half-drawn Favorites border")
+		}
+		if len(res.Failures) == 0 || !strings.Contains(res.Failures[0].Reason, "malformed") {
+			t.Errorf("expected malformed border reason, got %+v", res.Failures)
+		}
+	})
+
+	t.Run("pane with wall covered by overlay fails pane gone", func(t *testing.T) {
+		t.Parallel()
+		leftPane := makeBox("[1] builds", "2 runs", 40, testDimFG, []string{
+			" ▸ #557  mobile-app",
+			"   #556  mobile-app",
+			"", "", "", "", "", "", "", "",
+		})
+		rightPane := makeBox("[2] stages", "3 stages", 60, testDimFG, []string{
+			"  Build",
+			"  Test",
+			"", "", "", "", "", "", "", "",
+		})
+		lLines, rLines := strings.Split(leftPane, "\n"), strings.Split(rightPane, "\n")
+		pageLines := make([]string, 0, len(lLines)+2)
+		pageLines = append(pageLines, strings.Repeat(" ", 100))
+		for i := range lLines {
+			pageLines = append(pageLines, lLines[i]+rLines[i])
+		}
+		pageLines = append(pageLines, makeFooterLine(100, " admin │ mobile-app "))
+		withOverlay := overlayAt(strings.Join(pageLines, "\n"), outerFav, 22, 2)
+
+		res := Evaluate(ParseFrame(withOverlay), CheckSpec{Region: PaneRegion("[1] builds"), RegionGone: true})
+		if res.OK {
+			t.Fatal("RegionGone passed for [1] builds while its right wall was covered by Favorites overlay")
+		}
+		if len(res.Failures) == 0 || !strings.Contains(strings.Join(res.Failures[0].Observed, " "), "[1] builds") {
+			t.Errorf("failure should name [1] builds and location: %+v", res.Failures)
+		}
+
+		// Also cover [2] stages's top-left corner so only a partial right-anchored
+		// top border remains; gone must still fail.
+		overlayOnTop := overlayAt(strings.Join(pageLines, "\n"), outerFav, 22, 1)
+		resRight := Evaluate(ParseFrame(overlayOnTop), CheckSpec{Region: PaneRegion("[1] builds"), RegionGone: true})
+		if resRight.OK {
+			t.Fatal("RegionGone passed for [1] builds while overlay covered its top-right corner")
+		}
+	})
+
+	t.Run("title only in body text and footer passes gone", func(t *testing.T) {
+		t.Parallel()
+		palette := makeBox("Command Palette", "", 50, testAccentFG, []string{
+			"  > Type to filter commands",
+			strings.Repeat("─", 48),
+			makeSelectedLine(48, "  Favorites                                   f"),
+			"  My Runs                                     m",
+		})
+		bodyText := "  Press f to open Favorites\n\n" + bg
+		withPalette := overlayAt(bodyText, palette, 25, 2)
+		res := Evaluate(ParseFrame(withPalette), goneFav)
+		if !res.OK {
+			t.Fatalf("RegionGone failed when Favorites only appeared in body/palette/footer: %+v", res.Failures)
+		}
+	})
+
+	t.Run("really closed passes gone", func(t *testing.T) {
+		t.Parallel()
+		home := "Jenkins   2.492.1\n\n  Shortcuts: f favorites\n" + makeFooterLine(80, " admin · Local │ home   ? help ")
+		res := Evaluate(ParseFrame(home), goneFav)
+		if !res.OK {
+			t.Fatalf("RegionGone failed on closed home screen: %+v", res.Failures)
+		}
+	})
+}
