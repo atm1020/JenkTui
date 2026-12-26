@@ -68,6 +68,7 @@ func runCLIWithDeps(ctx context.Context, args []string, reg *Registry, deps cliD
 		failFastFlag = fs.Bool("fail-fast", false, "Stop running remaining scenarios after the first failure")
 		evidRootFlag = fs.String("evidence-root", "", "Optional evidence output directory (default: <repo>/dist/e2e)")
 		stateRootFlg = fs.String("state-root", "", "Optional disposable state directory")
+		failureOut   = fs.String("failure-output", "", "Export bounded, sanitized bundles on suite failure to a new directory")
 	)
 	fs.Var(&scenarioFlag, "scenario", "Scenario ID to run (repeatable or comma-separated; runs in listed order)")
 
@@ -184,6 +185,7 @@ Flags:
 		RepoRoot:       repoRoot,
 		StateRoot:      *stateRootFlg,
 		EvidenceRoot:   *evidRootFlag,
+		FailureOutput:  *failureOut,
 		Port:           *portFlag,
 		Image:          *imageFlag,
 		Timeout:        *timeoutFlag,
