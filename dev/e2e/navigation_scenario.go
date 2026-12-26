@@ -31,6 +31,7 @@ var (
 	navStepsRe       = regexp.MustCompile(navStepsTitle)
 	navLogRe         = regexp.MustCompile(navLogTitle)
 	navLoadingRe     = regexp.MustCompile(`Loading (?:job|build|stages|\S+ stage)\.\.\.|Loading .* stage…`)
+	navLogPendingRe  = regexp.MustCompile(`[\x{2801}-\x{28FF}]|^[ \t]*(?:Loading|Fetching)(?:[ \t].*)?(?:\.{3}|…)`)
 	navLogMatchRe    = regexp.MustCompile(`Matches: [1-9][0-9]*/[1-9][0-9]*`)
 	navHomeCrumbRe   = regexp.MustCompile(`(?i)Local.*home`)
 )
@@ -144,12 +145,8 @@ func openLogAndVerifyLine(
 	if _, err := sess.WaitCrumb(ctx, logCrumbRe, driver.DefaultWaitTimeout); err != nil {
 		return fmt.Errorf("waiting for console log breadcrumb for build #%d: %w", buildNum, err)
 	}
-	logPane := driver.PaneRegionRegex(navLogRe)
-	if err := mustWait(ctx, sess, fmt.Sprintf("waiting for full console log to load for build #%d", buildNum),
-		logPane,
-		driver.Present("Loaded:"),
-		driver.AbsentRegex(navLoadingRe),
-	); err != nil {
+	loaded := logLoadedCheck(buildNum)
+	if err := waitNavCheck(ctx, sess, fmt.Sprintf("waiting for full console log to load for build #%d", buildNum), loaded); err != nil {
 		return err
 	}
 	if err := sess.SendKeys(ctx, "z"); err != nil {
@@ -165,7 +162,7 @@ func openLogAndVerifyLine(
 	if err := sess.SendKeys(ctx, "/"); err != nil {
 		return fmt.Errorf("focusing log search input: %w", err)
 	}
-	if err := mustWait(ctx, sess, "waiting for log search input", logPane, driver.Present("Search in logs...")); err != nil {
+	if err := mustWait(ctx, sess, "waiting for log search input", loaded.Region, driver.Present("Search in logs...")); err != nil {
 		return err
 	}
 	if err := sess.Type(ctx, knownLine); err != nil {
@@ -174,14 +171,27 @@ func openLogAndVerifyLine(
 	if err := sess.SendKeys(ctx, "Enter"); err != nil {
 		return fmt.Errorf("submitting log search for %q: %w", knownLine, err)
 	}
-	if err := mustWait(ctx, sess, fmt.Sprintf("verifying Jenkins log line %q inside [3] log pane", knownLine),
-		logPane,
+	loaded.Clauses = append(loaded.Clauses,
 		driver.PresentRegex(regexp.MustCompile(regexp.QuoteMeta(knownLine)+`\s*$`)),
 		driver.PresentRegex(navLogMatchRe),
-	); err != nil {
+	)
+	if err := waitNavCheck(ctx, sess, fmt.Sprintf("verifying Jenkins log line %q inside [3] log pane", knownLine), loaded); err != nil {
 		return err
 	}
 	return snap(ctx, sess, "nav-06-log-viewer")
+}
+
+func logLoadedCheck(buildNum int) driver.CheckSpec {
+	return driver.CheckSpec{
+		Region: driver.PaneRegionRegex(navLogRe),
+		Clauses: []driver.Clause{
+			driver.BorderNoteRegex(regexp.MustCompile(fmt.Sprintf(`^Full Console \(#%d\)(?:$| · )`, buildNum))),
+			driver.Present("Loaded:"),
+			// The viewer also spins while applying search results. Require it to
+			// settle even when a match counter and loaded range already render.
+			driver.AbsentRegex(navLogPendingRe),
+		},
+	}
 }
 
 // navigateBackAndVerifyDestinations unwinds from zoomed log -> split build ->

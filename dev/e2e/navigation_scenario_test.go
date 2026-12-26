@@ -90,9 +90,9 @@ func (s *interactiveNavFakeSession) render() {
 		b.WriteString(fakeBoxContent(fmt.Sprintf("Stage: %s  Stage ID: %s", active.Name, active.ID), 72, "", ""))
 		b.WriteString(fakeBoxLine("╰", "─", "╯", 72))
 	case "log":
-		title := "╭─ [3] log "
+		title := fmt.Sprintf("╭─ [3] log ─ Full Console (#%d) ", s.fixtureBuild)
 		if s.logZoomed {
-			title += "─ zoomed "
+			title += "────────────────── zoomed "
 		} else {
 			b.WriteString(fakeBoxLine("╭─ [1] stages ", "─", "╮", 72))
 			b.WriteString(fakeBoxLine("╰", "─", "╯", 72))
@@ -385,6 +385,48 @@ func TestSearchJobBuildLogNegativeChecks(t *testing.T) {
 			Clauses: []driver.Clause{selectedStage("Dependencies")},
 		})
 		assertFails(t, err, "stage only in [2] steps")
+	})
+
+	t.Run("reject invalid full console frames", func(t *testing.T) {
+		t.Parallel()
+		const (
+			console = "[3] log ─ Full Console (#17)"
+			loaded  = "Loaded: 1-42/42 | Line: 1 | Scroll: 2%"
+		)
+		pane := func(title string, rows ...string) string {
+			var b strings.Builder
+			b.WriteString(fakeBoxLine("╭─ "+title+" ", "─", "╮", 72))
+			for _, row := range rows {
+				b.WriteString(fakeBoxContent(row, 72, "", ""))
+			}
+			b.WriteString(fakeBoxLine("╰", "─", "╯", 72))
+			return b.String()
+		}
+		spec := logLoadedCheck(17)
+		if _, err := makeSess(pane(console, loaded)).AssertNow(context.Background(), spec); err != nil {
+			t.Fatalf("expected settled full console to pass: %v", err)
+		}
+		covered := pane(console, loaded,
+			"       "+strings.TrimSuffix(fakeBoxLine("╭─ Global Search ", "─", "╮", 38), "\n"),
+			"       "+strings.TrimSuffix(fakeBoxContent("Search...", 38, "", ""), "\n"),
+			"       "+strings.TrimSuffix(fakeBoxLine("╰", "─", "╯", 38), "\n"),
+		)
+		for _, tc := range []struct{ name, frame, diagnostic string }{
+			{"wrong build", pane("[3] log ─ Full Console (#16)", loaded), `note="Full Console (#16)"`},
+			{"wrong scope", pane("[3] log ─ Stage: Dependencies", loaded), `note="Stage: Dependencies"`},
+			{"stale background under a dialog", covered, "partly covered by"},
+			{"loading text", pane(console, loaded, "Loading console..."), "Loading console..."},
+			{"search spinner", pane(console, "⣽ Matches: 1/1 | "+loaded), "⣽"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				_, err := makeSess(tc.frame).AssertNow(context.Background(), spec)
+				assertFails(t, err, tc.name)
+				if !strings.Contains(err.Error(), tc.diagnostic) {
+					t.Fatalf("expected error to mention %q, got: %v", tc.diagnostic, err)
+				}
+			})
+		}
 	})
 
 	t.Run("stale build background fails back-to-job destination check", func(t *testing.T) {

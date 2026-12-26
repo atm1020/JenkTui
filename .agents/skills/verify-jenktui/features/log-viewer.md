@@ -212,7 +212,9 @@ Steps:
 focuses and zooms the full console log (`L` → `z`) for the correlated
 `DevTeam/Frontend/mobile-app` build, verifies a known line against Jenkins'
 read-only `consoleText` endpoint via log search (`/`) inside the `[3] log` pane
-with a non-zero match counter. It unzooms (`z`), gives focus back to stages
+with a non-zero match counter. It checks the `Full Console (#N)` border note
+and waits for the pane's loading text and braille spinner to clear, including
+while search applies its results. It unzooms (`z`), gives focus back to stages
 (`1`), then uses Back (`b`) twice to verify the job and home destinations.
 
 - Named evidence snaps: `nav-06-log-viewer`, `nav-07-back-build`,
