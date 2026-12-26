@@ -267,8 +267,7 @@ func fakeBoxContent(text string, width int, styleStart, styleEnd string) string 
 }
 
 func TestSearchJobBuildLogRegisteredInSmoke(t *testing.T) {
-	reg := NewRegistry()
-	registerDefaultScenarios(reg)
+	reg := defaultRegistry()
 
 	selected, err := reg.Select(Selection{Suite: DefaultSuiteName, SuiteSet: true})
 	if err != nil {

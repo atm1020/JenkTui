@@ -29,13 +29,12 @@ func (s *stringSliceFlag) Set(val string) error {
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	os.Exit(runCLI(ctx, os.Args[1:], defaultRegistry(), os.Stdout, os.Stderr))
-}
-
-func defaultRegistry() *Registry {
 	reg := NewRegistry()
-	registerDefaultScenarios(reg)
-	return reg
+	if err := registerDefaultScenarios(reg); err != nil {
+		fmt.Fprintf(os.Stderr, "e2e: registration: %v; fix registerDefaultScenarios\n", err)
+		os.Exit(1)
+	}
+	os.Exit(runCLI(ctx, os.Args[1:], reg, os.Stdout, os.Stderr))
 }
 
 type cliDeps struct {
@@ -57,6 +56,7 @@ func runCLIWithDeps(ctx context.Context, args []string, reg *Registry, deps cliD
 		suiteFlag    = fs.String("suite", "", "Suite name to run (default: smoke when -scenario is unset)")
 		scenarioFlag stringSliceFlag
 		listFlag     = fs.Bool("list", false, "List registered suites and scenario IDs without starting Jenkins")
+		validateFlag = fs.Bool("validate", false, "Validate scenario registrations offline (standalone)")
 		coverageFlag = fs.Bool("coverage", false, "Report the route inventory without starting Jenkins")
 		formatFlag   = fs.String("format", "text", "Coverage output format: text or json")
 		summaryFlag  = fs.String("summary", "", "Optional suite summary.json to overlay on the coverage inventory")
@@ -78,6 +78,7 @@ Jenkins LTS instance (never touches developer jenkins-lts on :8080).
 
 Examples:
   go run ./dev/e2e -list
+  go run ./dev/e2e -validate
   go run ./dev/e2e -coverage
   go run ./dev/e2e -coverage -format json -summary dist/e2e/<run-id>/summary.json
   go run ./dev/e2e -suite smoke
@@ -98,6 +99,19 @@ Flags:
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "e2e: unexpected positional arguments: %v\n", fs.Args())
 		return 2
+	}
+
+	if *validateFlag {
+		if fs.NFlag() != 1 {
+			fmt.Fprintln(stderr, "e2e: -validate must be used alone")
+			return 2
+		}
+		if err := validateCLIRegistrations(ctx, deps.repoRoot, reg); err != nil {
+			fmt.Fprintf(stderr, "e2e: registration: %v\n", err)
+			return 1
+		}
+		fmt.Fprintln(stdout, "e2e: scenario registrations valid")
+		return 0
 	}
 
 	var suiteSet, coverageOptions bool
@@ -189,6 +203,17 @@ Flags:
 	fmt.Fprintf(stdout, "e2e: completed in %s (passed=%d, skipped=%d, expected-failure=%d; evidence: %s)\n",
 		time.Duration(report.DurationMS)*time.Millisecond, counts[coveragePassed], counts[coverageSkipped], counts[coverageExpectedFailure], report.EvidenceDir)
 	return 0
+}
+
+func validateCLIRegistrations(ctx context.Context, repoRoot string, reg *Registry) error {
+	if repoRoot == "" {
+		var err error
+		repoRoot, err = driver.FindRepoRoot(ctx)
+		if err != nil {
+			return err
+		}
+	}
+	return validateDefaultRegistrations(os.DirFS(repoRoot), reg)
 }
 
 func printScenarioList(w io.Writer, reg *Registry) {
