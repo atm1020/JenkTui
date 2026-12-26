@@ -672,15 +672,17 @@ func detectFooterRow(f *Frame, boxes []FramedBox) (int, bool) {
 		return false
 	}
 
-	// Pass 1: look from the bottom up for a styled full-width footer bar
+	// Look from the bottom up for a styled full-width JenkTui footer bar
 	// (handles both collapsed help at row H-1 and expanded `?` help where help
-	// lines render below the styled footer bar).
+	// lines render below the styled footer bar). Requires JenkTui footer chrome
+	// (`│` divider or `? help` badge) so a coloured shell prompt never matches.
 	for r := f.height - 1; r >= 0; r-- {
 		if inAnyBox(r) {
 			continue
 		}
 		nonDefaultBG := 0
 		nonSpace := 0
+		hasDivider := false
 		for col := range f.width {
 			c := f.rows[r][col]
 			if !c.Style.BG.IsDefault() {
@@ -688,24 +690,37 @@ func detectFooterRow(f *Frame, boxes []FramedBox) (int, bool) {
 			}
 			if !c.Continuation && c.Text != " " && c.Text != "" {
 				nonSpace++
+				if c.Text == "│" {
+					hasDivider = true
+				}
 			}
 		}
-		if nonSpace > 0 && nonDefaultBG*100 >= f.width*80 {
-			return r, true
-		}
-	}
-
-	// Pass 2: fallback for unstyled captures (e.g. plain test frames): the last
-	// non-blank row that does not belong to any framed box.
-	for r := f.height - 1; r >= 0; r-- {
-		if inAnyBox(r) {
+		if nonSpace == 0 || nonDefaultBG*100 < f.width*80 {
 			continue
 		}
-		if strings.TrimSpace(f.RowText(r)) != "" {
+		if hasDivider || strings.Contains(f.RowText(r), "? help") {
 			return r, true
 		}
 	}
 	return -1, false
+}
+
+// hasAppAnchor reports whether f contains a recognisable JenkTui surface:
+// either a styled footer bar or an intact titled app pane/dialog.
+func hasAppAnchor(f *Frame) bool {
+	if f == nil || f.width == 0 || f.height == 0 {
+		return false
+	}
+	boxes, _ := LocateBoxes(f)
+	if _, ok := detectFooterRow(f, boxes); ok {
+		return true
+	}
+	for i := range boxes {
+		if boxes[i].Title != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // LocateRegion resolves spec against a single parsed Frame.

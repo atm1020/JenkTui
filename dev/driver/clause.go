@@ -201,6 +201,21 @@ func Evaluate(f *Frame, spec CheckSpec) CheckResult {
 		}
 	}
 
+	if (spec.Region.Kind == RegionScreen || spec.Region.Kind == RegionFooter || spec.Region.Kind == RegionRect) &&
+		allClausesNegative(spec.Clauses) && !hasAppAnchor(f) {
+		anchorErr := fmt.Errorf("%w: app was not recognised on screen (no styled footer bar or titled pane/dialog found)", ErrRegionNotFound)
+		return CheckResult{
+			Region:    region,
+			HasRegion: true,
+			RegionErr: anchorErr,
+			Failures: []ClauseFailure{{
+				Clause:   spec.Summary(),
+				Reason:   anchorErr.Error(),
+				Observed: observeFrameSummary(f),
+			}},
+		}
+	}
+
 	var failures []ClauseFailure
 	for _, c := range spec.Clauses {
 		if fail := c.evaluate(f, region); fail != nil {
@@ -297,6 +312,31 @@ func evaluateRegionGone(f *Frame, spec RegionSpec) CheckResult {
 		res.Region = ResolvedRegion{Spec: spec, Outer: first.Rect, Inner: first.Inner, Title: first.Title, IsFramed: true}
 	}
 	return res
+}
+
+func isNegativeClause(c Clause) bool {
+	switch v := c.(type) {
+	case textClause:
+		return v.absent
+	case selectedClause:
+		return v.none
+	case clippingClause:
+		return v.text == ""
+	default:
+		return false
+	}
+}
+
+func allClausesNegative(clauses []Clause) bool {
+	if len(clauses) == 0 {
+		return false
+	}
+	for _, c := range clauses {
+		if !isNegativeClause(c) {
+			return false
+		}
+	}
+	return true
 }
 
 // --- Present / Absent clauses ---

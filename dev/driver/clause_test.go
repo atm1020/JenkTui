@@ -473,3 +473,77 @@ func TestNegativeClausesRejectPartlyCoveredRegion(t *testing.T) {
 		t.Fatalf("uncovered My Runs pane failed negative clauses: %+v", res.Failures)
 	}
 }
+
+func TestAllNegativeClausesRequireAppAnchor(t *testing.T) {
+	t.Parallel()
+
+	nonAppFrames := map[string]string{
+		"loading":                "Loading...\n",
+		"plain shell prompt":     "user@host:~/jenktui$ \n",
+		"fg coloured shell":      "\x1b[32muser@host\x1b[0m:\x1b[34m~/jenktui\x1b[0m$ \n",
+		"powerline shell prompt": "\x1b[44;37m user@host \x1b[42;30m ~/jenktui \x1b[0m$ " + strings.Repeat(" ", 40) + "\n",
+		"full-bg coloured shell": "\x1b[44;37m user@host:~/jenktui$ " + strings.Repeat(" ", 58) + "\x1b[0m\n",
+		"blank frame":            strings.Repeat(strings.Repeat(" ", 80)+"\n", 5),
+	}
+
+	for name, raw := range nonAppFrames {
+		for regName, region := range map[string]RegionSpec{
+			"screen": ScreenRegion(),
+			"footer": FooterRegion(),
+		} {
+			t.Run(name+"_"+regName, func(t *testing.T) {
+				t.Parallel()
+				f := ParseFrame(raw)
+				// Test Absent alone (so full-bg shell cannot accidentally fail via NoSelection)
+				// as well as Absent + NoSelection together.
+				for _, clauses := range [][]Clause{
+					{Absent("Favorites")},
+					{Absent("Favorites"), NoSelection()},
+				} {
+					res := Evaluate(f, CheckSpec{
+						Region:  region,
+						Clauses: clauses,
+					})
+					if res.OK {
+						t.Fatalf("all-negative spec on %s (%s) falsely passed", name, regName)
+					}
+					if regName == "screen" && (len(res.Failures) == 0 || !strings.Contains(strings.ToLower(res.Failures[0].Reason), "not recognised")) {
+						t.Errorf("screen failure on %s should say app was not recognised: %+v", name, res.Failures)
+					}
+				}
+			})
+		}
+	}
+
+	// RectRegion on a non-app frame must also fail closed for all-negative clauses.
+	if res := Evaluate(ParseFrame("Loading...\n"), CheckSpec{
+		Region:  RectRegion(Rect{X: 0, Y: 0, W: 10, H: 1}),
+		Clauses: []Clause{Absent("Favorites")},
+	}); res.OK {
+		t.Fatal("all-negative spec on RectRegion of non-app frame falsely passed")
+	}
+
+	// Real JenkTui home frame with styled footer bar (matching live tmux capture-pane -e).
+	realHome := strings.Join([]string{
+		"",
+		"                  Jenkins   2.492.1",
+		"                  ctrl+p search  ·  f favorites  ·  m my runs",
+		"",
+		"\x1b[38;2;230;237;243m\x1b[48;2;27;44;65m \x1b[38;2;88;166;255m\uee35 \x1b[1m\x1b[38;2;230;237;243madmin\x1b[0m\x1b[38;2;125;133;144m\x1b[48;2;27;44;65m · \x1b[38;2;230;237;243mLocal \x1b[38;2;52;58;65m\x1b[48;2;22;26;32m│\x1b[38;2;230;237;243m \x1b[38;2;88;166;255mhome\x1b[39m" +
+			strings.Repeat(" ", 40) +
+			"\x1b[38;2;52;58;65m\x1b[48;2;22;26;32m│\x1b[48;2;27;44;65m \x1b[1m\x1b[38;2;88;166;255m?\x1b[0m\x1b[38;2;230;237;243m\x1b[48;2;27;44;65m help \x1b[0m",
+	}, "\n")
+	fHome := ParseFrame(realHome)
+
+	for regName, region := range map[string]RegionSpec{
+		"screen": ScreenRegion(),
+		"footer": FooterRegion(),
+	} {
+		if res := Evaluate(fHome, CheckSpec{
+			Region:  region,
+			Clauses: []Clause{Absent("Favorites"), NoSelection()},
+		}); !res.OK {
+			t.Fatalf("real home frame (%s) failed all-negative spec: %+v", regName, res.Failures)
+		}
+	}
+}
