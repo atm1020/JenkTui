@@ -64,7 +64,7 @@ func (s *Store) ApplyRunObservation(ctx context.Context, batch RunObservationBat
 			continue
 		}
 
-		intentID, triggerMatched := fallbackMatches[observed.BuildID]
+		intent, triggerMatched := fallbackMatches[observed.BuildID]
 		if !batch.TrackNewRuns && !triggerMatched {
 			continue
 		}
@@ -86,13 +86,17 @@ func (s *Store) ApplyRunObservation(ctx context.Context, batch RunObservationBat
 			EndTime:   observed.EndTime,
 			Duration:  observed.Duration,
 			CreatedAt: createdAt,
+			Actor:     ActorHuman,
 		})
+		if triggerMatched {
+			record.Actor = intent.actor
+		}
 		result, err := tx.ExecContext(ctx,
-			`INSERT INTO runs (id, server_id, job_name, job_url, build_id, status, start_time, end_time, duration, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`INSERT INTO runs (id, server_id, job_name, job_url, build_id, status, start_time, end_time, duration, created_at, actor)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT(id, server_id) DO NOTHING`,
 			record.ID, record.ServerID, record.JobName, record.JobURL, record.BuildID,
-			record.Status, record.StartTime, record.EndTime, record.Duration, record.CreatedAt,
+			record.Status, record.StartTime, record.EndTime, record.Duration, record.CreatedAt, record.Actor,
 		)
 		if err != nil {
 			return ApplyRunObservationResult{}, err
@@ -103,7 +107,7 @@ func (s *Store) ApplyRunObservation(ctx context.Context, batch RunObservationBat
 		}
 		if inserted > 0 {
 			if triggerMatched {
-				if err := s.resolveTriggerTx(ctx, tx, intentID, observed.BuildID, batch.ObservedAt); err != nil {
+				if err := s.resolveTriggerTx(ctx, tx, intent.id, observed.BuildID, batch.ObservedAt); err != nil {
 					return ApplyRunObservationResult{}, err
 				}
 			}
@@ -142,7 +146,7 @@ func (s *Store) insertCompletionTx(ctx context.Context, tx *sql.Tx, batch RunObs
 }
 
 func (s *Store) runsForJobTx(ctx context.Context, tx *sql.Tx, jobURL string) (map[string]RunRecord, error) {
-	query := `SELECT id, server_id, job_name, job_url, build_id, status, start_time, end_time, duration, created_at
+	query := `SELECT id, server_id, job_name, job_url, build_id, status, start_time, end_time, duration, created_at, actor
 		FROM runs WHERE job_url = ?` + s.serverFilter()
 	args := s.appendServerArg([]any{jobURL})
 	rows, err := tx.QueryContext(ctx, query, args...)
@@ -156,13 +160,21 @@ func (s *Store) runsForJobTx(ctx context.Context, tx *sql.Tx, jobURL string) (ma
 		var record RunRecord
 		if err := rows.Scan(
 			&record.ID, &record.ServerID, &record.JobName, &record.JobURL, &record.BuildID,
-			&record.Status, &record.StartTime, &record.EndTime, &record.Duration, &record.CreatedAt,
+			&record.Status, &record.StartTime, &record.EndTime, &record.Duration, &record.CreatedAt, &record.Actor,
 		); err != nil {
 			return nil, err
 		}
 		runs[record.BuildID] = record
 	}
 	return runs, rows.Err()
+}
+
+type fallbackIntent struct {
+	id         string
+	actor      Actor
+	baseline   int64
+	createdAt  int64
+	acceptedAt int64
 }
 
 // queueLessTriggerFallbackTx pairs queue-less prepared/accepted intents with
@@ -178,8 +190,8 @@ func (s *Store) queueLessTriggerFallbackTx(
 	tx *sql.Tx,
 	batch RunObservationBatch,
 	existing map[string]RunRecord,
-) (map[string]string, error) {
-	query := `SELECT intent_id, baseline_build, created_at, accepted_at FROM trigger_intents
+) (map[string]fallbackIntent, error) {
+	query := `SELECT intent_id, actor, baseline_build, created_at, accepted_at FROM trigger_intents
 		WHERE job_url = ? AND queue_id IS NULL AND state IN ('prepared', 'accepted')` + s.serverFilter() + `
 		ORDER BY created_at, intent_id`
 	rows, err := tx.QueryContext(ctx, query, s.appendServerArg([]any{batch.JobURL})...)
@@ -187,16 +199,10 @@ func (s *Store) queueLessTriggerFallbackTx(
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	type fallbackIntent struct {
-		id         string
-		baseline   int64
-		createdAt  int64
-		acceptedAt int64
-	}
 	var intents []fallbackIntent
 	for rows.Next() {
 		var intent fallbackIntent
-		if err := rows.Scan(&intent.id, &intent.baseline, &intent.createdAt, &intent.acceptedAt); err != nil {
+		if err := rows.Scan(&intent.id, &intent.actor, &intent.baseline, &intent.createdAt, &intent.acceptedAt); err != nil {
 			return nil, err
 		}
 		intents = append(intents, intent)
@@ -229,7 +235,7 @@ func (s *Store) queueLessTriggerFallbackTx(
 	})
 
 	used := make([]bool, len(candidates))
-	matches := make(map[string]string, len(intents))
+	matches := make(map[string]fallbackIntent, len(intents))
 	for _, intent := range intents {
 		for i, cand := range candidates {
 			if used[i] || cand.id <= intent.baseline ||
@@ -237,7 +243,7 @@ func (s *Store) queueLessTriggerFallbackTx(
 				continue
 			}
 			used[i] = true
-			matches[cand.buildID] = intent.id
+			matches[cand.buildID] = intent
 			break
 		}
 	}

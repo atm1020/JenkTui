@@ -14,14 +14,14 @@ import (
 // per action so a server switch cannot leave an old client behind.
 func coreService(ctx *context.ProgramContext) *core.Service {
 	if ctx == nil {
-		return core.New(nil, nil)
+		return core.New(nil, nil, core.ActorHuman)
 	}
 	// A nil *poll.Manager stored in the interface would not compare equal to nil.
 	var tracker core.Tracker
 	if ctx.PollManager != nil {
 		tracker = ctx.PollManager
 	}
-	return core.New(ctx.Jenkins, tracker)
+	return core.New(ctx.Jenkins, tracker, core.ActorHuman)
 }
 
 // resolveJob loads the job a URL names. Views that store only identifiers

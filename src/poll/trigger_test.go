@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/atm1020/jenktui/src/store"
 )
 
 // recordingTracker logs every persisted state alongside the Jenkins call, so a
@@ -72,7 +74,7 @@ func TestCoordinateTriggerOrderAndFailures(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var events []string
 			tracker := &recordingTracker{events: &events, failOn: tt.failOn}
-			intent, err := NewTriggerIntent("http://jenkins/job/demo/", 41, time.Now())
+			intent, err := NewTriggerIntent(store.ActorHuman, "http://jenkins/job/demo/", 41, time.Now())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -119,7 +121,7 @@ func TestCoordinateTriggerOrderAndFailures(t *testing.T) {
 func TestCoordinateTriggerReportsTimeout(t *testing.T) {
 	var events []string
 	tracker := &recordingTracker{events: &events}
-	intent, err := NewTriggerIntent("http://jenkins/job/demo/", 0, time.Now())
+	intent, err := NewTriggerIntent(store.ActorHuman, "http://jenkins/job/demo/", 0, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

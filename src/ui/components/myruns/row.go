@@ -26,6 +26,9 @@ const (
 	startedWidth       = 18 // "2006-01-02 15:04"
 	durationWidth      = 13 // "1473min 43s"
 	minJobWidth        = 16
+
+	agentTag           = "agent"
+	minTaggedNameWidth = 6 // job name cells kept next to agentTag
 )
 
 // columns is the row layout for one inner width. A zero width hides the
@@ -126,7 +129,7 @@ func renderRunRow(rec store.RunRecord, r table.Row, c columns, spinnerFrame, tri
 	if r.Selected {
 		jobStyle = base.Foreground(t.FgBase).Bold(true)
 	}
-	jobName := ansi.Truncate(rec.JobName, max(0, c.job-1), "…")
+	jobCell := renderJobCell(rec, c.job, base, jobStyle)
 
 	buildText := ""
 	if rec.BuildID != "" {
@@ -147,12 +150,26 @@ func renderRunRow(rec store.RunRecord, r table.Row, c columns, spinnerFrame, tri
 
 	var b strings.Builder
 	b.WriteString(r.Pointer())
-	b.WriteString(styledCell(jobStyle.Render(jobName), c.job, base))
+	b.WriteString(jobCell)
 	b.WriteString(styledCell(subtle.Render(buildText), c.build, base))
 	b.WriteString(styledCell(statusText, c.status, base))
 	b.WriteString(styledCell(subtle.Render(startTime), c.started, base))
 	b.WriteString(styledCell(subtle.Render(duration), c.duration, base))
 	return b.String()
+}
+
+// renderJobCell draws the job name. A run an agent started also carries a tag
+// at the cell's right edge, next to its build number, so tags line up down the
+// list. Only a cell too narrow for both drops the tag.
+func renderJobCell(rec store.RunRecord, width int, base, nameStyle lipgloss.Style) string {
+	nameW := max(0, width-1)
+	taggedW := nameW - len(agentTag) - 1
+	if rec.Actor != store.ActorAgent || taggedW < minTaggedNameWidth {
+		return styledCell(nameStyle.Render(ansi.Truncate(rec.JobName, nameW, "…")), width, base)
+	}
+	name := nameStyle.Render(ansi.Truncate(rec.JobName, taggedW, "…"))
+	tag := base.Foreground(styles.GetTheme().Info).Render(agentTag)
+	return styledCell(name, taggedW+1, base) + styledCell(tag, len(agentTag)+1, base)
 }
 
 func renderStatusCell(rec store.RunRecord, base lipgloss.Style, showLabel bool, spinnerFrame, triggeringID string) string {

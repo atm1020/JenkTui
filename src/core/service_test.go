@@ -20,12 +20,14 @@ var errSave = errors.New("database is locked")
 
 // fakeTracker records the saved states; failOn makes saving one state fail.
 type fakeTracker struct {
+	actors []Actor
 	states []poll.TriggerState
 	failOn poll.TriggerState
 }
 
 func (f *fakeTracker) Track(_ context.Context, intent poll.TriggerIntent) error {
 	f.states = append(f.states, intent.State)
+	f.actors = append(f.actors, intent.Actor)
 	if intent.State == f.failOn {
 		return errSave
 	}
@@ -100,7 +102,7 @@ func TestTrigger(t *testing.T) {
 			job, posts := demoJob(t, tt.onPost)
 			tracker := &fakeTracker{failOn: tt.failOn}
 
-			result, err := New(job.Jenkins, tracker).Trigger(context.Background(), job, nil)
+			result, err := New(job.Jenkins, tracker, ActorHuman).Trigger(context.Background(), job, nil)
 
 			if tt.wantErr == "" && err != nil {
 				t.Fatalf("error = %v, want none", err)
@@ -128,7 +130,7 @@ func TestTriggerLeavesCallerParametersAlone(t *testing.T) {
 	job, _ := demoJob(t, queued)
 	params := map[string]string{"ENVIRONMENT": "staging"}
 
-	if _, err := New(job.Jenkins, &fakeTracker{}).Trigger(context.Background(), job, params); err != nil {
+	if _, err := New(job.Jenkins, &fakeTracker{}, ActorHuman).Trigger(context.Background(), job, params); err != nil {
 		t.Fatal(err)
 	}
 	if len(params) != 1 || params["ENVIRONMENT"] != "staging" {
@@ -138,7 +140,7 @@ func TestTriggerLeavesCallerParametersAlone(t *testing.T) {
 
 func TestTriggerWithoutTrackerDoesNotReachJenkins(t *testing.T) {
 	job, posts := demoJob(t, queued)
-	if _, err := New(job.Jenkins, nil).Trigger(context.Background(), job, nil); err == nil {
+	if _, err := New(job.Jenkins, nil, ActorHuman).Trigger(context.Background(), job, nil); err == nil {
 		t.Fatal("error = nil, want a missing tracker error")
 	}
 	if posts.Load() != 0 {
@@ -174,9 +176,9 @@ func TestReplay(t *testing.T) {
 			job, posts := demoJob(t, tt.onPost)
 			run := &gojenkins.PipelineRun{Job: job, Base: "/job/demo/42", ID: "42"}
 			tracker := &fakeTracker{failOn: tt.failOn}
-			service := New(job.Jenkins, tracker)
+			service := New(job.Jenkins, tracker, ActorHuman)
 			if tt.untracked {
-				service = New(job.Jenkins, nil)
+				service = New(job.Jenkins, nil, ActorHuman)
 			}
 
 			result, err := service.Replay(context.Background(), job, run, "echo 'ok'")
@@ -197,6 +199,32 @@ func TestReplay(t *testing.T) {
 				t.Fatalf("result = %#v, want an intent without a queue ID", result)
 			}
 		})
+	}
+}
+
+func TestServiceLabelsIntentsWithItsActor(t *testing.T) {
+	for _, actor := range []Actor{ActorHuman, ActorAgent, "", "robot"} {
+		job, posts := demoJob(t, queued)
+		tracker := &fakeTracker{}
+		service := New(job.Jenkins, tracker, actor)
+		run := &gojenkins.PipelineRun{Job: job, Base: "/job/demo/42", ID: "42"}
+		_, triggerErr := service.Trigger(context.Background(), job, nil)
+		_, replayErr := service.Replay(context.Background(), job, run, "echo 'ok'")
+		_, untrackedErr := New(job.Jenkins, nil, actor).Replay(context.Background(), job, run, "echo 'ok'")
+
+		if actor.Validate() != nil {
+			if triggerErr == nil || replayErr == nil || untrackedErr == nil || posts.Load() != 0 || len(tracker.actors) != 0 {
+				t.Fatalf("actor %q: errors = %v, %v, %v, posts = %d; want refusals before Jenkins", actor, triggerErr, replayErr, untrackedErr, posts.Load())
+			}
+			continue
+		}
+		if triggerErr != nil {
+			t.Fatal(triggerErr)
+		}
+		// Prepared and accepted trigger, then the prepared replay.
+		if len(tracker.actors) < 3 || slices.ContainsFunc(tracker.actors, func(got Actor) bool { return got != actor }) {
+			t.Fatalf("saved actors = %v, want only %q", tracker.actors, actor)
+		}
 	}
 }
 
@@ -256,7 +284,7 @@ func TestAbort(t *testing.T) {
 				Raw:     &gojenkins.JobResponse{Name: "demo", URL: server.URL + "/job/demo/"},
 			}
 
-			err := New(job.Jenkins, nil).Abort(context.Background(), job, tt.buildID)
+			err := New(job.Jenkins, nil, ActorHuman).Abort(context.Background(), job, tt.buildID)
 
 			var stepErr *StepError
 			switch {
@@ -275,7 +303,7 @@ func TestAbort(t *testing.T) {
 }
 
 func TestMissingInputsAreReported(t *testing.T) {
-	service := New(nil, &fakeTracker{})
+	service := New(nil, &fakeTracker{}, ActorHuman)
 	if _, err := service.ResolveJob(context.Background(), "http://jenkins/job/demo/"); !errors.Is(err, ErrNoClient) {
 		t.Fatalf("resolve error = %v, want %v", err, ErrNoClient)
 	}

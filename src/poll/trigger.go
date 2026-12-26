@@ -26,6 +26,7 @@ const (
 
 type TriggerIntent struct {
 	IntentID                                     string
+	Actor                                        store.Actor
 	JobURL                                       string
 	BaselineBuild                                BuildNumber
 	QueueID                                      *int64
@@ -47,7 +48,10 @@ func KnownBuildBaseline(job *gojenkins.Job) BuildNumber {
 	return BuildNumber(max(latest, 0))
 }
 
-func NewTriggerIntent(jobURL string, baseline BuildNumber, now time.Time) (TriggerIntent, error) {
+func NewTriggerIntent(actor store.Actor, jobURL string, baseline BuildNumber, now time.Time) (TriggerIntent, error) {
+	if err := actor.Validate(); err != nil {
+		return TriggerIntent{}, err
+	}
 	var id [16]byte
 	if _, err := rand.Read(id[:]); err != nil {
 		return TriggerIntent{}, fmt.Errorf("create trigger intent ID: %w", err)
@@ -55,7 +59,7 @@ func NewTriggerIntent(jobURL string, baseline BuildNumber, now time.Time) (Trigg
 	if now.IsZero() {
 		now = time.Now()
 	}
-	return TriggerIntent{IntentID: hex.EncodeToString(id[:]), JobURL: jobURL, BaselineBuild: baseline, State: TriggerPrepared, CreatedAt: now, ExpiresAt: now.Add(24 * time.Hour)}, nil
+	return TriggerIntent{IntentID: hex.EncodeToString(id[:]), Actor: actor, JobURL: jobURL, BaselineBuild: baseline, State: TriggerPrepared, CreatedAt: now, ExpiresAt: now.Add(24 * time.Hour)}, nil
 }
 
 func (m *Manager) Track(ctx context.Context, intent TriggerIntent) error {
@@ -71,6 +75,11 @@ func (m *Manager) Track(ctx context.Context, intent TriggerIntent) error {
 	if intent.ExpiresAt.IsZero() {
 		intent.ExpiresAt = intent.CreatedAt.Add(24 * time.Hour)
 	}
+	unlock, err := m.lockDemand(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if err := m.repo.trackTrigger(ctx, intent); err != nil {
 		return err
 	}
@@ -112,6 +121,18 @@ func CoordinateTrigger(ctx context.Context, manager triggerTracker, intent Trigg
 	return queueID, nil
 }
 
+// lockDemand makes a durable read or write and the internal watches derived
+// from it one step, so a slower reader cannot release newer demand. Waiting
+// ends with ctx, because the holder may itself be waiting for a busy database.
+func (m *Manager) lockDemand(ctx context.Context) (unlock func(), err error) {
+	select {
+	case m.demandLock <- struct{}{}:
+		return func() { <-m.demandLock }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 func (m *Manager) ensureInternal(target Target) {
 	m.internalMu.Lock()
 	defer m.internalMu.Unlock()
@@ -134,6 +155,27 @@ func (m *Manager) releaseInternal(target Target) {
 	}
 }
 
+// syncInternal makes wanted the only manager-owned watches of one kind.
+func (m *Manager) syncInternal(kind TargetKind, wanted []Target) {
+	keep := make(map[Target]struct{}, len(wanted))
+	for _, target := range wanted {
+		keep[target] = struct{}{}
+		m.ensureInternal(target)
+	}
+
+	m.internalMu.Lock()
+	var ended []Target
+	for target := range m.internalWatches {
+		if _, ok := keep[target]; !ok && target.Kind == kind {
+			ended = append(ended, target)
+		}
+	}
+	m.internalMu.Unlock()
+	for _, target := range ended {
+		m.releaseInternal(target)
+	}
+}
+
 func (m *Manager) refreshTriggerDemand(ctx context.Context, jobURL string) {
 	intents, err := m.repo.unresolvedTriggers(ctx)
 	if err != nil {
@@ -147,20 +189,21 @@ func (m *Manager) refreshTriggerDemand(ctx context.Context, jobURL string) {
 	m.releaseInternal(Target{Kind: TargetJobWindow, JobURL: jobURL})
 }
 
-func (m *Manager) loadDurableDemand() {
-	if m.repo == nil {
-		return
+// syncTriggerDemand keeps exactly the job windows that unresolved triggers need.
+func (m *Manager) syncTriggerDemand(ctx context.Context) error {
+	unlock, err := m.lockDemand(ctx)
+	if err != nil {
+		return err
 	}
-	ctx, cancel := context.WithTimeout(m.ctx, m.config.RequestTimeout)
-	defer cancel()
-	if targets, err := m.repo.activeRuns(ctx); err == nil {
-		for _, target := range targets {
-			m.ensureInternal(target)
-		}
+	defer unlock()
+	intents, err := m.repo.unresolvedTriggers(ctx)
+	if err != nil {
+		return err
 	}
-	if intents, err := m.repo.unresolvedTriggers(ctx); err == nil {
-		for _, intent := range intents {
-			m.ensureInternal(Target{Kind: TargetJobWindow, JobURL: intent.JobURL})
-		}
+	targets := make([]Target, len(intents))
+	for i := range intents {
+		targets[i] = Target{Kind: TargetJobWindow, JobURL: intents[i].JobURL}
 	}
+	m.syncInternal(TargetJobWindow, targets)
+	return nil
 }
