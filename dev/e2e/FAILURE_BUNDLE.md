@@ -1,0 +1,89 @@
+# Failure Bundle Contract (`v1.0.0`)
+
+When an E2E scenario fails (or panics, or fails post-drive health checks), `dev/e2e`
+writes a self-contained, sanitized diagnostic bundle to:
+
+```text
+dist/e2e/<suite-run-id>/scenarios/<scenario-run-id>/failure-bundle/
+```
+
+Collection runs **before** scenario cleanup hooks and session teardown so
+screens, ANSI frames, logs, database observations, and Jenkins state reflect
+the actual failure moment. Any collector error is recorded in
+`manifest.json` (`collection_errors`) and **never** replaces or hides the
+original failure.
+
+## Directory Layout
+
+| Path | Description |
+| --- | --- |
+| `manifest.json` | Versioned machine-readable manifest (`schema_version: "1.0.0"`). |
+| `summary.md` | Human/agent-readable Markdown investigation summary. |
+| `events.json` | Ordered, timestamped, sanitized replay events (preconditions, actions, waits, assertions, lifecycle). |
+| `screens/before.txt` / `.ansi` | Initial before screen (when captured). |
+| `screens/failure.txt` / `.ansi` | Failure screen captured before teardown. |
+| `screens/failure-cells.json` | Bounded cell/style summary parsed via `driver.ParseFrame`. |
+| `screens/diff.txt` | Bounded line diff between `before.txt` and `failure.txt`. |
+| `logs/jenktui.log` / `jenkins.log` | Allowlisted log tails only (ANSI-sanitized and bounded). |
+| `db/observations.json` | Read-only SQLite row counts and bounded sample rows for allowlisted tables. |
+| `jenkins/state.json` | Jenkins summary, queue state, relevant job/build state, and bounded console excerpts. |
+| `diagnostics/health.json` | OS/arch/Go version, CPU count, free disk bytes, pane PID, and doctor checks. |
+
+## Manifest Schema (`v1.0.0`)
+
+`manifest.json` contains:
+
+- `schema_version`, `bundle_id`, `created_at`, `status`
+- `classification`: `category`, `confidence`, `summary`, `signals`
+- `scenario`: `id`, `recipe_id`, `suite`, `description`, `seed_profile`
+- `revision`: `git_commit`, `git_describe`, `go_version`, `binary_name`, `binary_sha256`
+- `invocation`: `suite_run_id`, `scenario_run_id`, `index`, `command_args`, `fail_fast`, `timeout_ms`, `poll_interval_ms`
+- `environment`: `jenkins_url`, `jenkins_version`, `seed_profile`, `instance_id`, `container_name`, `volume_name`, `image`, `os`, `arch`
+- `terminal`: `cols`, `rows`, `term`, `colorterm`, `second_server`, `has_editor`
+- `timing`: `started_at`, `failed_at`, `bundle_started_at`, `bundle_finished_at`, `duration_ms`, `collection_ms`
+- `last_passing_step` / `failed_step` (`seq`, `kind`, `name`, `at`, `detail`, `expected`, `actual`)
+- `expected`, `actual`, `original_error`
+- `collection_errors`, `omissions`, `artifacts` (each with `path`, `category`, `size_bytes`, `truncated`, `redacted`, `sha256`, `description`)
+
+## Allowlists & Exclusions
+
+- **Logs allowlist:** `jenktui.log`, `jenkins.log` only.
+- **SQLite tables allowlist:** `runs`, `favorites`, `trigger_intents`, `completion_outbox` only (opened `mode=ro`).
+- **Explicitly excluded:** `server.json`, API tokens/passwords/auth headers/cookies, raw environment dumps, raw user homes (`<HOME>`, `<USER_HOME>`, `<STATE>`, `<REPO>` placeholders are substituted), non-allowlisted logs, and whole `runs.db` copies inside `failure-bundle/`.
+
+## Sanitization & Safety Gate
+
+Before any artifact is written:
+
+1. Known secrets and credential patterns (`Authorization`, `Cookie`/`JSESSIONID`, JSON secret fields, key/value secrets) are redacted with `[REDACTED]`.
+2. ANSI output strips OSC/DCS/APC and non-SGR CSI sequences (including OSC 52 clipboard and OSC 8 hyperlinks) while keeping safe SGR colors. Secrets split across SGR boundaries are detected and redacted.
+3. Typed input marked sensitive is replaced with `[REDACTED_INPUT]`.
+4. Structured JSON recursively redacts values under sensitive key names.
+5. Filenames reject path traversal, separators, null bytes, and reserved credential names (`server.json`, `runs.db`).
+6. A final `IsUnsafe` check runs before and after truncation. Any surviving secret or unredacted `"api_token"` causes the artifact to be **omitted** with an entry in `omissions`.
+
+## Size Bounds (Defaults)
+
+- Per-artifact cap: `256 KiB`
+- Total bundle cap: `1 MiB`
+- Log tail: `300` lines / `128 KiB`
+- Console excerpt tail: `64 KiB`
+- DB sample rows per table: `25`
+- Diff cap: `64 KiB`
+- Replay events cap: `200`
+- Cell summary rows cap: `80`
+- String / typed-input cap: `4096` bytes
+
+## Failure Classification Taxonomy
+
+Deterministic rule-based classification from observable signals:
+
+- `panic` — panic or fatal runtime error in error text, log tail, or doctor checks
+- `router_bug` — `router bug:` invariant violation in error text, log tail, or doctor checks
+- `dead_app` — `ErrPaneDead`, `pane_dead=1`, exited process, or `outcome=dead` event
+- `missing_fixture` — Jenkins HTTP 404 on job/fixture, `seed data present` doctor failure, or missing fixture error
+- `assertion_failure` — `assertion failed`, failed `assert` event, or expected/actual mismatch
+- `timeout` — `ErrTimeout`, `timed out`, `context deadline exceeded`, or `outcome=timeout` event
+- `environment_error` — Jenkins unreachable, startup failure, HTTP 401/403/5xx
+- `health_check_failure` — failed doctor check without a more specific cause
+- `unknown` — fallback when no strong observable signal matches
