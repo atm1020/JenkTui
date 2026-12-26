@@ -293,6 +293,11 @@ func ParseFrame(raw string) *Frame {
 	}
 }
 
+// parseLineCells parses one line of an ANSI capture into display cells.
+// SGR 8 (conceal), 21, and 53 as well as cursor/erase CSI sequences other than
+// C (such as H, K, and J) are ignored; this is safe for `tmux capture-pane -e`
+// because tmux resolves cursor motion and erasures in its virtual screen first
+// and emits pre-laid-out visible lines carrying only SGR styling.
 func parseLineCells(line string, rowIdx int, curStyle *Style, p *ansi.Parser) []Cell {
 	var row []Cell
 	col := 0

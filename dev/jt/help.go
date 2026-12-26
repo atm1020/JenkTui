@@ -93,7 +93,8 @@ Clause flags (repeatable; combine freely on one frame):
   --present-re REGEX  regex matches inside the region
   --absent TEXT       literal text absent inside the region
   --absent-re REGEX   regex does not match inside the region
-  --selected TEXT     highlighted/selected row contains TEXT
+  --selected TEXT     highlighted/selected row contains substring TEXT
+                      (use --selected-re for exact or anchored matches)
   --selected-re RE    highlighted/selected row matches RE
   --no-selection      no row in the region is highlighted
   --align SPEC        left[:TEXT], right[:TEXT], center[:TEXT], col=N:TEXT,
@@ -103,6 +104,12 @@ Clause flags (repeatable; combine freely on one frame):
   --style SPEC        ATTR[,ATTR]:TEXT (bold, not-bold, italic, underline,
                       reverse, fg=#rrggbb|nondefault|default, bg=...)
   --gone              assert target --dialog or --pane is not present on screen
+
+Limits:
+  Negative clauses (--absent, --absent-re, --no-selection, --no-clipping)
+  require an uncovered region and a recognised app surface (styled footer bar
+  or titled box). --no-selection only detects background-color or reverse-video
+  row highlights, and --screen --absent means the text is not visible now.
 
 Timing flags:
   --timeout DUR       bounded readiness wait (e.g. 5s, 500ms, or seconds; default 0 = immediate)

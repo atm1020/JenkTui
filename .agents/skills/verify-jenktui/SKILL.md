@@ -136,6 +136,9 @@ selection **inside** a dialog, pane, or footer (for example
 underlying screen cannot produce a false positive. All clauses in one
 `jt assert` call evaluate against the same parsed ANSI frame, and missing or
 ambiguous regions never pass negative assertions (`--absent`, `--no-selection`).
+Negative clauses also require an uncovered region and a recognised app surface
+(styled footer bar or titled box); `--no-selection` only recognises background-color
+or reverse-video highlights, and `--screen --absent` means "not visible now".
 Go end-to-end tests share the same assertion engine via `dev/driver`
 (`Session.Assert`, `Session.AssertNow`, `Session.WaitAssert`, `Session.WaitRegionGone`).
 

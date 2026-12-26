@@ -40,6 +40,9 @@ func TestAssertHelpAndUsageErrors(t *testing.T) {
 		{"bad timeout", []string{"assert", "demo", "--present", "x", "--timeout", "never"}, "bad --timeout"},
 		{"negative timeout", []string{"assert", "demo", "--present", "x", "--timeout", "-1s"}, "bad --timeout"},
 		{"stable > timeout", []string{"assert", "demo", "--present", "x", "--timeout", "1s", "--stable", "2s"}, "must not exceed timeout"},
+		{"contradictory literal with timeout", []string{"assert", "demo", "--present", "x", "--absent", "x", "--timeout", "10s"}, "contradictory"},
+		{"contradictory regex with timeout", []string{"assert", "demo", "--present-re", "^x$", "--absent-re", "^x$", "--timeout", "10s"}, "contradictory"},
+		{"contradictory selected and no-selection", []string{"assert", "demo", "--dialog", "Favorites", "--selected", "x", "--no-selection", "--timeout", "10s"}, "contradictory"},
 		{"unknown flag", []string{"assert", "demo", "--bogus"}, "flag provided but not defined"},
 		{"extra positional", []string{"assert", "demo", "--present", "x", "extra"}, "unexpected positional"},
 	}

@@ -129,6 +129,14 @@ func (s CheckSpec) Validate() error {
 	if len(s.Clauses) == 0 {
 		return fmt.Errorf("%w: at least one clause is required", ErrInvalidArg)
 	}
+	var (
+		presentLiterals map[string]struct{}
+		absentLiterals  map[string]struct{}
+		presentRegexes  map[string]struct{}
+		absentRegexes   map[string]struct{}
+		hasSelected     bool
+		hasNoSelection  bool
+	)
 	for _, c := range s.Clauses {
 		if c == nil {
 			return fmt.Errorf("%w: clause must not be nil", ErrInvalidArg)
@@ -136,6 +144,54 @@ func (s CheckSpec) Validate() error {
 		if err := c.Validate(); err != nil {
 			return err
 		}
+		switch v := c.(type) {
+		case textClause:
+			if v.re != nil {
+				pat := v.re.String()
+				if v.absent {
+					if absentRegexes == nil {
+						absentRegexes = make(map[string]struct{})
+					}
+					absentRegexes[pat] = struct{}{}
+				} else {
+					if presentRegexes == nil {
+						presentRegexes = make(map[string]struct{})
+					}
+					presentRegexes[pat] = struct{}{}
+				}
+			} else {
+				if v.absent {
+					if absentLiterals == nil {
+						absentLiterals = make(map[string]struct{})
+					}
+					absentLiterals[v.text] = struct{}{}
+				} else {
+					if presentLiterals == nil {
+						presentLiterals = make(map[string]struct{})
+					}
+					presentLiterals[v.text] = struct{}{}
+				}
+			}
+		case selectedClause:
+			if v.none {
+				hasNoSelection = true
+			} else {
+				hasSelected = true
+			}
+		}
+	}
+	for lit := range presentLiterals {
+		if _, conflict := absentLiterals[lit]; conflict {
+			return fmt.Errorf("%w: contradictory clauses: %q cannot be both present and absent", ErrInvalidArg, lit)
+		}
+	}
+	for pat := range presentRegexes {
+		if _, conflict := absentRegexes[pat]; conflict {
+			return fmt.Errorf("%w: contradictory clauses: /%s/ cannot be both present and absent", ErrInvalidArg, pat)
+		}
+	}
+	if hasSelected && hasNoSelection {
+		return fmt.Errorf("%w: contradictory clauses: cannot combine selected with no-selection", ErrInvalidArg)
 	}
 	return nil
 }
@@ -567,9 +623,13 @@ func (c selectedClause) evaluate(f *Frame, region ResolvedRegion) *ClauseFailure
 	if hits := findMatchesInRegion(f, region, c.text, c.re); len(hits) > 0 {
 		obs = append(obs, formatObservedRow(f, region, hits[0].row, "expected text is on unselected row"))
 	}
+	reason := "highlighted row does not contain expected substring (use --selected-re / SelectedRegex for exact matches)"
+	if c.re != nil {
+		reason = "highlighted row does not match expected selection regex"
+	}
 	return &ClauseFailure{
 		Clause:   c.Description(),
-		Reason:   "highlighted row does not match expected selection",
+		Reason:   reason,
 		Observed: obs,
 	}
 }

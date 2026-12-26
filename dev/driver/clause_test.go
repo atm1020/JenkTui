@@ -547,3 +547,42 @@ func TestAllNegativeClausesRequireAppAnchor(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckSpecRejectsContradictionsAndSelectedSubstringHint(t *testing.T) {
+	t.Parallel()
+
+	contradictions := []struct {
+		name    string
+		clauses []Clause
+	}{
+		{"same literal present and absent", []Clause{Present("mobile-app"), Absent("mobile-app")}},
+		{"same regex present and absent", []Clause{PresentRegex(regexp.MustCompile(`^mobile`)), AbsentRegex(regexp.MustCompile(`^mobile`))}},
+		{"selected with no-selection", []Clause{Selected("mobile-app"), NoSelection()}},
+		{"selected regex with no-selection", []Clause{SelectedRegex(regexp.MustCompile(`mobile`)), NoSelection()}},
+	}
+	for _, tc := range contradictions {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			spec := CheckSpec{Region: DialogRegion("Favorites"), Clauses: tc.clauses}
+			if err := spec.Validate(); !errors.Is(err, ErrInvalidArg) {
+				t.Fatalf("Validate() = %v, want ErrInvalidArg", err)
+			}
+		})
+	}
+
+	// Selected literal failure message must mention "substring" and "--selected-re".
+	fav := ParseFrame(makeBox("Favorites", "1 item", 50, testAccentFG, []string{
+		makeSelectedLine(48, " ▸ ⚙  api-service                       Job"),
+	}))
+	res := Evaluate(fav, CheckSpec{
+		Region:  DialogRegion("Favorites"),
+		Clauses: []Clause{Selected("mobile-app")},
+	})
+	if res.OK || len(res.Failures) == 0 {
+		t.Fatalf("expected Selected mismatch failure, got %+v", res)
+	}
+	reason := res.Failures[0].Reason
+	if !strings.Contains(reason, "substring") || !strings.Contains(reason, "--selected-re") {
+		t.Errorf("Selected failure reason = %q, want mention of substring and --selected-re", reason)
+	}
+}
