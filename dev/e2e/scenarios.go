@@ -50,6 +50,13 @@ func registerDefaultScenarios(reg *Registry) {
 		Description: "Favorites entry point (f): start empty, find mobile-app via Global Search, add favorite, verify toast/bookmark/picker/overlay/SQLite/restart/removal",
 		Run:         runFavoritesLifecycle,
 	})
+	reg.MustRegister(Scenario{
+		ID:          "trigger-my-runs",
+		Suite:       DefaultSuiteName,
+		SeedProfile: SeedProfileSmoke,
+		Description: "Open the exact smoke job and verify the trigger confirmation cancels by default",
+		Run:         runTriggerMyRuns,
+	})
 }
 
 func runHomeAuthenticated(ctx context.Context, sc *ScenarioContext) error {
