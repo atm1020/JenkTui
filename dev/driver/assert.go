@@ -248,11 +248,19 @@ func runAssert(ctx context.Context, src frameSource, spec CheckSpec, opts Assert
 		if extraFailure != nil {
 			ae.Failures = append([]ClauseFailure{*extraFailure}, ae.Failures...)
 		}
-		if len(ae.Failures) == 0 && capErr != nil {
-			ae.Failures = []ClauseFailure{{
-				Clause: spec.Summary(),
-				Reason: fmt.Sprintf("capture error: %v", capErr),
-			}}
+		if len(ae.Failures) == 0 {
+			switch {
+			case capErr != nil:
+				ae.Failures = []ClauseFailure{{
+					Clause: spec.Summary(),
+					Reason: fmt.Sprintf("capture error: %v", capErr),
+				}}
+			case errors.Is(baseErr, ErrPaneDead):
+				ae.Failures = []ClauseFailure{{
+					Clause: spec.Summary(),
+					Reason: "app process exited",
+				}}
+			}
 		}
 		return ae
 	}
@@ -284,6 +292,15 @@ func runAssert(ctx context.Context, src frameSource, spec CheckSpec, opts Assert
 		}
 		f := ParseFrame(raw)
 		res := Evaluate(f, spec)
+		if err := ctx.Err(); err != nil {
+			return CheckResult{}, err
+		}
+		if src.paneDead(ctx) {
+			if err := ctx.Err(); err != nil {
+				return CheckResult{}, err
+			}
+			return res, makeErr(ErrPaneDead, res.RegionErr, nil, 1, f, res, nil)
+		}
 		if res.OK {
 			return res, nil
 		}
@@ -329,6 +346,15 @@ func runAssert(ctx context.Context, src frameSource, spec CheckSpec, opts Assert
 			frames++
 			f := ParseFrame(raw)
 			res := Evaluate(f, spec)
+			if err := ctx.Err(); err != nil {
+				return CheckResult{}, err
+			}
+			if src.paneDead(ctx) {
+				if err := ctx.Err(); err != nil {
+					return CheckResult{}, err
+				}
+				return res, makeErr(ErrPaneDead, res.RegionErr, nil, frames, f, res, nil)
+			}
 			if !res.OK {
 				baseErr := ErrAssertionFailed
 				if res.RegionErr != nil {
@@ -365,12 +391,11 @@ func runAssert(ctx context.Context, src frameSource, spec CheckSpec, opts Assert
 	defer timer.Stop()
 
 	var (
-		stableStart  time.Time
-		stableFrames int
-		frames       int
-		lastFrame    *Frame
-		lastRes      CheckResult
-		lastCapErr   error
+		stableStart time.Time
+		frames      int
+		lastFrame   *Frame
+		lastRes     CheckResult
+		lastCapErr  error
 	)
 
 	for {
@@ -381,7 +406,6 @@ func runAssert(ctx context.Context, src frameSource, spec CheckSpec, opts Assert
 		raw, capErr := src.captureANSI(ctx)
 		if capErr != nil {
 			stableStart = time.Time{}
-			stableFrames = 0
 			lastCapErr = capErr
 		} else {
 			lastCapErr = nil
@@ -389,18 +413,23 @@ func runAssert(ctx context.Context, src frameSource, spec CheckSpec, opts Assert
 			lastFrame = ParseFrame(raw)
 			lastRes = Evaluate(lastFrame, spec)
 			if lastRes.OK {
+				if err := ctx.Err(); err != nil {
+					return CheckResult{}, err
+				}
+				if src.paneDead(ctx) {
+					if err := ctx.Err(); err != nil {
+						return CheckResult{}, err
+					}
+					return lastRes, makeErr(ErrPaneDead, lastRes.RegionErr, nil, frames, lastFrame, lastRes, nil)
+				}
 				if opts.StableFor == 0 {
 					return lastRes, nil
 				}
 				now := time.Now()
 				if stableStart.IsZero() {
 					stableStart = now
-					stableFrames = 1
-				} else {
-					stableFrames++
-					if now.Sub(stableStart) >= opts.StableFor {
-						return lastRes, nil
-					}
+				} else if now.Sub(stableStart) >= opts.StableFor {
+					return lastRes, nil
 				}
 				if now.After(deadline) {
 					extra := &ClauseFailure{
@@ -421,7 +450,6 @@ func runAssert(ctx context.Context, src frameSource, spec CheckSpec, opts Assert
 				continue
 			}
 			stableStart = time.Time{}
-			stableFrames = 0
 		}
 
 		if err := ctx.Err(); err != nil {

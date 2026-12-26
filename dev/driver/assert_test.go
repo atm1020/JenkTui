@@ -13,15 +13,18 @@ import (
 )
 
 type fakeFrameStep struct {
-	raw  string
-	err  error
-	dead bool
+	raw               string
+	err               error
+	dead              bool
+	deadBeforeCapture bool
 }
 
 type fakeFrameSource struct {
 	mu       sync.Mutex
 	steps    []fakeFrameStep
 	idx      int
+	lastIdx  int
+	captured bool
 	interval time.Duration
 }
 
@@ -31,7 +34,10 @@ func (f *fakeFrameSource) captureANSI(_ context.Context) (string, error) {
 	if len(f.steps) == 0 {
 		return "", errors.New("no frames configured")
 	}
-	step := f.steps[min(f.idx, len(f.steps)-1)]
+	cur := min(f.idx, len(f.steps)-1)
+	step := f.steps[cur]
+	f.lastIdx = cur
+	f.captured = true
 	if f.idx < len(f.steps)-1 {
 		f.idx++
 	}
@@ -44,7 +50,10 @@ func (f *fakeFrameSource) paneDead(_ context.Context) bool {
 	if len(f.steps) == 0 {
 		return false
 	}
-	return f.steps[min(f.idx, len(f.steps)-1)].dead
+	if !f.captured {
+		return f.steps[0].deadBeforeCapture
+	}
+	return f.steps[f.lastIdx].dead
 }
 
 func (f *fakeFrameSource) pollInterval() time.Duration {
@@ -256,6 +265,104 @@ func TestNegativeAssertionsNeverPassOnCaptureErrorMissingOrDeadPane(t *testing.T
 			t.Fatalf("dead pane wait = %v, want ErrPaneDead", err)
 		}
 	})
+}
+
+func TestDeadPaneOnPassingFrameNeverPasses(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	bg := strings.Repeat(strings.Repeat(" ", 80)+"\n", 10) + makeFooterLine(80, " admin │ home ")
+	openDlg := overlayAt(bg, makeBox("Favorites", "", 40, testAccentFG, []string{"  mobile-app"}), 20, 2)
+	deadScreen := "Pane is dead\n" + makeFooterLine(80, " admin │ home ")
+
+	goneSpec := CheckSpec{Region: DialogRegion("Favorites"), RegionGone: true}
+	absentSpec := CheckSpec{Region: ScreenRegion(), Clauses: []Clause{Absent("mobile-app")}}
+
+	cases := []struct {
+		name  string
+		spec  CheckSpec
+		steps []fakeFrameStep
+		opts  AssertOptions
+	}{
+		{
+			name:  "polling with gone dies on passing frame",
+			spec:  goneSpec,
+			steps: []fakeFrameStep{{raw: openDlg}, {raw: deadScreen, dead: true}},
+			opts:  AssertOptions{Timeout: 300 * time.Millisecond, PollInterval: 10 * time.Millisecond},
+		},
+		{
+			name:  "polling with absent dies on passing frame",
+			spec:  absentSpec,
+			steps: []fakeFrameStep{{raw: openDlg}, {raw: deadScreen, dead: true}},
+			opts:  AssertOptions{Timeout: 300 * time.Millisecond, PollInterval: 10 * time.Millisecond},
+		},
+		{
+			name:  "polling+stable with gone dies inside stable window",
+			spec:  goneSpec,
+			steps: []fakeFrameStep{{raw: openDlg}, {raw: bg}, {raw: bg, dead: true}},
+			opts:  AssertOptions{Timeout: 300 * time.Millisecond, StableFor: 40 * time.Millisecond, PollInterval: 10 * time.Millisecond},
+		},
+		{
+			name:  "polling+stable with absent dies inside stable window",
+			spec:  absentSpec,
+			steps: []fakeFrameStep{{raw: openDlg}, {raw: bg}, {raw: bg, dead: true}},
+			opts:  AssertOptions{Timeout: 300 * time.Millisecond, StableFor: 40 * time.Millisecond, PollInterval: 10 * time.Millisecond},
+		},
+		{
+			name:  "immediate with gone dies during capture",
+			spec:  goneSpec,
+			steps: []fakeFrameStep{{raw: deadScreen, deadBeforeCapture: false, dead: true}},
+			opts:  AssertOptions{},
+		},
+		{
+			name:  "immediate with absent dies during capture",
+			spec:  absentSpec,
+			steps: []fakeFrameStep{{raw: deadScreen, deadBeforeCapture: false, dead: true}},
+			opts:  AssertOptions{},
+		},
+		{
+			name:  "immediate stability with gone dies on final frame",
+			spec:  goneSpec,
+			steps: []fakeFrameStep{{raw: bg}, {raw: bg, dead: true}},
+			opts:  AssertOptions{StableFor: 15 * time.Millisecond, PollInterval: 20 * time.Millisecond},
+		},
+		{
+			name:  "immediate stability with absent dies on final frame",
+			spec:  absentSpec,
+			steps: []fakeFrameStep{{raw: bg}, {raw: bg, dead: true}},
+			opts:  AssertOptions{StableFor: 15 * time.Millisecond, PollInterval: 20 * time.Millisecond},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			src := &fakeFrameSource{interval: 10 * time.Millisecond, steps: tc.steps}
+			_, err := runAssert(ctx, src, tc.spec, tc.opts)
+			if !errors.Is(err, ErrPaneDead) {
+				t.Fatalf("runAssert() err = %v, want ErrPaneDead", err)
+			}
+		})
+	}
+
+	// Control: a live pane still passes across all four modes.
+	for name, opts := range map[string]AssertOptions{
+		"live immediate":           {},
+		"live immediate stability": {StableFor: 30 * time.Millisecond, PollInterval: 10 * time.Millisecond},
+		"live polling":             {Timeout: 200 * time.Millisecond, PollInterval: 10 * time.Millisecond},
+		"live polling+stable":      {Timeout: 200 * time.Millisecond, StableFor: 30 * time.Millisecond, PollInterval: 10 * time.Millisecond},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			src := &fakeFrameSource{interval: 10 * time.Millisecond, steps: []fakeFrameStep{{raw: bg}}}
+			if res, err := runAssert(ctx, src, goneSpec, opts); err != nil || !res.OK {
+				t.Fatalf("live pane failed %s: res=%+v err=%v", name, res, err)
+			}
+			if res, err := runAssert(ctx, src, absentSpec, opts); err != nil || !res.OK {
+				t.Fatalf("live pane failed %s absent: res=%+v err=%v", name, res, err)
+			}
+		})
+	}
 }
 
 func TestAssertOptionsValidation(t *testing.T) {
