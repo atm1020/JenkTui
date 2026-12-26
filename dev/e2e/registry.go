@@ -42,8 +42,11 @@ type Scenario struct {
 }
 
 // Selection chooses scenarios by suite and/or ordered stable scenario IDs.
+// SuiteSet marks that a suite flag was explicitly provided (so -suite "" is
+// rejected as an empty selection rather than falling back to the default suite).
 type Selection struct {
 	Suite       string
+	SuiteSet    bool
 	ScenarioIDs []string
 }
 
@@ -109,17 +112,28 @@ func (r *Registry) Suites() []string {
 }
 
 // Select resolves scenarios matching sel, preserving requested order for explicit IDs.
-// It rejects unknown IDs, unknown suites, duplicates, suite mismatches, empty selections,
-// and mixed seed profiles in a single suite invocation.
+// It rejects unknown IDs, unknown suites, duplicates, suite mismatches, empty selections
+// (including blank or empty items in explicit -scenario or -suite arguments), and mixed
+// seed profiles in a single suite invocation.
 func (r *Registry) Select(sel Selection) ([]Scenario, error) {
 	suite := strings.TrimSpace(sel.Suite)
+	if (sel.SuiteSet || sel.Suite != "") && suite == "" {
+		return nil, fmt.Errorf("%w: suite name must not be blank", ErrEmptySelection)
+	}
+
 	var ids []string
-	for _, raw := range sel.ScenarioIDs {
-		for part := range strings.SplitSeq(raw, ",") {
-			id := strings.TrimSpace(part)
-			if id != "" {
+	if len(sel.ScenarioIDs) > 0 {
+		for _, raw := range sel.ScenarioIDs {
+			for part := range strings.SplitSeq(raw, ",") {
+				id := strings.TrimSpace(part)
+				if id == "" {
+					return nil, fmt.Errorf("%w: scenario selection %q contains an empty scenario ID", ErrEmptySelection, raw)
+				}
 				ids = append(ids, id)
 			}
+		}
+		if len(ids) == 0 {
+			return nil, fmt.Errorf("%w: scenario list is empty", ErrEmptySelection)
 		}
 	}
 

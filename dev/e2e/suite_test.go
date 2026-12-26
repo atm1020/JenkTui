@@ -156,6 +156,27 @@ func TestRegistrySelectionAndValidation(t *testing.T) {
 			t.Fatalf("got %v, want ErrEmptySelection", err)
 		}
 	})
+
+	t.Run("rejects explicitly empty scenario lists and blank suite", func(t *testing.T) {
+		t.Parallel()
+		cases := []struct {
+			name string
+			sel  Selection
+		}{
+			{name: "comma only", sel: Selection{ScenarioIDs: []string{","}}},
+			{name: "empty string", sel: Selection{ScenarioIDs: []string{""}}},
+			{name: "whitespace only", sel: Selection{ScenarioIDs: []string{"   "}}},
+			{name: "empty middle part", sel: Selection{ScenarioIDs: []string{"alpha,,beta"}}},
+			{name: "trailing comma", sel: Selection{ScenarioIDs: []string{"alpha,"}}},
+			{name: "blank suite", sel: Selection{Suite: "   "}},
+			{name: "explicit empty suite", sel: Selection{Suite: "", SuiteSet: true}},
+		}
+		for _, tc := range cases {
+			if got, err := reg.Select(tc.sel); !errors.Is(err, ErrEmptySelection) {
+				t.Errorf("%s: Select(%+v) = (%v, %v), want ErrEmptySelection", tc.name, tc.sel, got, err)
+			}
+		}
+	})
 }
 
 func TestSuiteLifecycleBuildsOnceStartsOnceAndCleansUp(t *testing.T) {
@@ -470,6 +491,78 @@ func TestRunCLIRejectsUnknownAndEmptyOffline(t *testing.T) {
 	code = runCLI(context.Background(), []string{}, NewRegistry(), &out, &errOut)
 	if code != 2 || !strings.Contains(errOut.String(), "empty scenario selection") {
 		t.Fatalf("expected exit 2 for empty registry, got code=%d err=%q", code, errOut.String())
+	}
+
+	// Explicitly empty CLI selections must exit 2 before building or starting Docker.
+	emptyCases := [][]string{
+		{"-scenario", ","},
+		{"-scenario", ""},
+		{"-scenario", "   "},
+		{"-scenario", "alpha,,beta"},
+		{"-suite", ""},
+		{"-suite", "   "},
+	}
+	regTwo := testRegistry(t,
+		Scenario{ID: "alpha", Suite: "smoke", SeedProfile: SeedProfileSmoke, Description: "a", Run: noopRun},
+		Scenario{ID: "beta", Suite: "smoke", SeedProfile: SeedProfileSmoke, Description: "b", Run: noopRun},
+	)
+	for _, args := range emptyCases {
+		buildCalls := 0
+		env := &fakeEnvBackend{}
+		out.Reset()
+		errOut.Reset()
+		code = runCLIWithDeps(context.Background(), args, regTwo, cliDeps{
+			repoRoot: t.TempDir(),
+			builder: func(_ context.Context, _, outPath string) (string, error) {
+				buildCalls++
+				return outPath, nil
+			},
+			env: env,
+		}, &out, &errOut)
+		if code != 2 || !strings.Contains(errOut.String(), "empty scenario selection") {
+			t.Errorf("args=%v: got code=%d err=%q, want exit 2 with empty scenario selection", args, code, errOut.String())
+		}
+		if buildCalls != 0 || env.startCalls != 0 || env.downCalls != 0 {
+			t.Errorf("args=%v: must not build or start env (build=%d start=%d down=%d)", args, buildCalls, env.startCalls, env.downCalls)
+		}
+	}
+
+	// No flags at all still runs the default smoke suite.
+	var ran []string
+	regDefault := testRegistry(t,
+		Scenario{
+			ID: "alpha", Suite: "smoke", SeedProfile: SeedProfileSmoke,
+			Run: func(_ context.Context, sc *ScenarioContext) error {
+				ran = append(ran, sc.Scenario.ID)
+				return nil
+			},
+		},
+		Scenario{
+			ID: "beta", Suite: "smoke", SeedProfile: SeedProfileSmoke,
+			Run: func(_ context.Context, sc *ScenarioContext) error {
+				ran = append(ran, sc.Scenario.ID)
+				return nil
+			},
+		},
+	)
+	buildCalls := 0
+	env := &fakeEnvBackend{}
+	out.Reset()
+	errOut.Reset()
+	code = runCLIWithDeps(context.Background(), []string{
+		"-state-root", t.TempDir(),
+		"-evidence-root", t.TempDir(),
+	}, regDefault, cliDeps{
+		repoRoot: t.TempDir(),
+		builder: func(_ context.Context, _, outPath string) (string, error) {
+			buildCalls++
+			return outPath, nil
+		},
+		env: env,
+	}, &out, &errOut)
+	if code != 0 || buildCalls != 1 || env.startCalls != 1 || !slices.Equal(ran, []string{"alpha", "beta"}) {
+		t.Fatalf("no-flags default run failed: code=%d build=%d start=%d ran=%v err=%q",
+			code, buildCalls, env.startCalls, ran, errOut.String())
 	}
 }
 

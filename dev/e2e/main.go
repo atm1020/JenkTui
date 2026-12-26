@@ -37,7 +37,18 @@ func defaultRegistry() *Registry {
 	return reg
 }
 
+type cliDeps struct {
+	repoRoot       string
+	builder        BinaryBuilder
+	env            EnvironmentBackend
+	sessionFactory SessionFactory
+}
+
 func runCLI(ctx context.Context, args []string, reg *Registry, stdout, stderr io.Writer) int {
+	return runCLIWithDeps(ctx, args, reg, cliDeps{}, stdout, stderr)
+}
+
+func runCLIWithDeps(ctx context.Context, args []string, reg *Registry, deps cliDeps, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("e2e", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
@@ -88,8 +99,16 @@ Flags:
 		return 0
 	}
 
+	suiteSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "suite" {
+			suiteSet = true
+		}
+	})
+
 	sel := Selection{
 		Suite:       *suiteFlag,
+		SuiteSet:    suiteSet,
 		ScenarioIDs: scenarioFlag,
 	}
 	// Validate selection before locating repo or starting Docker so invalid
@@ -99,24 +118,31 @@ Flags:
 		return 2
 	}
 
-	repoRoot, err := driver.FindRepoRoot(ctx)
-	if err != nil {
-		fmt.Fprintf(stderr, "e2e: %v\n", err)
-		return 1
+	repoRoot := deps.repoRoot
+	if repoRoot == "" {
+		var err error
+		repoRoot, err = driver.FindRepoRoot(ctx)
+		if err != nil {
+			fmt.Fprintf(stderr, "e2e: %v\n", err)
+			return 1
+		}
 	}
 
 	runner := NewSuiteRunner(reg, SuiteConfig{
-		RepoRoot:     repoRoot,
-		StateRoot:    *stateRootFlg,
-		EvidenceRoot: *evidRootFlag,
-		Port:         *portFlag,
-		Image:        *imageFlag,
-		Timeout:      *timeoutFlag,
-		PollInterval: *pollFlag,
-		FailFast:     *failFastFlag,
-		Selection:    sel,
-		Stdout:       stdout,
-		Stderr:       stderr,
+		RepoRoot:       repoRoot,
+		StateRoot:      *stateRootFlg,
+		EvidenceRoot:   *evidRootFlag,
+		Port:           *portFlag,
+		Image:          *imageFlag,
+		Timeout:        *timeoutFlag,
+		PollInterval:   *pollFlag,
+		FailFast:       *failFastFlag,
+		Selection:      sel,
+		Stdout:         stdout,
+		Stderr:         stderr,
+		Builder:        deps.builder,
+		Env:            deps.env,
+		SessionFactory: deps.sessionFactory,
 	})
 
 	report, err := runner.Run(ctx)
