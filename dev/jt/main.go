@@ -135,6 +135,9 @@ func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		return nil
 	}
 	name, rest := args[0], args[1:]
+	if name == "inspect" {
+		return cmdInspect(rest, stdout)
+	}
 	if name == "list" {
 		if len(rest) > 0 && isHelp(rest[0]) {
 			fmt.Fprint(stdout, helpList)
