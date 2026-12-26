@@ -14,6 +14,7 @@ Follow the [E2E standards](../../../E2E_STANDARDS.md). Use [verify-jenktui](../v
 
    ```bash
    go test ./dev/driver ./dev/jt ./dev/e2e
+   task lint:e2e
    task test:e2e -- -list
    task test:e2e -- -scenario favorites-lifecycle  # substitute the changed scenario ID
    ```

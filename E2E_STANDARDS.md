@@ -15,6 +15,15 @@ Rules for repeatable terminal scenarios. See the [design and roadmap](docs/e2e.m
 - Assert the narrowest stable region, and match the semantic signal: selected row, active pane, scoped text, or style/layout only when it is the contract. Evaluate related clauses on the same frame. Use `Absent` or `NoSelection` inside a known region; use `RegionGone` for dismissal and verify the resulting destination when relevant. A matching background string does not prove a dialog's contents or selection.
 - Wait for a bounded, observable condition rather than sleeping. Use a single-frame assertion for an immediate invariant, readiness polling for asynchronous transitions, and stability for a claim that must hold across samples. Poll observations, not the action. In particular, never repeat a trigger just because its confirmation was slow.
 
+## Boundary checks
+
+Run `task lint:e2e` before live runs. Put scenario implementations, their helpers
+and offline assertions in `dev/e2e/*_scenario.go` and `*_scenario_test.go`
+(the existing `scenarios.go` and `scenarios_test.go` are also checked). Keep
+fixture writes and process setup in reviewed framework code, not in scenario
+files. See the [enforcement table](docs/e2e.md#scenario-boundary-enforcement)
+for checked capabilities and reviewer responsibilities.
+
 ## Evidence and intentional changes
 
 - Name checks and milestone captures after the behavior. Preserve expected and observed evidence and the original failure; begin triage with the suite summary and [failure bundle](dev/e2e/FAILURE_BUNDLE.md) when present. Review artifacts before sharing and never commit run output, credentials or application state. Especially distinguish the sanitized bundle from raw transcripts and logs.

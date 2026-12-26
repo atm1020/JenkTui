@@ -10,6 +10,31 @@
 - **Assert behavior on the right surface.** [`CheckSpec`](../dev/driver/clause.go) checks clauses together on one parsed frame within a resolved region. A missing or ambiguous dialog cannot satisfy a negative interior assertion; closing it is a separate `RegionGone` check. Selection is not text presence. [`AssertOptions`](../dev/driver/assert.go) distinguishes a single capture, bounded readiness polling and stability over sampled frames.
 - **Keep the first failure and clean up owned resources.** Evidence under `dist/e2e/<suite-run-id>/` includes the suite summary, fixture provenance and per-scenario artifacts. Scenario failures collect the [sanitized failure bundle](../dev/e2e/FAILURE_BUNDLE.md) before cleanup mutates state. The runner checks session health and attempts owned cleanup on normal exit, failure and handled cancellation; it does not manage developer Jenkins or personal JenkTui state.
 
+## Scenario boundary enforcement
+
+`task lint:e2e` runs the configured `depguard` and type-aware `forbidigo` rules
+plus the Go source checker. It needs no Docker or tmux. `task lint` (and thus
+`task check`) and CI also run both layers. Run `task test:e2e:lint` to exercise
+the actual lint configuration against intentionally broken and compliant
+sources, including aliased imports in `_test.go` files. Ordinary `go test ./...`
+includes the checker and runtime-guard unit tests without requiring golangci-lint.
+
+| Diagnostic | Static check | Runtime guard | Review responsibility |
+| --- | --- | --- | --- |
+| `E2E-SCOPE`, `E2E-IMPORT` | Check `*_scenario.go`, `*_scenario_test.go`, and legacy `scenarios{,_test}.go`; reject unclassified Go files, lint-skipping directives, and imports outside the allowed standard library, terminal driver and ANSI helper. | — | Keep scenario logic out of listed framework files. |
+| `E2E-TMUX`, `E2E-APP` | Reject direct process APIs, application imports and raw driver setup. | `ScenarioContext.Start` owns the private tmux session and isolated app state. | Actions must be user input through the session, not fixture side effects or alternate wrappers. |
+| `E2E-DB` | Reject direct SQL/SQLite and filesystem mutation APIs. | `QueryDB` on the real scenario session accepts one `SELECT` (optional final semicolon) and opens only the session database read-only. Statements with embedded semicolons are rejected. | Read only scenario-owned state; fixture setup must not fake the outcome under test. |
+| `E2E-JENKINS` | Reject direct network/Jenkins clients. | `Session().Jenkins` sends only GETs to the suite controller; it checks the runtime path against the approved JSON, stage and console endpoints and never follows redirects. There is no direct mutation API for scenarios. | Actions under test go through the terminal. If a new fixture needs mutation, review a narrowly typed fixture operation that validates suite ownership and run-scoped targets and registers cleanup. |
+| `E2E-SLEEP`, `E2E-WAIT`, `E2E-WAIT-CONTEXT` | Reject fixed sleeps, raw timers, manual `for` loops, channel/concurrency constructs, known blocking sync waits and detached contexts (`context.Background` remains allowed in offline tests). | Standard driver waits take timeouts. `driver.PollObservation` requires a positive interval and timeout of at most two minutes; the live scenario body gets a five-minute deadline before separate bounded diagnostics/cleanup. | Range over finite data, propagate the supplied context, and poll observations rather than retrying user actions. These checks are not a termination proof or a sandbox. |
+
+Scope is by file, not package. The driver, runner, smoke backend, bundle
+implementation and exact test fixtures listed in [`scenariolint`](../dev/scenariolint/main.go)
+may implement the capabilities scenarios consume. For example,
+`home_fixture_test.go` writes theme state only for the fake session under test
+storage. Add a framework exemption only for a specific file with a reviewed
+capability, a reason scenario APIs cannot provide it, and offline coverage. Do
+not add a blanket test exclusion or move a scenario helper to bypass a rule.
+
 ## Coverage today
 
 Use `task test:e2e -- -list` for the registry, not this table as a coverage manifest.
