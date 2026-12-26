@@ -1,6 +1,6 @@
 # Terminal E2E design and roadmap
 
-**Status:** opt-in local terminal suites and Jenkins-free registration checks are implemented. The roadmap below is not a description of available commands or CI gates. See the [developer quickstart](../README.md#end-to-end-scenarios) to run it.
+**Status:** local terminal suites, Jenkins-free registration checks, and an advisory PR workflow are wired. See the [developer quickstart](../README.md#end-to-end-scenarios) to run the suites directly.
 
 ## Design in use
 
@@ -117,7 +117,34 @@ Replay prints the differing/failing step (or setup phase) and writes `dist/e2e-r
 
 The shared runner removes its private tmux server, isolated state, Docker container and volume on success, failure and handled cancellation. It discards raw scratch output, retaining only the published evidence. After an abrupt kill, identify the exact owned IDs from `replay.json`, or from the replay directory's `.work-*/evidence/` suite and scenario directory names if no report was written. Use `go run ./dev/smoke down -id <suite-run-id>` for that controller and `tmux -L jtv-<scenario-run-id> kill-server` for that private terminal, then remove only that run's `.work-*` directory. Never reset a developer controller. See the [fault/correction control](../.agents/skills/verify-jenktui/features/job-and-build.md#live-replay-control).
 
+## Advisory E2E on pull requests
+
+The **terminal E2E (advisory)** job reports the selection, reason, and outcome on non-draft PRs to `main`, including `ready_for_review`. This job is not intended to be required in branch protection. A failure stays red; an intentional skip completes successfully and is labeled as a skip in the summary, not as a passing suite. Existing Go race/coverage and lint jobs still run regardless of the changed paths.
+
+| PR change | Dedicated E2E validation | Live selection |
+| --- | --- | --- |
+| Only allowlisted documentation (repository guide Markdown files or Markdown under `docs/`) | No | Intentional skip; no Docker or Jenkins startup |
+| Application (`main.go` or `src/`), optionally with docs | No | Smoke |
+| Scenarios, harness, seed, Docker, live recipes, dependencies, verification/toolchain configuration, or workflows | `go run ./dev/e2e -validate` | Full, including smoke once |
+| Unknown paths or unavailable, empty, or incomplete diff | Same | Full |
+
+The selector compares the PR head to its merge base with the event's base SHA. It considers both paths of a rename and picks the broadest required coverage. The workflow tests the PR merge checkout on a GitHub-hosted Docker runner with read-only repository permissions, no persisted checkout credentials, no production secrets, and no privileged containers. Eligible fork PRs use the same `pull_request` flow, subject to GitHub's fork approval policy.
+
+From the repo root, reproduce the workflow's commands with Go, Docker, Bash, GNU `timeout` and tmux available. Use a fresh output directory for each run:
+
+```bash
+go run ./dev/pre2e /path/to/pr-event.json        # offline; defaults to GITHUB_EVENT_PATH
+go run ./dev/e2e -validate                       # when validate=true
+time docker build -t docker-jenkins-lts:latest -f dev/docker/Dockerfile dev/docker
+mkdir -p dist
+bash dev/pre2e/run-live.sh smoke dist/pr-smoke    # or full dist/pr-full; run only the selected suite
+```
+
+The wrapper leaves Jenkins and session state disposable, removes its raw scratch evidence, and reports wall time including builds and cleanup. The runner also logs cold Jenkins startup and fixture preparation time; image build time is separate. The initial smoke target is five minutes, not a pass/fail threshold. The live executable has an eight-minute deadline plus a teardown grace period; failures are not retried. A handled signal gives the runner a chance to clean up; an abrupt kill can interrupt teardown. Only use owned-run cleanup locally.
+
+If a failed live scenario produces a sanitized bundle, the wrapper exports it under `NEW_OUTPUT_DIR/failure-bundles/`. It exports only allowlisted bundle files, with per-file and aggregate size caps (8 MiB total). The workflow uploads those files on live failure only, with requested 14-day retention. Setup or build failures may have no scenario bundle; consult the job log. Use `task test:e2e` directly for normal local evidence and route overlays.
+
 ## Implementation roadmap (future)
 
 1. Expand route automation by risk: state-changing and persistence regressions first, then alternate paths and layout variants. Add minimal separate seed profiles only when an existing fixture cannot represent the contract.
-2. Pilot opt-in live CI using the same `task test:e2e` entry point as local runs. Provision the LTS image and tmux on a Docker-capable runner, use isolated run resources, bound runtime, and upload reviewed sanitized failure diagnostics. Keep offline checks fast and Docker-free. After measuring reliability and runtime, consider gating changes on the small smoke suite and putting broader coverage on a scheduled or on-demand job. Do not retry failing scenarios into a green result. No live E2E CI job is wired today.
+2. Measure the advisory check on hosted runners before considering required smoke coverage or a scheduled broader run. Do not retry failing scenarios into a green result.

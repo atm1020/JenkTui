@@ -21,6 +21,7 @@ var frameworkFiles = map[string]bool{
 	"main.go": true, "registry.go": true, "suite.go": true, "suite_test.go": true,
 	"scenario_context.go": true, "scenario_context_test.go": true,
 	"smoke_backend.go": true, "home_fixture_test.go": true,
+	"failure_export.go": true, "failure_export_test.go": true,
 	"bundle.go": true, "bundle_test.go": true, "bundle_classify.go": true, "bundle_classify_test.go": true,
 	"bundle_collect.go": true, "bundle_collect_test.go": true, "bundle_demo_test.go": true,
 	"replay_bundle.go": true, "replay_bundle_test.go": true,

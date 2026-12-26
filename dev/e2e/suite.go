@@ -51,19 +51,20 @@ type ScenarioExecRequest struct {
 
 // SuiteConfig configures a single E2E suite invocation.
 type SuiteConfig struct {
-	RepoRoot     string
-	StateRoot    string
-	EvidenceRoot string
-	RunID        string
-	Port         int
-	Image        string
-	Timeout      time.Duration
-	PollInterval time.Duration
-	FailFast     bool
-	CommandArgs  []string
-	Selection    Selection
-	Stdout       io.Writer
-	Stderr       io.Writer
+	RepoRoot      string
+	StateRoot     string
+	EvidenceRoot  string
+	FailureOutput string
+	RunID         string
+	Port          int
+	Image         string
+	Timeout       time.Duration
+	PollInterval  time.Duration
+	FailFast      bool
+	CommandArgs   []string
+	Selection     Selection
+	Stdout        io.Writer
+	Stderr        io.Writer
 
 	// Injectable dependencies for offline lifecycle tests.
 	Builder        BinaryBuilder
@@ -264,6 +265,12 @@ func (r *SuiteRunner) Run(ctx context.Context) (report SuiteReport, retErr error
 			report.Passed = false
 			report.Error = retErr.Error()
 			writeSummaryFile(suiteEvidDir, report)
+		} else if retErr != nil && r.cfg.FailureOutput != "" {
+			if err := exportFailureBundles(suiteEvidDir, r.cfg.FailureOutput, report.Scenarios, envToken); err != nil {
+				retErr = errors.Join(retErr, fmt.Errorf("exporting failure bundles: %w", err))
+				report.Error = retErr.Error()
+				writeSummaryFile(suiteEvidDir, report)
+			}
 		}
 	}()
 
@@ -314,7 +321,9 @@ func (r *SuiteRunner) Run(ctx context.Context) (report SuiteReport, retErr error
 
 	fmt.Fprintf(out, "e2e: starting owned Jenkins (%s) on 127.0.0.1:%d with seed profile %q...\n", runID, port, seedProfile)
 	envAttempted = true
+	envStarted := time.Now()
 	envInfo, err := envBackend.Start(ctx, envOpts)
+	fmt.Fprintf(out, "e2e: cold Jenkins startup and fixture preparation: %s\n", time.Since(envStarted).Round(time.Millisecond))
 	if err != nil {
 		return finalizeReport(report, ctx, fmt.Errorf("environment startup failed: %w", err))
 	}

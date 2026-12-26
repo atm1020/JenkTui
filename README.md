@@ -574,7 +574,7 @@ Smoke mode (`task seed:smoke` / `go run ./dev/seed smoke`) selects only `DevTeam
 
 ### End-to-end scenarios
 
-Ordinary unit and race tests (`task test`, `task check`) run completely offline and require neither Docker nor `tmux`. Run the opt-in end-to-end suite locally against disposable Jenkins LTS; live CI is [planned](docs/e2e.md#implementation-roadmap-future).
+Ordinary unit and race tests (`task test`, `task check`) run completely offline and require neither Docker nor `tmux`. Run the opt-in end-to-end suite locally against disposable Jenkins LTS. The [advisory PR check](docs/e2e.md#advisory-e2e-on-pull-requests) selects smoke, full, or an intentional skip based on the changed paths.
 
 ```bash
 task lint:e2e                                                  # check scenario boundaries (offline)
