@@ -1,0 +1,312 @@
+package driver
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"text/tabwriter"
+	"time"
+)
+
+// WaitError is returned when waiting for a screen or footer pattern fails due
+// to timeout or process exit. Screen holds the last captured plain screen.
+type WaitError struct {
+	Err     error
+	Pattern string
+	Timeout time.Duration
+	Screen  string
+}
+
+func (e *WaitError) Error() string {
+	if errors.Is(e.Err, ErrPaneDead) {
+		return fmt.Sprintf("app exited while waiting for /%s/", e.Pattern)
+	}
+	return fmt.Sprintf("timed out after %s waiting for /%s/", e.Timeout, e.Pattern)
+}
+
+func (e *WaitError) Unwrap() error { return e.Err }
+
+// SnapResult holds the paths written by Session.Snap.
+type SnapResult struct {
+	TxtPath  string
+	ANSIPath string
+}
+
+// SendKeys sends tmux key names (or single characters) to the live session.
+func (s *Session) SendKeys(ctx context.Context, keys ...string) error {
+	if len(keys) == 0 {
+		return fmt.Errorf("%w: keys requires at least one key", ErrInvalidArg)
+	}
+	if err := s.needAlive(ctx); err != nil {
+		return err
+	}
+	if _, err := s.tmux(ctx, append([]string{"send-keys", "-t", "jt"}, keys...)...); err != nil {
+		return err
+	}
+	s.transcriptf("keys: %s", strings.Join(keys, " "))
+	return nil
+}
+
+// Type sends literal text to the live session without tmux key-name parsing.
+func (s *Session) Type(ctx context.Context, text string) error {
+	if err := s.needAlive(ctx); err != nil {
+		return err
+	}
+	if _, err := s.tmux(ctx, "send-keys", "-t", "jt", "-l", "--", text); err != nil {
+		return err
+	}
+	s.transcriptf("type: %s", text)
+	return nil
+}
+
+// Wait polls the entire screen until pattern matches, returning the matched screen.
+func (s *Session) Wait(ctx context.Context, pattern *regexp.Regexp, timeout time.Duration) (string, error) {
+	return s.waitNamed(ctx, "wait", pattern, timeout, false)
+}
+
+// WaitCrumb polls the footer row (last non-blank row) until pattern matches,
+// returning the matched screen.
+func (s *Session) WaitCrumb(ctx context.Context, pattern *regexp.Regexp, timeout time.Duration) (string, error) {
+	return s.waitNamed(ctx, "crumb", pattern, timeout, true)
+}
+
+func (s *Session) waitNamed(ctx context.Context, name string, pattern *regexp.Regexp, timeout time.Duration, footerOnly bool) (string, error) {
+	if err := s.needAlive(ctx); err != nil {
+		return "", err
+	}
+	if pattern == nil {
+		return "", fmt.Errorf("%w: pattern must not be nil", ErrInvalidArg)
+	}
+	if timeout <= 0 {
+		return "", fmt.Errorf("%w: timeout must be positive", ErrInvalidArg)
+	}
+	screen, err := s.waitFor(ctx, pattern, timeout, footerOnly)
+	if err != nil {
+		s.transcriptf("%s TIMEOUT: /%s/ after %s", name, pattern.String(), timeout)
+		return "", err
+	}
+	s.transcriptf("%s ok: /%s/", name, pattern.String())
+	return screen, nil
+}
+
+// FooterRow returns the last non-blank row: breadcrumb plus toast.
+func FooterRow(screen string) string {
+	lines := strings.Split(screen, "\n")
+	for _, line := range slices.Backward(lines) {
+		if strings.TrimSpace(line) != "" {
+			return line
+		}
+	}
+	return ""
+}
+
+func (s *Session) waitFor(ctx context.Context, re *regexp.Regexp, timeout time.Duration, footerOnly bool) (string, error) {
+	deadline := time.Now().Add(timeout)
+	for {
+		screen, err := s.plainScreen(ctx)
+		if err == nil {
+			region := screen
+			if footerOnly {
+				region = FooterRow(screen)
+			}
+			if re.MatchString(region) {
+				return screen, nil
+			}
+		}
+		if s.PaneDead(ctx) {
+			captured, _ := s.plainScreen(ctx)
+			return "", &WaitError{
+				Err:     ErrPaneDead,
+				Pattern: re.String(),
+				Timeout: timeout,
+				Screen:  captured,
+			}
+		}
+		if time.Now().After(deadline) {
+			captured, _ := s.plainScreen(ctx)
+			return "", &WaitError{
+				Err:     ErrTimeout,
+				Pattern: re.String(),
+				Timeout: timeout,
+				Screen:  captured,
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(DefaultPollInterval):
+		}
+	}
+}
+
+// Screen returns the current plain-text screen capture.
+func (s *Session) Screen(ctx context.Context) (string, error) {
+	if err := s.needAlive(ctx); err != nil {
+		return "", err
+	}
+	return s.plainScreen(ctx)
+}
+
+// ScreenANSI returns the current screen capture including ANSI escape sequences.
+func (s *Session) ScreenANSI(ctx context.Context) (string, error) {
+	if err := s.needAlive(ctx); err != nil {
+		return "", err
+	}
+	return s.tmux(ctx, "capture-pane", "-p", "-e", "-t", "jt")
+}
+
+var snapName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
+// Snap saves plain (.txt) and colored (.ansi) screen captures into the evidence folder.
+func (s *Session) Snap(ctx context.Context, name string) (SnapResult, error) {
+	if err := s.needAlive(ctx); err != nil {
+		return SnapResult{}, err
+	}
+	if !snapName.MatchString(name) {
+		return SnapResult{}, fmt.Errorf("%w: snap NAME %q must match [A-Za-z0-9._-]+", ErrInvalidArg, name)
+	}
+	if err := os.MkdirAll(s.evid, 0o755); err != nil {
+		return SnapResult{}, err
+	}
+	plain, err := s.plainScreen(ctx)
+	if err != nil {
+		return SnapResult{}, err
+	}
+	colored, err := s.tmux(ctx, "capture-pane", "-p", "-e", "-t", "jt")
+	if err != nil {
+		return SnapResult{}, err
+	}
+	txt := filepath.Join(s.evid, name+".txt")
+	ansi := filepath.Join(s.evid, name+".ansi")
+	if err := os.WriteFile(txt, []byte(plain), 0o644); err != nil {
+		return SnapResult{}, err
+	}
+	if err := os.WriteFile(ansi, []byte(colored), 0o644); err != nil {
+		return SnapResult{}, err
+	}
+	s.transcriptf("snap: %s", name)
+	return SnapResult{TxtPath: txt, ANSIPath: ansi}, nil
+}
+
+// Note appends a timestamped note line to the evidence transcript.
+func (s *Session) Note(text string) error {
+	s.transcriptf("note: %s", text)
+	return nil
+}
+
+// QueryDB executes a read-only SQL query against the session's runs.db, appends
+// the query and formatted table to the transcript, and returns the formatted output.
+func (s *Session) QueryDB(ctx context.Context, query string) (string, error) {
+	if _, err := os.Stat(s.DBPath()); err != nil {
+		return "", fmt.Errorf("no runs.db yet at %s", s.DBPath())
+	}
+	db, err := openReadOnly(s.DBPath())
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+	var out bytes.Buffer
+	if err := queryTable(ctx, db, query, &out); err != nil {
+		return "", err
+	}
+	s.transcriptf("db: %s", query)
+	var indented strings.Builder
+	for line := range strings.SplitAfterSeq(out.String(), "\n") {
+		if line != "" {
+			indented.WriteString("    " + line)
+		}
+	}
+	appendFile(filepath.Join(s.evid, "transcript.log"), indented.String())
+	return out.String(), nil
+}
+
+// queryTable prints rows like `sqlite3 -header -column`.
+func queryTable(ctx context.Context, db *sql.DB, query string, w io.Writer) error {
+	rows, err := db.QueryContext(ctx, query)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	cols, err := rows.Columns()
+	if err != nil {
+		return err
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, strings.Join(cols, "\t"))
+	dashes := make([]string, len(cols))
+	for i, c := range cols {
+		dashes[i] = strings.Repeat("-", max(len(c), 3))
+	}
+	fmt.Fprintln(tw, strings.Join(dashes, "\t"))
+	values := make([]sql.NullString, len(cols))
+	ptrs := make([]any, len(cols))
+	for i := range values {
+		ptrs[i] = &values[i]
+	}
+	for rows.Next() {
+		if err := rows.Scan(ptrs...); err != nil {
+			return err
+		}
+		cells := make([]string, len(cols))
+		for i, v := range values {
+			cells[i] = strings.ReplaceAll(v.String, "\n", " ")
+		}
+		fmt.Fprintln(tw, strings.Join(cells, "\t"))
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	return tw.Flush()
+}
+
+func appendFile(path, content string) {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = f.WriteString(content)
+}
+
+// Jenkins performs an authenticated GET for path (which must start with /)
+// against the configured local Jenkins and fails on non-2xx responses.
+func (s *Session) Jenkins(ctx context.Context, path string) ([]byte, error) {
+	if !strings.HasPrefix(path, "/") {
+		return nil, fmt.Errorf("%w: PATH %q must start with /", ErrInvalidArg, path)
+	}
+	code, body, err := s.JenkinsGet(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	if code < 200 || code > 299 {
+		return nil, fmt.Errorf("GET %s: HTTP %d", path, code)
+	}
+	return body, nil
+}
+
+// LogTail returns the last n lines of the session's jenktui.log.
+func (s *Session) LogTail(n int) (string, error) {
+	if n < 1 {
+		return "", fmt.Errorf("%w: N must be a positive integer", ErrInvalidArg)
+	}
+	data, err := os.ReadFile(s.LogPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("no log yet at %s", s.LogPath())
+	}
+	if err != nil {
+		return "", err
+	}
+	lines := strings.SplitAfter(string(data), "\n")
+	if lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return strings.Join(lines[max(0, len(lines)-n):], ""), nil
+}
