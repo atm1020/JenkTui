@@ -7,8 +7,9 @@ description: Launch and drive the real JenkTui terminal UI against the repo's lo
 
 JenkTui is a full-screen Bubble Tea TUI. The only user surface is the terminal,
 so you drive it by sending keys to a tmux pane and reading the pane back as
-text. Everything goes through `jt`, a Go command in `dev/jt/`. Build it once
-per session from the repo root, then call the binary:
+text. Everything goes through `jt` (`dev/jt/`), a thin CLI over the shared
+`dev/driver/` package so Go tests and `jt` can operate the same isolated RUN.
+Build `jt` once per session from the repo root, then call the binary:
 
 ```bash
 go build -o dist/bin/jt ./dev/jt && J=dist/bin/jt   # dist/ is gitignored
@@ -17,7 +18,7 @@ go build -o dist/bin/jt ./dev/jt && J=dist/bin/jt   # dist/ is gitignored
 `$J --help` lists every command and environment override, and
 `$J COMMAND --help` gives details and examples. Usage errors exit 2 with a
 correct example invocation; timeouts, a dead app, and failed checks exit 1.
-Rebuild after pulling changes to `dev/jt/`.
+Rebuild after pulling changes to `dev/jt/` or `dev/driver/`.
 
 Each command takes a **RUN id** that you choose (for example `fav-fix`). A RUN
 gets its own binary build, its own `$HOME` (so its config, `runs.db`, logs, and
@@ -47,7 +48,8 @@ $J up demo
 
 - refuses any Jenkins URL that is not localhost
 - checks that Jenkins answers HTTP 200 with the configured credentials
-- runs `go build` into `${TMPDIR:-/tmp}/jenktui-verify/<RUN>/jenktui`
+- runs `go build` into `${TMPDIR:-/tmp}/jenktui-verify/<RUN>/jenktui` (or uses
+  `$JT_BINARY` directly when set)
 - writes `server.json` (server id `local`, name `Local`) and `config.json`
   (`poll_interval: 3`, desktop and sound notifications off)
 - starts the app in a 160x45 tmux pane
@@ -62,6 +64,8 @@ dumps the screen. After a failed `up`, run `down`.
 
 Options:
 
+- `JT_BINARY` launches an already-built `jenktui` binary instead of running
+  `go build` on `up` (build-on-launch remains the default when unset).
 - `JT_COLS`/`JT_ROWS` change the terminal size.
 - `JT_CONFIG_JSON='{"theme":"Nord"}'` replaces config.json. Fields you leave
   out fall back to defaults (for example `log_timestamp_mode` defaults to
@@ -118,8 +122,8 @@ unexpected, reset to a known view or relaunch before continuing.
 
 | Command | Use |
 |---|---|
-| `$J keys RUN K...` | tmux key names: `Enter` `Escape` `Tab` `Up` `Down` `C-p` `C-b` `C-s` `C-t` `C-r` `C-c`, or single characters like `b` `F` `L` |
-| `$J type RUN 'text'` | literal text, for search boxes (no key-name parsing) |
+| `$J keys RUN K...` | tmux key names: `Enter` `Escape` `Tab` `Up` `Down` `C-p` `C-b` `C-s` `C-t` `C-r` `C-c`, or single characters like `b` `F` `L` (exits 1 if the app process died) |
+| `$J type RUN 'text'` | literal text, for search boxes (no key-name parsing; exits 1 if the app process died) |
 | `$J wait RUN 'ERE' [secs]` | poll until the regex matches the screen (default 20s); on timeout, dumps the screen and exits 1 |
 | `$J crumb RUN 'ERE' [secs]` | like `wait`, but matches only the footer row (breadcrumb + toast). Use it to prove **which page is active** |
 | `$J screen RUN` | print the current screen |
@@ -342,7 +346,10 @@ build history, so ask first if anyone else uses that container).
 
 ## Helpers
 
-`jt` (source in `dev/jt/`, unit tests beside it) is the only helper. It talks
-to Jenkins over HTTP and reads `runs.db` with the repo's pure-Go SQLite
-driver, so it needs no `curl` or `sqlite3`. Run `$J list` to see RUNs that
-still have state.
+`jt` (`dev/jt/`) is a thin CLI over `dev/driver/`, which owns the shared session
+lifecycle, process health, deadlines, screen captures, and teardown for both
+manual CLI verification and Go end-to-end tests. A session started by either
+interface can be inspected, driven, or torn down from the other using the same
+RUN id, `JT_STATE_ROOT`, and `JT_EVIDENCE_ROOT`. It talks to Jenkins over HTTP
+and reads `runs.db` with the repo's pure-Go SQLite driver, so it needs no `curl`
+or `sqlite3`. Run `$J list` to see RUNs that still have state.

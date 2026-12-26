@@ -2,15 +2,17 @@ package main
 
 const helpUp = `jt up RUN
 
-Build the app into $JT_STATE_ROOT/RUN/jenktui, write an isolated server.json
-(id local) and config.json (poll 3s, notifications off), start it in a private
-tmux server (jtv-RUN), and wait until the home splash shows the Jenkins version
-or the startup server picker. Prints "ready RUN=... state=home|server-picker".
-Refuses a RUN that is already running and any non-localhost Jenkins.
-Honors JT_EDITOR as EDITOR in the app environment. After a failed up, run down.
+Build the app into $JT_STATE_ROOT/RUN/jenktui (or launch $JT_BINARY directly if
+set), write an isolated server.json (id local) and config.json (poll 3s,
+notifications off), start it in a private tmux server (jtv-RUN), and wait until
+the home splash shows the Jenkins version or the startup server picker. Prints
+"ready RUN=... state=home|server-picker". Refuses a RUN that is already running
+and any non-localhost Jenkins. Honors JT_EDITOR as EDITOR in the app
+environment. After a failed up, run down.
 
 Examples:
   jt up demo
+  JT_BINARY=dist/bin/jenktui jt up fast
   JT_SECOND_SERVER=1 jt up servers
   JT_CONFIG_JSON='{"theme":"Nord","notification":{"desktop_enabled":false}}' jt up nord
   JT_EDITOR=/path/to/edit.sh jt up replay
