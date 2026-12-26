@@ -181,6 +181,34 @@ func TestRegistrySelectionAndValidation(t *testing.T) {
 	})
 }
 
+func TestFullSuiteIncludesSmokeOnceAndAllowsFullOnlyScenarios(t *testing.T) {
+	reg := testRegistry(t,
+		Scenario{ID: "smoke-one", Suite: DefaultSuiteName, SeedProfile: SeedProfileSmoke, Run: noopRun},
+		Scenario{ID: "full-only", Suite: FullSuiteName, SeedProfile: SeedProfileSmoke, Run: noopRun},
+		Scenario{ID: "smoke-two", Suite: DefaultSuiteName, SeedProfile: SeedProfileSmoke, Run: noopRun},
+	)
+	for _, tc := range []struct {
+		sel  Selection
+		want []string
+	}{
+		{Selection{}, []string{"smoke-one", "smoke-two"}},
+		{Selection{Suite: FullSuiteName}, []string{"smoke-one", "full-only", "smoke-two"}},
+		{Selection{Suite: FullSuiteName, ScenarioIDs: []string{"full-only,smoke-one"}}, []string{"full-only", "smoke-one"}},
+	} {
+		chosen, err := reg.Select(tc.sel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, sc := range chosen {
+			ids = append(ids, sc.ID)
+		}
+		if !slices.Equal(ids, tc.want) {
+			t.Errorf("Select(%+v) = %v, want %v", tc.sel, ids, tc.want)
+		}
+	}
+}
+
 func TestSuiteLifecycleBuildsOnceStartsOnceAndCleansUp(t *testing.T) {
 	t.Parallel()
 

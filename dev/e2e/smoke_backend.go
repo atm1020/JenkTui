@@ -144,8 +144,8 @@ func (b *SmokeCLIBackend) ensureSmokeBinary(ctx context.Context, repoRoot, state
 // Start invokes `dev/smoke up` to start one owned Jenkins LTS container, prepare
 // the smoke seed profile, and wait for authenticated readiness.
 func (b *SmokeCLIBackend) Start(ctx context.Context, opts EnvStartOptions) (EnvInfo, error) {
-	if opts.SeedProfile != SeedProfileSmoke {
-		return EnvInfo{}, fmt.Errorf("unsupported seed profile %q (supported: %q)", opts.SeedProfile, SeedProfileSmoke)
+	if err := opts.SeedProfile.validate(); err != nil {
+		return EnvInfo{}, err
 	}
 	if protectedDevPorts[opts.Port] {
 		return EnvInfo{}, fmt.Errorf("refusing protected developer port %d", opts.Port)
@@ -336,8 +336,8 @@ func generateDisposableAPIToken(ctx context.Context, jenkinsURL, user, password,
 // Verify invokes `dev/smoke verify` to confirm readiness and clean fixture baseline
 // without mutating Jenkins builds.
 func (b *SmokeCLIBackend) Verify(ctx context.Context, opts EnvStartOptions) error {
-	if opts.SeedProfile != SeedProfileSmoke {
-		return fmt.Errorf("unsupported seed profile %q (supported: %q)", opts.SeedProfile, SeedProfileSmoke)
+	if err := opts.SeedProfile.validate(); err != nil {
+		return err
 	}
 	binPath, err := b.ensureSmokeBinary(ctx, opts.RepoRoot, opts.StateDir)
 	if err != nil {

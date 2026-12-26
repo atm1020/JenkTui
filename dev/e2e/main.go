@@ -53,7 +53,7 @@ func runCLIWithDeps(ctx context.Context, args []string, reg *Registry, deps cliD
 	fs.SetOutput(stderr)
 
 	var (
-		suiteFlag    = fs.String("suite", "", "Suite name to run (default: smoke when -scenario is unset)")
+		suiteFlag    = fs.String("suite", "", "Suite to run: smoke (default when -scenario is unset) or full (all scenarios)")
 		scenarioFlag stringSliceFlag
 		listFlag     = fs.Bool("list", false, "List registered suites and scenario IDs without starting Jenkins")
 		validateFlag = fs.Bool("validate", false, "Validate scenario registrations offline (standalone)")
@@ -81,7 +81,7 @@ Examples:
   go run ./dev/e2e -validate
   go run ./dev/e2e -coverage
   go run ./dev/e2e -coverage -format json -summary dist/e2e/<run-id>/summary.json
-  go run ./dev/e2e -suite smoke
+  go run ./dev/e2e -suite full
   go run ./dev/e2e -scenario home-authenticated
   go run ./dev/e2e -scenario home-restart-state,home-authenticated
 
@@ -224,6 +224,10 @@ func printScenarioList(w io.Writer, reg *Registry) {
 	}
 	fmt.Fprintf(w, "Suites: %s\n\n", strings.Join(reg.Suites(), ", "))
 	for _, sc := range scenarios {
-		fmt.Fprintf(w, "%-28s  suite=%-8s  seed=%-8s  %s\n", sc.ID, sc.Suite, sc.SeedProfile, sc.Description)
+		membership := FullSuiteName
+		if sc.Suite == DefaultSuiteName {
+			membership = DefaultSuiteName + "," + FullSuiteName
+		}
+		fmt.Fprintf(w, "%-28s  suites=%-10s  seed=%-8s  %s\n", sc.ID, membership, sc.SeedProfile, sc.Description)
 	}
 }

@@ -2,6 +2,7 @@
   "registrations": [
     {
       "scenario": "favorites-lifecycle",
+      "suite": "smoke",
       "routes": [
         "favorites/open-key",
         "favorites/add-from-job",
@@ -16,12 +17,14 @@
     },
     {
       "scenario": "home-authenticated",
+      "suite": "smoke",
       "routes": [
         "home-theme-help/start-single-server"
       ]
     },
     {
       "scenario": "home-restart-state",
+      "suite": "smoke",
       "routes": [
         "home-theme-help/theme-key",
         "home-theme-help/theme-restart"
@@ -29,6 +32,7 @@
     },
     {
       "scenario": "search-job-build-log",
+      "suite": "smoke",
       "routes": [
         "home-theme-help/return-home",
         "job-and-build/job-from-search",
@@ -44,6 +48,7 @@
     },
     {
       "scenario": "trigger-my-runs",
+      "suite": "smoke",
       "routes": [
         "job-and-build/job-from-search",
         "search-and-browse/open-key",

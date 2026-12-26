@@ -71,6 +71,9 @@ func TestCoverageBaselineValidation(t *testing.T) {
 			b.Registrations[0].Routes = []string{direct, palette}
 			sc.Routes = []string{direct, palette}
 		}, `migration gap "favorites/palette" is now mapped by scenario "favorites"`},
+		{"silently lost smoke membership", func(_ *coverageManifest, _ *coverageBaseline, sc *Scenario, _ fstest.MapFS) {
+			sc.Suite = FullSuiteName
+		}, `scenario "favorites" suite "full" differs`},
 		{"duplicate inventory id", func(_ *coverageManifest, b *coverageBaseline, _ *Scenario, _ fstest.MapFS) {
 			b.Registrations = append(b.Registrations, b.Registrations[0])
 		}, `scenario "favorites" repeats`},
@@ -81,7 +84,7 @@ func TestCoverageBaselineValidation(t *testing.T) {
 				t.Fatal(err)
 			}
 			b := coverageBaseline{
-				Registrations: []baselineRegistration{{Scenario: "favorites", Routes: []string{direct}}},
+				Registrations: []baselineRegistration{{Scenario: "favorites", Suite: DefaultSuiteName, Routes: []string{direct}}},
 				MigrationGaps: []string{palette},
 			}
 			sc := Scenario{ID: "favorites", Suite: "smoke", SeedProfile: SeedProfileSmoke, Routes: []string{direct}, Run: noopRun}
@@ -92,6 +95,33 @@ func TestCoverageBaselineValidation(t *testing.T) {
 			reg := testRegistry(t, sc)
 			if err := b.validate(files, m, reg); (tc.want == "" && err != nil) || (tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want))) {
 				t.Fatalf("validation error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestRegistrationFixtureMetadata(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		suite string
+		seed  SeedProfile
+		want  string
+	}{
+		{"missing seed", DefaultSuiteName, "", "must declare a seed profile"},
+		{"invalid seed", DefaultSuiteName, "unsupported", "unsupported seed profile"},
+		{"missing suite", "", SeedProfileSmoke, "invalid suite"},
+		{"unknown suite", "typo", SeedProfileSmoke, "invalid suite"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sc := defaultRegistry().List()[0]
+			sc.Suite, sc.SeedProfile = tc.suite, tc.seed
+			reg := NewRegistry()
+			err := reg.Register(sc)
+			if err == nil {
+				err = validateDefaultRegistrations(os.DirFS("../.."), reg)
+			}
+			if err == nil || !strings.Contains(err.Error(), sc.ID) || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("validation error = %v, want scenario ID and %q", err, tc.want)
 			}
 		})
 	}

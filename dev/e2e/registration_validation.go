@@ -22,6 +22,7 @@ type coverageBaseline struct {
 
 type baselineRegistration struct {
 	Scenario string   `json:"scenario"`
+	Suite    string   `json:"suite"`
 	Routes   []string `json:"routes"`
 }
 
@@ -39,11 +40,22 @@ func validateDefaultRegistrations(repo fs.FS, reg *Registry) error {
 	}
 	now := time.Now()
 	for _, sc := range reg.List() {
+		if err := sc.SeedProfile.validate(); err != nil {
+			return fmt.Errorf("scenario %q: %w", sc.ID, err)
+		}
 		if err := sc.validateException(now); err != nil {
 			return err
 		}
 	}
-	return baseline.validate(repo, m, reg)
+	if err := baseline.validate(repo, m, reg); err != nil {
+		return err
+	}
+	for _, suite := range []string{DefaultSuiteName, FullSuiteName} {
+		if _, err := reg.Select(Selection{Suite: suite}); err != nil {
+			return fmt.Errorf("suite %q has no valid selection; check registered membership and seed profiles: %w", suite, err)
+		}
+	}
+	return nil
 }
 
 func loadCoverageBaseline(r io.Reader) (coverageBaseline, error) {
@@ -77,6 +89,9 @@ func (b coverageBaseline) validate(repo fs.FS, m coverageManifest, reg *Registry
 		sc, ok := reg.byID[entry.Scenario]
 		if !ok {
 			return fmt.Errorf("scenario %q from coverage_baseline.json is unregistered; restore it or document and review its replacement", entry.Scenario)
+		}
+		if sc.Suite != entry.Suite {
+			return fmt.Errorf("scenario %q suite %q differs from coverage_baseline.json (%q); restore membership or review and update the baseline", sc.ID, sc.Suite, entry.Suite)
 		}
 		if !sameRoutes(sc.Routes, entry.Routes) {
 			return fmt.Errorf("scenario %q mapping differs from coverage_baseline.json (registered %v, baseline %v); restore the routes or review and update both mappings", sc.ID, sc.Routes, entry.Routes)
