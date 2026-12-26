@@ -846,6 +846,13 @@ func (c clippingClause) Description() string {
 
 func (c clippingClause) evaluate(f *Frame, region ResolvedRegion) *ClauseFailure {
 	if c.text == "" {
+		if len(region.OccludedBy) > 0 {
+			return &ClauseFailure{
+				Clause:   c.Description(),
+				Reason:   fmt.Sprintf("region is partly covered by %s", region.describeOcclusions()),
+				Observed: region.observeOcclusions(),
+			}
+		}
 		var obs []string
 		for row := region.Inner.Y; row < region.Inner.Bottom(); row++ {
 			for _, iv := range region.VisibleIntervals(row) {
