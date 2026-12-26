@@ -94,8 +94,8 @@ func (s *Session) recordEvent(ev RecordedEvent) {
 	box.r.Record(ev)
 }
 
-// outcomeForError maps a driver error to an EventOutcome.
-func outcomeForError(err error) EventOutcome {
+// OutcomeForError maps a driver error to an EventOutcome.
+func OutcomeForError(err error) EventOutcome {
 	switch {
 	case err == nil:
 		return OutcomeOK
@@ -108,6 +108,10 @@ func outcomeForError(err error) EventOutcome {
 	default:
 		return OutcomeFailed
 	}
+}
+
+func outcomeForError(err error) EventOutcome {
+	return OutcomeForError(err)
 }
 
 // MemoryRecorder is a thread-safe, bounded in-memory EventRecorder. When
@@ -154,6 +158,13 @@ func (m *MemoryRecorder) Events() []RecordedEvent {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return slices.Clone(m.events)
+}
+
+// LastSeq returns the highest sequence number assigned so far, or 0 if empty.
+func (m *MemoryRecorder) LastSeq() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.nextSeq
 }
 
 // Dropped returns how many older events were evicted to stay within bounds.

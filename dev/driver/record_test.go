@@ -89,28 +89,35 @@ func TestSessionRecordsDriverActionsAndFailures(t *testing.T) {
 
 	_ = sess.Note("starting check")
 	_ = sess.SendKeys(context.Background())                                      // invalid arg
+	_ = sess.SendKeysSensitive(context.Background(), "s", "e", "c")              // not running
 	_ = sess.Type(context.Background(), "hello")                                 // not running
 	_, _ = sess.Wait(context.Background(), regexp.MustCompile("x"), time.Second) // not running
 	_, _ = sess.Assert(context.Background(), CheckSpec{Region: RegionSpec{Kind: RegionScreen}, Clauses: []Clause{Present("x")}}, AssertOptions{})
 
 	events := rec.Events()
-	if len(events) != 5 {
-		t.Fatalf("got %d events, want 5: %+v", len(events), events)
+	if len(events) != 6 {
+		t.Fatalf("got %d events, want 6: %+v", len(events), events)
+	}
+	if rec.LastSeq() != 6 {
+		t.Errorf("LastSeq()=%d, want 6", rec.LastSeq())
 	}
 	if events[0].Kind != EventNote || events[0].Outcome != OutcomeOK {
 		t.Errorf("event[0]=%+v, want note ok", events[0])
 	}
-	if events[1].Kind != EventAction || events[1].Name != "keys" || events[1].Outcome != OutcomeFailed {
-		t.Errorf("event[1]=%+v, want failed keys", events[1])
+	if events[1].Kind != EventAction || events[1].Name != "keys" || events[1].Outcome != OutcomeFailed || events[1].Sensitive {
+		t.Errorf("event[1]=%+v, want non-sensitive failed keys", events[1])
 	}
-	if events[2].Kind != EventAction || events[2].Name != "type" || events[2].Input != "hello" {
-		t.Errorf("event[2]=%+v, want type hello", events[2])
+	if events[2].Kind != EventAction || events[2].Name != "keys" || !events[2].Sensitive {
+		t.Errorf("event[2]=%+v, want sensitive keys", events[2])
 	}
-	if events[3].Kind != EventWait || events[3].Name != "wait" {
-		t.Errorf("event[3]=%+v, want wait", events[3])
+	if events[3].Kind != EventAction || events[3].Name != "type" || events[3].Input != "hello" || !events[3].Sensitive {
+		t.Errorf("event[3]=%+v, want sensitive type hello", events[3])
 	}
-	if events[4].Kind != EventAssert || events[4].Name != "assert" {
-		t.Errorf("event[4]=%+v, want assert", events[4])
+	if events[4].Kind != EventWait || events[4].Name != "wait" {
+		t.Errorf("event[4]=%+v, want wait", events[4])
+	}
+	if events[5].Kind != EventAssert || events[5].Name != "assert" {
+		t.Errorf("event[5]=%+v, want assert", events[5])
 	}
 
 	sess.SetRecorder(nil)

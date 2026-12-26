@@ -49,40 +49,57 @@ type SnapResult struct {
 // SendKeys sends tmux key names (or single characters) to the live session.
 // It fails with ErrPaneDead if the app process in the pane has already exited.
 func (s *Session) SendKeys(ctx context.Context, keys ...string) error {
+	return s.sendKeys(ctx, false, keys...)
+}
+
+// SendKeysSensitive behaves like SendKeys but marks the recorded event as
+// sensitive so failure-bundle export redacts the input as [REDACTED_INPUT].
+func (s *Session) SendKeysSensitive(ctx context.Context, keys ...string) error {
+	return s.sendKeys(ctx, true, keys...)
+}
+
+func (s *Session) sendKeys(ctx context.Context, sensitive bool, keys ...string) error {
 	start := time.Now()
 	if len(keys) == 0 {
 		err := fmt.Errorf("%w: keys requires at least one key", ErrInvalidArg)
-		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "keys", Outcome: OutcomeFailed, Error: err.Error(), DurationMS: time.Since(start).Milliseconds()})
+		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "keys", Outcome: OutcomeFailed, Error: err.Error(), Sensitive: sensitive, DurationMS: time.Since(start).Milliseconds()})
 		return err
 	}
 	joined := strings.Join(keys, " ")
 	if err := s.needRunning(ctx); err != nil {
-		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "keys", Input: joined, Outcome: outcomeForError(err), Error: err.Error(), DurationMS: time.Since(start).Milliseconds()})
+		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "keys", Input: joined, Outcome: outcomeForError(err), Error: err.Error(), Sensitive: sensitive, DurationMS: time.Since(start).Milliseconds()})
 		return err
 	}
 	if _, err := s.tmux(ctx, append([]string{"send-keys", "-t", "jt"}, keys...)...); err != nil {
-		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "keys", Input: joined, Outcome: outcomeForError(err), Error: err.Error(), DurationMS: time.Since(start).Milliseconds()})
+		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "keys", Input: joined, Outcome: outcomeForError(err), Error: err.Error(), Sensitive: sensitive, DurationMS: time.Since(start).Milliseconds()})
 		return err
 	}
-	err := s.transcriptf("keys: %s", joined)
-	s.recordEvent(RecordedEvent{Kind: EventAction, Name: "keys", Input: joined, Outcome: outcomeForError(err), Error: errString(err), DurationMS: time.Since(start).Milliseconds()})
+	var err error
+	if sensitive {
+		err = s.transcriptf("keys: [REDACTED]")
+	} else {
+		err = s.transcriptf("keys: %s", joined)
+	}
+	s.recordEvent(RecordedEvent{Kind: EventAction, Name: "keys", Input: joined, Outcome: outcomeForError(err), Error: errString(err), Sensitive: sensitive, DurationMS: time.Since(start).Milliseconds()})
 	return err
 }
 
 // Type sends literal text to the live session without tmux key-name parsing.
 // It fails with ErrPaneDead if the app process in the pane has already exited.
+// Recorded type events are marked Sensitive by default so failure-bundle export
+// redacts arbitrary typed text as [REDACTED_INPUT].
 func (s *Session) Type(ctx context.Context, text string) error {
 	start := time.Now()
 	if err := s.needRunning(ctx); err != nil {
-		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "type", Input: text, Outcome: outcomeForError(err), Error: err.Error(), DurationMS: time.Since(start).Milliseconds()})
+		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "type", Input: text, Outcome: outcomeForError(err), Error: err.Error(), Sensitive: true, DurationMS: time.Since(start).Milliseconds()})
 		return err
 	}
 	if _, err := s.tmux(ctx, "send-keys", "-t", "jt", "-l", "--", text); err != nil {
-		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "type", Input: text, Outcome: outcomeForError(err), Error: err.Error(), DurationMS: time.Since(start).Milliseconds()})
+		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "type", Input: text, Outcome: outcomeForError(err), Error: err.Error(), Sensitive: true, DurationMS: time.Since(start).Milliseconds()})
 		return err
 	}
 	err := s.transcriptf("type: %s", text)
-	s.recordEvent(RecordedEvent{Kind: EventAction, Name: "type", Input: text, Outcome: outcomeForError(err), Error: errString(err), DurationMS: time.Since(start).Milliseconds()})
+	s.recordEvent(RecordedEvent{Kind: EventAction, Name: "type", Input: text, Outcome: outcomeForError(err), Error: errString(err), Sensitive: true, DurationMS: time.Since(start).Milliseconds()})
 	return err
 }
 
