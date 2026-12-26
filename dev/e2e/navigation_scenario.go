@@ -19,14 +19,19 @@ const (
 	navBuildsTitle  = `\[1\] builds`
 	navStagesTitle  = `\[1\] stages`
 	navStepsTitle   = `\[2\] steps`
+	navLogTitle     = `\[3\] log`
+	navKnownLogText = "Running unit tests..."
 )
 
 var (
-	navJobCrumbRe = regexp.MustCompile(`DevTeam.*Frontend.*mobile-app`)
-	navBuildsRe   = regexp.MustCompile(navBuildsTitle)
-	navStagesRe   = regexp.MustCompile(navStagesTitle)
-	navStepsRe    = regexp.MustCompile(navStepsTitle)
-	navLoadingRe  = regexp.MustCompile(`Loading (?:job|build|stages|\S+ stage)\.\.\.|Loading .* stage…`)
+	navJobCrumbRe    = regexp.MustCompile(`DevTeam.*Frontend.*mobile-app`)
+	navBuildsRe      = regexp.MustCompile(navBuildsTitle)
+	navStagesRe      = regexp.MustCompile(navStagesTitle)
+	navStepsRe       = regexp.MustCompile(navStepsTitle)
+	navLogRe         = regexp.MustCompile(navLogTitle)
+	navLoadingRe     = regexp.MustCompile(`Loading (?:job|build|stages|\S+ stage)\.\.\.|Loading .* stage…`)
+	navLogMatchRe    = regexp.MustCompile(`[1-9][0-9]*/[1-9][0-9]*`)
+	navHomeCrumbRe   = regexp.MustCompile(`(?i)Local.*home`)
 )
 
 type fixtureBuildInfo struct {
@@ -91,7 +96,203 @@ func runSearchJobBuildLog(ctx context.Context, sc *ScenarioContext) error {
 		return err
 	}
 
-	return nil
+	knownLogLine, err := fetchFixtureLogLine(ctx, sess, navJobURLPath, buildInfo.Number, navKnownLogText)
+	if err != nil {
+		return err
+	}
+	if err := openLogAndVerifyLine(ctx, sess, navJobName, buildInfo.Number, knownLogLine); err != nil {
+		return err
+	}
+
+	return navigateBackAndVerifyDestinations(ctx, sess, sc.Env.JenkinsURL, navJobName, buildInfo.Number)
+}
+
+// fetchFixtureLogLine verifies that wantMarker appears in Jenkins' read-only
+// consoleText for the exact correlated build and returns that marker string.
+func fetchFixtureLogLine(ctx context.Context, sess DriverSession, jobURLPath string, buildNum int, wantMarker string) (string, error) {
+	apiPath := fmt.Sprintf("%s/%d/consoleText", strings.TrimRight(jobURLPath, "/"), buildNum)
+	raw, err := sess.Jenkins(ctx, apiPath)
+	if err != nil {
+		return "", fmt.Errorf("fetching console log from %s: %w", apiPath, err)
+	}
+	logText := string(raw)
+	if !strings.Contains(logText, wantMarker) {
+		return "", fmt.Errorf("Jenkins console log %s missing expected line %q", apiPath, wantMarker)
+	}
+	return wantMarker, nil
+}
+
+// openLogAndVerifyLine opens the zoomed full console log (`L`), searches for
+// the Jenkins-verified line, and asserts it is rendered inside the [3] log pane
+// with a non-zero match counter and loaded status line.
+func openLogAndVerifyLine(
+	ctx context.Context,
+	sess DriverSession,
+	jobName string,
+	buildNum int,
+	knownLine string,
+) error {
+	if err := sess.SendKeys(ctx, "L"); err != nil {
+		return fmt.Errorf("opening zoomed console log for build #%d: %w", buildNum, err)
+	}
+	logCrumbRe := regexp.MustCompile(regexp.QuoteMeta(jobName) + `.*console`)
+	if _, err := sess.WaitCrumb(ctx, logCrumbRe, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("waiting for console log breadcrumb for build #%d: %w", buildNum, err)
+	}
+	logPane := driver.PaneRegionRegex(navLogRe)
+	if err := mustWait(ctx, sess, fmt.Sprintf("waiting for zoomed console log to load for build #%d", buildNum),
+		logPane,
+		driver.Present("Loaded:"),
+		driver.AbsentRegex(navLoadingRe),
+	); err != nil {
+		return err
+	}
+	if err := mustWait(ctx, sess, "waiting for zoomed log border indicator",
+		driver.ScreenRegion(),
+		driver.Present("zoomed"),
+	); err != nil {
+		return err
+	}
+
+	if err := sess.SendKeys(ctx, "/"); err != nil {
+		return fmt.Errorf("focusing log search input: %w", err)
+	}
+	if err := sess.Type(ctx, knownLine); err != nil {
+		return fmt.Errorf("typing known log line %q in log search: %w", knownLine, err)
+	}
+	if err := sess.SendKeys(ctx, "Enter"); err != nil {
+		return fmt.Errorf("submitting log search for %q: %w", knownLine, err)
+	}
+	if err := mustWait(ctx, sess, fmt.Sprintf("verifying Jenkins log line %q inside [3] log pane", knownLine),
+		logPane,
+		driver.Present(knownLine),
+		driver.PresentRegex(navLogMatchRe),
+	); err != nil {
+		return err
+	}
+	return snap(ctx, sess, "nav-06-log-viewer")
+}
+
+// navigateBackAndVerifyDestinations unwinds from zoomed log -> split build ->
+// job -> home, asserting the active destination breadcrumb and rejecting stale
+// foreground/background artifacts at every step.
+func navigateBackAndVerifyDestinations(
+	ctx context.Context,
+	sess DriverSession,
+	serverURL string,
+	jobName string,
+	buildNum int,
+) error {
+	// 1. Unzoom log back to split build page.
+	if err := sess.SendKeys(ctx, "z"); err != nil {
+		return fmt.Errorf("unzooming console log back to build #%d: %w", buildNum, err)
+	}
+	buildCrumbRe := regexp.MustCompile(regexp.QuoteMeta(jobName) + `.*\b` + fmt.Sprintf("%d", buildNum) + `\b`)
+	if _, err := sess.WaitCrumb(ctx, buildCrumbRe, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("waiting for build #%d breadcrumb after unzoom: %w", buildNum, err)
+	}
+	if err := mustWait(ctx, sess, "verifying console breadcrumb cleared after unzoom",
+		driver.FooterRegion(), driver.Absent("console")); err != nil {
+		return err
+	}
+	if err := mustWait(ctx, sess, fmt.Sprintf("verifying split build #%d active after unzoom", buildNum),
+		driver.ScreenRegion(),
+		driver.Present(fmt.Sprintf("Build #%d", buildNum)),
+		driver.Present("Stage ID:"),
+		driver.Absent("zoomed"),
+		driver.AbsentRegex(navLoadingRe),
+	); err != nil {
+		return err
+	}
+	if err := snap(ctx, sess, "nav-07-back-build"); err != nil {
+		return err
+	}
+
+	// 2. Return from build page to job page via Ctrl+J.
+	if err := sess.SendKeys(ctx, "C-j"); err != nil {
+		return fmt.Errorf("returning from build #%d to %s job page: %w", buildNum, navJobPath, err)
+	}
+	if _, err := sess.WaitCrumb(ctx, navJobCrumbRe, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("waiting for %s breadcrumb after returning from build: %w", navJobPath, err)
+	}
+	if err := waitJobBuildSelected(ctx, sess, buildNum); err != nil {
+		return fmt.Errorf("after returning to job page: %w", err)
+	}
+	if err := mustWait(ctx, sess, fmt.Sprintf("verifying Build #%d is no longer active on job page", buildNum),
+		driver.ScreenRegion(),
+		driver.Absent(fmt.Sprintf("Build #%d", buildNum)),
+		driver.AbsentRegex(navLoadingRe),
+	); err != nil {
+		return err
+	}
+	if err := snap(ctx, sess, "nav-08-back-job"); err != nil {
+		return err
+	}
+
+	// 3. Navigate back to Home via `b`.
+	if err := sess.SendKeys(ctx, "b"); err != nil {
+		return fmt.Errorf("navigating back from %s to home: %w", navJobPath, err)
+	}
+	if _, err := sess.WaitCrumb(ctx, navHomeCrumbRe, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("waiting for home breadcrumb after back navigation: %w", err)
+	}
+	serverRe := regexp.MustCompile(`Server\s+` + regexp.QuoteMeta(serverURL))
+	if err := mustWait(ctx, sess, "verifying home destination active after back navigation",
+		driver.ScreenRegion(),
+		driver.PresentRegex(serverRe),
+		driver.Absent("Health Score:"),
+		driver.Absent(fmt.Sprintf("Build #%d", buildNum)),
+	); err != nil {
+		return err
+	}
+	return snap(ctx, sess, "nav-09-back-home")
+}
+
+// Immediate assertion helpers used by offline negative tests to prove that
+// wrong build numbers, loading spinners, wrong panes, and stale backgrounds fail.
+
+func assertJobBuildSelectedNow(ctx context.Context, sess DriverSession, wantBuildNum int) error {
+	_, err := sess.AssertNow(ctx, driver.CheckSpec{
+		Region:  driver.PaneRegionRegex(navBuildsRe),
+		Clauses: []driver.Clause{driver.SelectedRegex(buildTokenRegex(wantBuildNum))},
+	})
+	return err
+}
+
+func assertBuildLoadedNow(ctx context.Context, sess DriverSession, buildNum int) error {
+	_, err := sess.AssertNow(ctx, driver.CheckSpec{
+		Region: driver.ScreenRegion(),
+		Clauses: []driver.Clause{
+			driver.Present(fmt.Sprintf("Build #%d", buildNum)),
+			driver.Present("Stage ID:"),
+			driver.AbsentRegex(navLoadingRe),
+		},
+	})
+	return err
+}
+
+func assertStageInPaneNow(ctx context.Context, sess DriverSession, stageName string) error {
+	_, err := sess.AssertNow(ctx, driver.CheckSpec{
+		Region:  driver.PaneRegionRegex(navStagesRe),
+		Clauses: []driver.Clause{driver.Selected(stageName)},
+	})
+	return err
+}
+
+func assertJobDestinationActiveNow(ctx context.Context, sess DriverSession, buildNum int) error {
+	if _, err := sess.AssertNow(ctx, driver.CheckSpec{
+		Region:  driver.FooterRegion(),
+		Clauses: []driver.Clause{driver.PresentRegex(navJobCrumbRe), driver.Absent("console")},
+	}); err != nil {
+		return err
+	}
+	if _, err := sess.AssertNow(ctx, driver.CheckSpec{
+		Region:  driver.ScreenRegion(),
+		Clauses: []driver.Clause{driver.Absent(fmt.Sprintf("Build #%d", buildNum))},
+	}); err != nil {
+		return err
+	}
+	return assertJobBuildSelectedNow(ctx, sess, buildNum)
 }
 
 // fetchFixtureStages reads the wfapi stage list for a specific build number
