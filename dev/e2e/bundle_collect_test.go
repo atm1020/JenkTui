@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -410,45 +411,56 @@ func TestCollectFailureBundleStepSelectionIgnoresPostFailureAndRecoveredFailures
 	}
 }
 
-func TestCollectFailureBundlePopulatesInvocationAndEnvironment(t *testing.T) {
+func TestRunCLIFailureBundlePreservesInvocationAndEnvironment(t *testing.T) {
 	t.Parallel()
 
 	tmp := t.TempDir()
-	cfg := driver.Config{
-		StateRoot:    filepath.Join(tmp, "state"),
-		EvidenceRoot: filepath.Join(tmp, "evid"),
-		JenkinsURL:   "http://127.0.0.1:18080",
-	}
-	fake := newFakeDriverSession(cfg, "col-inv-01")
-	bundleDir := filepath.Join(fake.EvidenceDir(), BundleDirName)
-
-	manifest, err := CollectFailureBundle(context.Background(), BundleCollectRequest{
-		BundleDir:     bundleDir,
-		Scenario:      Scenario{ID: "col-inv", Suite: "smoke", SeedProfile: SeedProfileSmoke},
-		SuiteRunID:    "e2e-inv-suite",
-		ScenarioRunID: "col-inv-01",
-		Index:         2,
-		CommandArgs:   []string{"-suite", "smoke", "-fail-fast"},
-		FailFast:      true,
-		Env: EnvInfo{
-			InstanceID:     "e2e-inv-suite",
-			JenkinsURL:     "http://127.0.0.1:18080",
-			JenkinsVersion: "2.541.2",
-			Image:          formatProvenanceImage("docker-jenkins-lts:latest", "sha256:abc123"),
-			FixtureVersion: formatFixtureVersion("sha256:deadbeef", "1702ab4", true),
-			SeedProfile:    SeedProfileSmoke,
+	evidenceRoot := filepath.Join(tmp, "evid")
+	args := []string{"-suite", "smoke", "-fail-fast", "-state-root", filepath.Join(tmp, "state"), "-evidence-root", evidenceRoot}
+	reg := testRegistry(t,
+		Scenario{
+			ID: "fail", Suite: "smoke", SeedProfile: SeedProfileSmoke,
+			Run: func(context.Context, *ScenarioContext) error { return errors.New("intentional failure") },
 		},
-		OriginalError: errors.New("boom"),
-	})
-	if err != nil {
-		t.Fatalf("CollectFailureBundle failed: %v", err)
+		Scenario{
+			ID: "not-run", Suite: "smoke", SeedProfile: SeedProfileSmoke,
+			Run: func(context.Context, *ScenarioContext) error {
+				t.Error("fail-fast should skip the second scenario")
+				return nil
+			},
+		},
+	)
+	var out, stderr bytes.Buffer
+	code := runCLIWithDeps(context.Background(), args, reg, cliDeps{
+		repoRoot: filepath.Join(tmp, "repo"),
+		builder:  func(_ context.Context, _, outPath string) (string, error) { return outPath, nil },
+		env: &fakeEnvBackend{startFn: func(_ context.Context, opts EnvStartOptions) (EnvInfo, error) {
+			return EnvInfo{
+				InstanceID:     opts.InstanceID,
+				JenkinsVersion: "2.541.2",
+				Image:          formatProvenanceImage("docker-jenkins-lts:latest", "sha256:abc123"),
+				FixtureVersion: formatFixtureVersion("sha256:deadbeef", "1702ab4", true),
+				SeedProfile:    opts.SeedProfile,
+			}, nil
+		}},
+	}, &out, &stderr)
+	if code != 1 || !strings.Contains(stderr.String(), "intentional failure") {
+		t.Fatalf("expected the deliberate scenario failure, exit=%d, stderr=%s", code, &stderr)
 	}
-
+	paths, err := filepath.Glob(filepath.Join(evidenceRoot, "*", "scenarios", "*", BundleDirName, bundleManifestFile))
+	if err != nil || len(paths) != 1 {
+		t.Fatalf("expected one failure manifest, got %v (err=%v)", paths, err)
+	}
+	manifest, err := ReadFailureManifest(paths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundleDir := filepath.Dir(paths[0])
 	if !manifest.Invocation.FailFast {
 		t.Error("expected Invocation.FailFast=true")
 	}
-	if strings.Join(manifest.Invocation.CommandArgs, " ") != "-suite smoke -fail-fast" {
-		t.Errorf("Invocation.CommandArgs=%v, want [-suite smoke -fail-fast]", manifest.Invocation.CommandArgs)
+	if strings.Join(manifest.Invocation.CommandArgs, " ") != strings.Join(args, " ") {
+		t.Errorf("Invocation.CommandArgs=%q, want %q", manifest.Invocation.CommandArgs, args)
 	}
 	if manifest.Environment.Image != "docker-jenkins-lts:latest (sha256:abc123)" {
 		t.Errorf("Environment.Image=%q", manifest.Environment.Image)

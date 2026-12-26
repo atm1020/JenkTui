@@ -45,6 +45,12 @@ original failure.
 - `expected`, `actual`, `original_error`
 - `collection_errors`, `omissions`, `artifacts` (each with `path`, `category`, `size_bytes`, `truncated`, `redacted`, `sha256`, `description`)
 
+`command_args` comes from the suite invocation and is sanitized before export.
+`fail_fast` is present when enabled. The disposable smoke backend reads `image`
+(image reference and ID when available) and `fixture_version` (seed digest and
+Git revision, when available) from the run's smoke provenance. These fields are
+omitted if the backend did not report them.
+
 ## Allowlists & Exclusions
 
 - **Logs allowlist:** `jenktui.log`, `jenkins.log` only.
