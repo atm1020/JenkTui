@@ -58,6 +58,9 @@ func runTriggerMyRuns(ctx context.Context, sc *ScenarioContext) error {
 	if err := assertTableRowCount(ctx, sess, "trigger_intents", 0); err != nil {
 		return err
 	}
+	if err := assertTableRowCount(ctx, sess, "runs", 0); err != nil {
+		return err
+	}
 	if err := openMobileAppViaGlobalSearch(ctx, sess); err != nil {
 		return err
 	}
@@ -76,10 +79,7 @@ func runTriggerMyRuns(ctx context.Context, sc *ScenarioContext) error {
 	if err != nil {
 		return err
 	}
-	waitCtx, cancel := context.WithTimeout(ctx, triggerRunTimeout)
-	defer cancel()
-	_, err = waitForTriggeredBuild(waitCtx, sess, baseline, queueID)
-	return err
+	return followTriggeredRun(ctx, sess, jobURL, baseline, queueID)
 }
 
 func observeTriggerJob(ctx context.Context, sess DriverSession, label string) (triggerJob, error) {

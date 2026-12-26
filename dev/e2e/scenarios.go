@@ -54,7 +54,7 @@ func registerDefaultScenarios(reg *Registry) {
 		ID:          "trigger-my-runs",
 		Suite:       DefaultSuiteName,
 		SeedProfile: SeedProfileSmoke,
-		Description: "Open the exact smoke job and verify the trigger confirmation cancels by default",
+		Description: "Cancel the default trigger, confirm once, and follow the correlated Jenkins build to completion in My Runs and SQLite",
 		Run:         runTriggerMyRuns,
 	})
 }
