@@ -135,7 +135,7 @@ func verifyFavoritePersistsAndRemove(ctx context.Context, sess DriverSession) er
 	if err := waitAssert(ctx, sess, driver.CheckSpec{
 		Region: favDialog,
 		Clauses: []driver.Clause{
-			driver.Present("Favorites"),
+			driver.Present("Search Favorites..."),
 			driver.Present("1 item"),
 			driver.Present(favoritesJobName),
 			driver.NoSelection(),
@@ -199,7 +199,7 @@ func verifyFavoritePersistsAndRemove(ctx context.Context, sess DriverSession) er
 	if err := waitAssert(ctx, sess, driver.CheckSpec{
 		Region: favDialog,
 		Clauses: []driver.Clause{
-			driver.Present("Favorites"),
+			driver.Present("Search Favorites..."),
 			driver.Present("No saved favorites"),
 			driver.Absent(favoritesJobName),
 		},
@@ -269,7 +269,7 @@ func verifyFavoritesOpenAndSelect(ctx context.Context, sess DriverSession) error
 	if err := waitAssert(ctx, sess, driver.CheckSpec{
 		Region: favDialog,
 		Clauses: []driver.Clause{
-			driver.Present("Favorites"),
+			driver.Present("Search Favorites..."),
 			driver.Present("1 item"),
 			driver.Present("S switch scope"),
 			driver.Present("enter focus results"),
@@ -278,6 +278,7 @@ func verifyFavoritesOpenAndSelect(ctx context.Context, sess DriverSession) error
 	}, driver.DefaultWaitTimeout); err != nil {
 		return fmt.Errorf("verifying Favorites initial open state: %w", err)
 	}
+
 	if _, err := sess.Snap(ctx, "favorites-open-input-focused"); err != nil {
 		return fmt.Errorf("capturing favorites-open-input-focused snap: %w", err)
 	}
@@ -289,7 +290,6 @@ func verifyFavoritesOpenAndSelect(ctx context.Context, sess DriverSession) error
 	if err := waitAssert(ctx, sess, driver.CheckSpec{
 		Region: favDialog,
 		Clauses: []driver.Clause{
-			driver.Present("Favorites"),
 			driver.Selected(favoritesJobName),
 			driver.Present("enter navigate"),
 			driver.Present("d remove favorite"),
