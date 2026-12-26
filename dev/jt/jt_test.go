@@ -3,11 +3,17 @@ package main
 import (
 	"bytes"
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/atm1020/jenktui/dev/driver"
 )
 
 func runJT(t *testing.T, args ...string) (code int, stdout, stderr string) {
@@ -194,4 +200,273 @@ func TestMoreUsageErrors(t *testing.T) {
 			t.Errorf("%s: missing example in %q", tt.name, stderr)
 		}
 	}
+}
+
+func startFakeJenkins(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/json", "/job/DevTeam/job/Frontend/job/mobile-app/api/json":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func buildFakeApp(t *testing.T) string {
+	t.Helper()
+	srcDir := t.TempDir()
+	src := `package main
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+)
+
+func main() {
+	home := os.Getenv("HOME")
+	logDir := filepath.Join(home, ".local", "share", "JenkTui", "logs")
+	_ = os.MkdirAll(logDir, 0o755)
+	_ = os.WriteFile(filepath.Join(logDir, "jenktui.log"), []byte("Starting JenkTui version=fake\n"), 0o644)
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-sigCh
+		os.Exit(0)
+	}()
+
+	fmt.Println("Jenkins   2.492.1")
+	fmt.Println("footer: home")
+
+	sc := bufio.NewScanner(os.Stdin)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "DIE" {
+			fmt.Println("DYING ON COMMAND")
+			time.Sleep(100 * time.Millisecond)
+			os.Exit(1)
+		}
+		fmt.Printf("ECHO:%s\n", line)
+		fmt.Printf("footer: %s\n", line)
+	}
+}
+`
+	if err := os.WriteFile(filepath.Join(srcDir, "go.mod"), []byte("module fakeapp\n\ngo 1.25\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "main.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(srcDir, "fake-jenktui")
+	cmd := exec.CommandContext(context.Background(), "go", "build", "-o", bin, ".")
+	cmd.Dir = srcDir
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build fake app: %v\n%s", err, out)
+	}
+	return bin
+}
+
+func TestSharedSessionBetweenGoAndJT(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not installed")
+	}
+	jenkins := startFakeJenkins(t)
+	bin := buildFakeApp(t)
+	bg := context.Background()
+
+	t.Run("Go launches, jt drives and tears down", func(t *testing.T) {
+		root := isolate(t)
+		stateRoot := filepath.Join(root, "state")
+		evidRoot := filepath.Join(root, "evidence")
+		t.Setenv("JT_JENKINS_URL", jenkins.URL)
+		// Deliberately leave JT_BINARY unset so jt doctor proves it uses the
+		// shared binary-path metadata written by the Go driver.
+		t.Setenv("JT_BINARY", "")
+
+		const runID = "shared-go-to-jt"
+		sess, err := driver.NewSession(driver.Config{
+			BinaryPath:   bin,
+			JenkinsURL:   jenkins.URL,
+			StateRoot:    stateRoot,
+			EvidenceRoot: evidRoot,
+			PollInterval: 50 * time.Millisecond,
+		}, runID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _, _ = sess.Down(bg) })
+
+		res, err := sess.Up(bg)
+		if err != nil {
+			t.Fatalf("Go Up failed: %v", err)
+		}
+		if res.State != "home" {
+			t.Fatalf("Up state = %q, want home", res.State)
+		}
+
+		// Operate the exact same session through jt.
+		if code, out, stderr := runJT(t, "doctor", runID); code != 0 || !strings.Contains(out, "ok   pane runs our binary") {
+			t.Fatalf("jt doctor: code=%d out=%q stderr=%q", code, out, stderr)
+		}
+		if code, _, stderr := runJT(t, "type", runID, "from-jt"); code != 0 {
+			t.Fatalf("jt type: code=%d stderr=%q", code, stderr)
+		}
+		if code, _, stderr := runJT(t, "keys", runID, "Enter"); code != 0 {
+			t.Fatalf("jt keys: code=%d stderr=%q", code, stderr)
+		}
+		if code, out, stderr := runJT(t, "wait", runID, "ECHO:from-jt", "5"); code != 0 || !strings.Contains(out, "wait matched /ECHO:from-jt/") {
+			t.Fatalf("jt wait: code=%d out=%q stderr=%q", code, out, stderr)
+		}
+		if code, out, stderr := runJT(t, "crumb", runID, "footer: from-jt", "5"); code != 0 || !strings.Contains(out, "crumb matched") {
+			t.Fatalf("jt crumb: code=%d out=%q stderr=%q", code, out, stderr)
+		}
+		if code, out, stderr := runJT(t, "screen", runID); code != 0 || !strings.Contains(out, "ECHO:from-jt") {
+			t.Fatalf("jt screen: code=%d out=%q stderr=%q", code, out, stderr)
+		}
+		if code, out, stderr := runJT(t, "snap", runID, "shared-shot"); code != 0 || !strings.Contains(out, "shared-shot.txt") {
+			t.Fatalf("jt snap: code=%d out=%q stderr=%q", code, out, stderr)
+		}
+
+		// Go API reads the screen state driven by jt.
+		screen, err := sess.Screen(bg)
+		if err != nil || !strings.Contains(screen, "ECHO:from-jt") {
+			t.Fatalf("Go Screen after jt input = %q, %v", screen, err)
+		}
+
+		// jt tears down the session started by Go.
+		if code, out, stderr := runJT(t, "down", runID); code != 0 || !strings.HasPrefix(out, "stopped RUN="+runID) {
+			t.Fatalf("jt down: code=%d out=%q stderr=%q", code, out, stderr)
+		}
+		if sess.Alive(bg) {
+			t.Error("Go Alive still true after jt down")
+		}
+		if _, err := os.Stat(sess.StateDir()); !os.IsNotExist(err) {
+			t.Errorf("state dir still exists after jt down: %v", err)
+		}
+		transcript, err := os.ReadFile(filepath.Join(sess.EvidenceDir(), "transcript.log"))
+		if err != nil {
+			t.Fatalf("reading shared transcript: %v", err)
+		}
+		for _, want := range []string{"up:", "ready: home", "type: from-jt", "keys: Enter", "wait ok: /ECHO:from-jt/", "snap: shared-shot", "down"} {
+			if !strings.Contains(string(transcript), want) {
+				t.Errorf("transcript missing %q:\n%s", want, transcript)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(sess.EvidenceDir(), "server.json")); !os.IsNotExist(err) {
+			t.Error("server.json must not be copied into evidence")
+		}
+	})
+
+	t.Run("jt launches, Go drives and tears down", func(t *testing.T) {
+		root := isolate(t)
+		stateRoot := filepath.Join(root, "state")
+		evidRoot := filepath.Join(root, "evidence")
+		t.Setenv("JT_JENKINS_URL", jenkins.URL)
+		t.Setenv("JT_BINARY", bin)
+
+		const runID = "shared-jt-to-go"
+		if code, out, stderr := runJT(t, "up", runID); code != 0 || !strings.Contains(out, "ready RUN="+runID+" state=home") {
+			t.Fatalf("jt up: code=%d out=%q stderr=%q", code, out, stderr)
+		}
+
+		// Attach via Go API without supplying BinaryPath.
+		sess, err := driver.NewSession(driver.Config{
+			JenkinsURL:   jenkins.URL,
+			StateRoot:    stateRoot,
+			EvidenceRoot: evidRoot,
+			PollInterval: 50 * time.Millisecond,
+		}, runID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _, _ = sess.Down(bg) })
+
+		report, err := sess.Doctor(bg)
+		if err != nil {
+			var buf bytes.Buffer
+			report.Format(&buf)
+			t.Fatalf("Go Doctor on jt-launched session failed: %v\n%s", err, buf.String())
+		}
+
+		// Verify CLI live-session invalid argument exit codes while up.
+		if code, _, stderr := runJT(t, "wait", runID, "[bad-regex"); code != 2 || !strings.Contains(stderr, "bad REGEX") {
+			t.Errorf("jt wait bad regex: code=%d stderr=%q", code, stderr)
+		}
+		if code, _, stderr := runJT(t, "crumb", runID, "home", "0"); code != 2 || !strings.Contains(stderr, "positive number") {
+			t.Errorf("jt crumb bad seconds: code=%d stderr=%q", code, stderr)
+		}
+		if code, _, stderr := runJT(t, "snap", runID, "../escape"); code != 2 || !strings.Contains(stderr, "must match") {
+			t.Errorf("jt snap bad name: code=%d stderr=%q", code, stderr)
+		}
+
+		// Drive via Go API and verify through both Go and jt.
+		if err := sess.Type(bg, "from-go"); err != nil {
+			t.Fatal(err)
+		}
+		if err := sess.SendKeys(bg, "Enter"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sess.Wait(bg, regexp.MustCompile("ECHO:from-go"), 5*time.Second); err != nil {
+			t.Fatalf("Go Wait failed: %v", err)
+		}
+		if _, err := sess.WaitCrumb(bg, regexp.MustCompile("footer: from-go"), 5*time.Second); err != nil {
+			t.Fatalf("Go WaitCrumb failed: %v", err)
+		}
+		if code, out, stderr := runJT(t, "screen", runID); code != 0 || !strings.Contains(out, "ECHO:from-go") {
+			t.Fatalf("jt screen after Go input: code=%d out=%q stderr=%q", code, out, stderr)
+		}
+
+		// Kill the app inside the pane and confirm jt keys/type fail with exit 1.
+		if err := sess.Type(bg, "DIE"); err != nil {
+			t.Fatal(err)
+		}
+		if err := sess.SendKeys(bg, "Enter"); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for !sess.PaneDead(bg) {
+			if time.Now().After(deadline) {
+				t.Fatal("pane did not die after DIE")
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if code, _, stderr := runJT(t, "keys", runID, "Enter"); code != 1 || !strings.Contains(stderr, "dead") {
+			t.Errorf("jt keys on dead pane: code=%d stderr=%q, want exit 1", code, stderr)
+		}
+		if code, _, stderr := runJT(t, "type", runID, "nope"); code != 1 || !strings.Contains(stderr, "dead") {
+			t.Errorf("jt type on dead pane: code=%d stderr=%q, want exit 1", code, stderr)
+		}
+
+		// Go API tears down the session started by jt.
+		if _, err := sess.Down(bg); err != nil {
+			t.Fatalf("Go Down failed: %v", err)
+		}
+		if code, _, stderr := runJT(t, "screen", runID); code != 2 || !strings.Contains(stderr, "no instance for RUN="+runID) {
+			t.Errorf("jt screen after Go Down: code=%d stderr=%q", code, stderr)
+		}
+		if code, out, _ := runJT(t, "list"); code != 0 || strings.Contains(out, runID) {
+			t.Errorf("jt list after Go Down still contains %s: code=%d out=%q", runID, code, out)
+		}
+		transcript, err := os.ReadFile(filepath.Join(sess.EvidenceDir(), "transcript.log"))
+		if err != nil {
+			t.Fatalf("reading shared transcript: %v", err)
+		}
+		for _, want := range []string{"up:", "ready: home", "type: from-go", "keys: Enter", "wait ok: /ECHO:from-go/", "crumb ok: /footer: from-go/", "down"} {
+			if !strings.Contains(string(transcript), want) {
+				t.Errorf("transcript missing %q:\n%s", want, transcript)
+			}
+		}
+	})
 }
