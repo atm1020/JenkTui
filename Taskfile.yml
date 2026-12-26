@@ -336,6 +336,11 @@ tasks:
     cmds:
       - go run ./dev/seed -url {{.TLS_URL}} -ca {{.TLS_CA}} {{.CLI_ARGS}}
 
+  seed:smoke:
+    desc: Prepare and verify minimal smoke fixtures (DevTeam/Frontend/mobile-app + QA/smoke-tests)
+    cmds:
+      - go run ./dev/seed {{.CLI_ARGS}} smoke
+
   certs:
     desc: Issue the dev CA and server certificate for the HTTPS Jenkins stack
     cmds:
@@ -483,3 +488,18 @@ tasks:
       - docker compose -f {{.COMPOSE_FILE}} rm -sf jenkins-2479
       - docker volume rm -f jenkins_2479_home
       - docker compose -f {{.COMPOSE_FILE}} up -d jenkins-2479
+
+  jenkins:smoke:up:
+    desc: Start or reuse an owned disposable Jenkins LTS smoke instance on 127.0.0.1:18080 and prepare minimal smoke fixtures
+    cmds:
+      - go run ./dev/smoke up {{.CLI_ARGS}}
+
+  jenkins:smoke:verify:
+    desc: Verify readiness and smoke fixture state on an owned disposable Jenkins LTS smoke instance
+    cmds:
+      - go run ./dev/smoke verify {{.CLI_ARGS}}
+
+  jenkins:smoke:down:
+    desc: Stop and remove only the owned disposable Jenkins LTS smoke container and volume
+    cmds:
+      - go run ./dev/smoke down {{.CLI_ARGS}}

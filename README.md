@@ -557,6 +557,19 @@ task seed:tls         # same fixtures over HTTPS on :8443
 
 Extra users (`developer`, `qa`, `ops`) use matching passwords. Jobs cover the cases the TUI needs: long logs, flaky failures, in-progress pulse, parameters, artifacts, approvals, and a long build history.
 
+### Disposable smoke Jenkins
+
+For automated smoke runs on fresh disposable storage without touching the developer `jenkins-lts` container (`:8080`) or `jenkins_lts_home` volume, reuse the existing `docker-jenkins-lts:latest` image with owned resources (`jenktui-smoke-<id>` container and `jenktui-smoke-<id>-home` volume, bound to `127.0.0.1:18080`):
+
+```bash
+task jenkins:smoke:up                          # start/reuse disposable LTS + prepare minimal smoke fixtures
+task jenkins:smoke:up -- -provenance-out p.json # also record version, plugins, image ID, and fixture digest
+task jenkins:smoke:verify                      # verify readiness and fixture state without mutating builds
+task jenkins:smoke:down                        # remove only the owned smoke container and volume
+```
+
+Smoke mode (`task seed:smoke` / `go run ./dev/seed smoke`) selects only `DevTeam/Frontend/mobile-app` (one completed, verified `SUCCESS` build with expected stages and console log) and `QA/smoke-tests` (trigger-ready, zero historical builds), suppresses startup demo jobs so `mobile-app` selection is unambiguous, and skips re-triggering builds on repeated preparation.
+
 ### Run and debug the TUI
 
 The TUI owns the terminal, so a normal in-process debugger in the same pane will fight Bubble Tea. Use headless Delve and attach from another terminal or your IDE.
