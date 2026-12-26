@@ -84,6 +84,9 @@ func (s *Session) Recorder() EventRecorder {
 }
 
 func (s *Session) recordEvent(ev RecordedEvent) {
+	if ev.Kind == EventAssert || ev.Kind == EventWait {
+		s.history.add(string(ev.Kind)+":"+string(ev.Outcome), "")
+	}
 	box := s.recorder.Load()
 	if box == nil || box.r == nil {
 		return

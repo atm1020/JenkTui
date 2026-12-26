@@ -70,6 +70,7 @@ func (s *Session) sendKeys(ctx context.Context, sensitive bool, keys ...string) 
 		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "keys", Input: joined, Outcome: outcomeForError(err), Error: err.Error(), Sensitive: sensitive, DurationMS: time.Since(start).Milliseconds()})
 		return err
 	}
+	s.history.add("keys", "")
 	if _, err := s.runTmux(ctx, sensitive, append([]string{"send-keys", "-t", "jt"}, keys...)...); err != nil {
 		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "keys", Input: joined, Outcome: outcomeForError(err), Error: err.Error(), Sensitive: sensitive, DurationMS: time.Since(start).Milliseconds()})
 		return err
@@ -94,6 +95,7 @@ func (s *Session) Type(ctx context.Context, text string) error {
 		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "type", Input: text, Outcome: outcomeForError(err), Error: err.Error(), Sensitive: true, DurationMS: time.Since(start).Milliseconds()})
 		return err
 	}
+	s.history.add("type", "")
 	if _, err := s.runTmux(ctx, true, "send-keys", "-t", "jt", "-l", "--", text); err != nil {
 		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "type", Input: text, Outcome: outcomeForError(err), Error: err.Error(), Sensitive: true, DurationMS: time.Since(start).Milliseconds()})
 		return err
@@ -255,7 +257,7 @@ func (s *Session) ScreenANSI(ctx context.Context) (string, error) {
 	if err := s.needAlive(ctx); err != nil {
 		return "", err
 	}
-	return s.tmux(ctx, "capture-pane", "-p", "-e", "-t", "jt")
+	return s.captureScreen(ctx, true)
 }
 
 var snapName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
@@ -275,7 +277,7 @@ func (s *Session) Snap(ctx context.Context, name string) (SnapResult, error) {
 	if err != nil {
 		return SnapResult{}, err
 	}
-	colored, err := s.tmux(ctx, "capture-pane", "-p", "-e", "-t", "jt")
+	colored, err := s.captureScreen(ctx, true)
 	if err != nil {
 		return SnapResult{}, err
 	}

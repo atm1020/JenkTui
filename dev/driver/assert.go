@@ -130,7 +130,7 @@ type sessionFrameSource struct {
 }
 
 func (sf sessionFrameSource) captureANSI(ctx context.Context) (string, error) {
-	return sf.s.tmux(ctx, "capture-pane", "-p", "-e", "-t", "jt")
+	return sf.s.captureScreen(ctx, true)
 }
 
 func (sf sessionFrameSource) paneDead(ctx context.Context) bool {
