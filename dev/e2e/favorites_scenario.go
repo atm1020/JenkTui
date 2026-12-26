@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/atm1020/jenktui/dev/driver"
@@ -90,7 +91,171 @@ func runFavoritesLifecycle(ctx context.Context, sc *ScenarioContext) error {
 		return err
 	}
 
+	// Verify exact server_id, url, and kind in read-only runs.db.
+	expectedURL := strings.TrimRight(sc.Env.JenkinsURL, "/") + favoritesJobURLPath
+	if err := verifyFavoriteDBRow(ctx, sess, favoritesServerID, expectedURL, favoritesJobKind); err != nil {
+		return err
+	}
+
+	// Restart with the same isolated state and prove the favorite persists.
+	pidBefore, err := sess.PanePID(ctx)
+	if err != nil {
+		return fmt.Errorf("reading process PID before restart: %w", err)
+	}
+	restarted, err := sc.Restart(ctx)
+	if err != nil {
+		return err
+	}
+	if restarted.State != "home" {
+		return fmt.Errorf("expected post-restart state %q, got %q", "home", restarted.State)
+	}
+	pidAfter, err := sess.PanePID(ctx)
+	if err != nil {
+		return fmt.Errorf("reading process PID after restart: %w", err)
+	}
+	if pidAfter == pidBefore {
+		return fmt.Errorf("restart did not launch a fresh process (PID remained %d)", pidAfter)
+	}
+	if err := assertHomeScreen(ctx, sc); err != nil {
+		return fmt.Errorf("after restart: %w", err)
+	}
+
+	if err := verifyFavoritePersistsAndRemove(ctx, sess); err != nil {
+		return err
+	}
+
 	return nil
+}
+
+func verifyFavoritePersistsAndRemove(ctx context.Context, sess DriverSession) error {
+	favDialog := driver.DialogRegion(favoritesTitle)
+	if err := sess.SendKeys(ctx, "f"); err != nil {
+		return fmt.Errorf("reopening Favorites after restart: %w", err)
+	}
+	if err := waitAssert(ctx, sess, driver.CheckSpec{
+		Region: favDialog,
+		Clauses: []driver.Clause{
+			driver.Present("Favorites"),
+			driver.Present("1 item"),
+			driver.Present(favoritesJobName),
+			driver.NoSelection(),
+		},
+	}, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("verifying favorite persisted after restart: %w", err)
+	}
+	if _, err := sess.Snap(ctx, "favorites-persisted-after-restart"); err != nil {
+		return fmt.Errorf("capturing favorites-persisted-after-restart snap: %w", err)
+	}
+
+	// Select the favorite row and delete it with `d`.
+	if err := sess.SendKeys(ctx, "Enter"); err != nil {
+		return fmt.Errorf("focusing persisted favorite row: %w", err)
+	}
+	if err := waitAssert(ctx, sess, driver.CheckSpec{
+		Region: favDialog,
+		Clauses: []driver.Clause{
+			driver.Selected(favoritesJobName),
+			driver.Present("d remove favorite"),
+		},
+	}, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("waiting for persisted favorite row selection: %w", err)
+	}
+	if err := sess.SendKeys(ctx, "d"); err != nil {
+		return fmt.Errorf("pressing d to remove favorite: %w", err)
+	}
+	if err := waitAssert(ctx, sess, driver.CheckSpec{
+		Region:  driver.FooterRegion(),
+		Clauses: []driver.Clause{driver.Present("Removed from favorites")},
+	}, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("waiting for removed-from-favorites toast: %w", err)
+	}
+	if err := waitAssert(ctx, sess, driver.CheckSpec{
+		Region: favDialog,
+		Clauses: []driver.Clause{
+			driver.Present("No saved favorites"),
+			driver.Absent(favoritesJobName),
+		},
+	}, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("verifying empty Favorites list after removal: %w", err)
+	}
+	if _, err := sess.Snap(ctx, "favorites-after-remove"); err != nil {
+		return fmt.Errorf("capturing favorites-after-remove snap: %w", err)
+	}
+
+	if err := assertTableRowCount(ctx, sess, "favorites", 0); err != nil {
+		return fmt.Errorf("verifying empty favorites table after removal: %w", err)
+	}
+
+	// Close and reopen Favorites to prove deletion persisted.
+	if err := sess.SendKeys(ctx, "C-c"); err != nil {
+		return fmt.Errorf("closing Favorites picker after removal: %w", err)
+	}
+	if err := waitRegionGone(ctx, sess, favDialog, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("waiting for Favorites picker to close: %w", err)
+	}
+	if err := sess.SendKeys(ctx, "f"); err != nil {
+		return fmt.Errorf("reopening Favorites picker to confirm deletion: %w", err)
+	}
+	if err := waitAssert(ctx, sess, driver.CheckSpec{
+		Region: favDialog,
+		Clauses: []driver.Clause{
+			driver.Present("Favorites"),
+			driver.Present("No saved favorites"),
+			driver.Absent(favoritesJobName),
+		},
+	}, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("verifying Favorites remains empty after reopen: %w", err)
+	}
+	if _, err := sess.Snap(ctx, "favorites-reopened-empty"); err != nil {
+		return fmt.Errorf("capturing favorites-reopened-empty snap: %w", err)
+	}
+	if err := sess.SendKeys(ctx, "C-c"); err != nil {
+		return fmt.Errorf("closing empty Favorites picker: %w", err)
+	}
+	if err := waitRegionGone(ctx, sess, favDialog, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("waiting for empty Favorites picker to close: %w", err)
+	}
+	return nil
+}
+
+func verifyFavoriteDBRow(ctx context.Context, sess DriverSession, wantServerID, wantURL, wantKind string) error {
+	out, err := sess.QueryDB(ctx, "SELECT server_id, url, kind FROM favorites")
+	if err != nil {
+		return fmt.Errorf("querying favorites row in read-only runs.db: %w", err)
+	}
+	rows, err := parseTableRows(out)
+	if err != nil {
+		return fmt.Errorf("parsing favorites query output (%q): %w", strings.TrimSpace(out), err)
+	}
+	if len(rows) != 1 {
+		return fmt.Errorf("expected 1 row in favorites table, got %d (%q)", len(rows), strings.TrimSpace(out))
+	}
+	fields := rows[0]
+	if len(fields) != 3 {
+		return fmt.Errorf("expected 3 columns (server_id, url, kind) in favorites row, got %d: %v", len(fields), fields)
+	}
+	gotServerID, gotURL, gotKind := fields[0], fields[1], fields[2]
+	if gotServerID != wantServerID || gotURL != wantURL || gotKind != wantKind {
+		return fmt.Errorf("favorites row mismatch: got (server_id=%q url=%q kind=%q), want (server_id=%q url=%q kind=%q)",
+			gotServerID, gotURL, gotKind, wantServerID, wantURL, wantKind)
+	}
+	return nil
+}
+
+func parseTableRows(out string) ([][]string, error) {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) < 2 {
+		return nil, fmt.Errorf("expected header and separator lines, got %d line(s)", len(lines))
+	}
+	var rows [][]string
+	for _, line := range lines[2:] {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		rows = append(rows, strings.Fields(trimmed))
+	}
+	return rows, nil
 }
 
 // verifyFavoritesOpenAndSelect opens Favorites with `f`, verifies the dialog title,
@@ -285,4 +450,14 @@ func waitAssert(ctx context.Context, sess DriverSession, spec driver.CheckSpec, 
 		case <-ticker.C:
 		}
 	}
+}
+
+func waitRegionGone(ctx context.Context, sess DriverSession, region driver.RegionSpec, timeout time.Duration) error {
+	if ac, ok := sess.(assertCapableSession); ok {
+		return ac.WaitRegionGone(ctx, region, timeout)
+	}
+	return waitAssert(ctx, sess, driver.CheckSpec{
+		Region:     region,
+		RegionGone: true,
+	}, timeout)
 }
