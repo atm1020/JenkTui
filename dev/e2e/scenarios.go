@@ -15,8 +15,9 @@ import (
 )
 
 const (
-	scenarioHomeAuthenticated = "home-authenticated"
-	scenarioHomeRestartState  = "home-restart-state"
+	scenarioHomeAuthenticated  = "home-authenticated"
+	scenarioHomeRestartState   = "home-restart-state"
+	scenarioFavoritesLifecycle = "favorites-lifecycle"
 )
 
 var (
@@ -41,6 +42,13 @@ func registerDefaultScenarios(reg *Registry) {
 		SeedProfile: SeedProfileSmoke,
 		Description: "Explicit restart launches a fresh process while retaining only this scenario's isolated config and database state",
 		Run:         runHomeRestartState,
+	})
+	reg.MustRegister(Scenario{
+		ID:          scenarioFavoritesLifecycle,
+		Suite:       DefaultSuiteName,
+		SeedProfile: SeedProfileSmoke,
+		Description: "Favorites entry point (f): start empty, find mobile-app via Global Search, add favorite, verify toast/bookmark/picker/overlay/SQLite/restart/removal",
+		Run:         runFavoritesLifecycle,
 	})
 }
 

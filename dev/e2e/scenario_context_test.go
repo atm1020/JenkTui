@@ -184,6 +184,42 @@ func (f *fakeDriverSession) WaitCrumb(_ context.Context, re *regexp.Regexp, _ ti
 	return f.screen, nil
 }
 
+func (f *fakeDriverSession) evalAssert(spec driver.CheckSpec, mode string, timeout time.Duration) (driver.CheckResult, error) {
+	frame := driver.ParseFrame(f.screen)
+	res := driver.Evaluate(frame, spec)
+	if res.OK {
+		return res, nil
+	}
+	var rect *driver.Rect
+	if res.HasRegion {
+		r := res.Region.Outer
+		rect = &r
+	}
+	return res, &driver.AssertError{
+		Err:           res.RegionErr,
+		Spec:          spec,
+		ResolvedRect:  rect,
+		Mode:          mode,
+		Timeout:       timeout,
+		FramesChecked: 1,
+		Failures:      res.Failures,
+		LastFrame:     frame,
+	}
+}
+
+func (f *fakeDriverSession) AssertNow(_ context.Context, spec driver.CheckSpec) (driver.CheckResult, error) {
+	return f.evalAssert(spec, "now", 0)
+}
+
+func (f *fakeDriverSession) WaitAssert(_ context.Context, spec driver.CheckSpec, timeout time.Duration) (driver.CheckResult, error) {
+	return f.evalAssert(spec, "wait", timeout)
+}
+
+func (f *fakeDriverSession) WaitRegionGone(ctx context.Context, region driver.RegionSpec, timeout time.Duration) error {
+	_, err := f.WaitAssert(ctx, driver.CheckSpec{Region: region, RegionGone: true}, timeout)
+	return err
+}
+
 func (f *fakeDriverSession) SendKeys(_ context.Context, _ ...string) error { return nil }
 func (f *fakeDriverSession) Type(_ context.Context, _ string) error        { return nil }
 func (f *fakeDriverSession) QueryDB(_ context.Context, _ string) (string, error) {

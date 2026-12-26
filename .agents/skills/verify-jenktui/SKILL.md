@@ -378,6 +378,7 @@ task test:e2e -- -list
 task test:e2e
 task test:e2e -- -scenario home-authenticated
 task test:e2e -- -scenario home-restart-state,home-authenticated
+task test:e2e -- -scenario favorites-lifecycle
 ```
 
 `dev/e2e` builds JenkTui once, reuses `dev/smoke` to start and tear down one

@@ -49,3 +49,19 @@ picker, so typing `S` switches scopes rather than entering `'S'`.
 
 See [server selection](./server-selector.md) for the server isolation check.
 Finish with `jt down RUN`.
+
+## Automated E2E scenario
+
+`favorites-lifecycle` in `dev/e2e/favorites_scenario.go` (suite `smoke`)
+automates the `f` Favorites entry point end to end: empty start, Global Search
+for `DevTeam/Frontend/mobile-app`, selected build row, `F` add + toast/bookmark,
+picker open state (title, `1 item`, focused input, no selection), `Enter`
+selection + updated help without opening the job, overlay rejection of the
+underlying job, read-only SQLite verification (`server_id`, `url`, `kind`),
+state-retaining restart persistence, removal via `d`, close/reopen empty proof,
+and named before/after snaps.
+
+```bash
+task test:e2e -- -scenario favorites-lifecycle
+task test:e2e -- -scenario favorites-lifecycle,home-authenticated
+```
