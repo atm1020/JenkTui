@@ -338,6 +338,35 @@ Proof standards:
   they are the feature under test. If they are, say in the proof which effect
   you observed.
 
+### Inspect an E2E failure bundle offline
+
+Point `jt inspect` at the captured `failure-bundle/` directory, not the live RUN.
+No Docker, Jenkins, tmux, JenkTui binary, or live config is needed:
+
+```bash
+B='dist/e2e/<suite-run-id>/scenarios/<scenario-run-id>/failure-bundle'  # substitute the actual path
+$J inspect "$B"                                               # failure frame, text and regions
+$J inspect "$B" --frame before --dialog Favorites --cell 12,40 # saved region, highlight and cell style
+$J inspect "$B" --assertions                                  # discover recorded sequence numbers
+$J inspect "$B" --event 17                                    # evaluate assertion #17 on failure frame
+$J inspect "$B" --event 17 --frame before                     # compare against the before frame
+```
+
+Use the actual bundle path and sequence number. `--pane TITLE` selects a pane
+instead of a dialog. Cell coordinates are zero-based `ROW,COL` in display
+columns; a wide glyph's continuation reports its lead column and width. Style
+and highlight observations require an ANSI capture. Use inspection rather than
+printing raw ANSI from an untrusted bundle: `jt inspect` quotes text, accepts
+only SGR styling in ANSI frames, and does not execute events or links.
+
+`PASS`/`FAIL` describes the recorded predicate **on the selected frame**, not
+what happened at assertion time. v1 did not retain assertion-time frames or
+poll/stability observations. Missing, truncated, or redacted captures and
+assertions without a recoverable terminal predicate produce no verdict. Exit
+1 covers failed checks, no verdict, or invalid bundle; read the diagnostic to
+distinguish them. For live reproduction, rerun the scenario against disposable
+Jenkins as described below; offline inspection is not live proof.
+
 ## Cleanup
 
 ```bash
