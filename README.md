@@ -574,7 +574,7 @@ Smoke mode (`task seed:smoke` / `go run ./dev/seed smoke`) selects only `DevTeam
 
 ### End-to-end scenarios
 
-Ordinary unit and race tests (`task test`, `task check`) run completely offline and require neither Docker nor `tmux`. To run the opt-in end-to-end suite against a disposable Jenkins LTS instance, use the same command locally and in CI:
+Ordinary unit and race tests (`task test`, `task check`) run completely offline and require neither Docker nor `tmux`. Run the opt-in end-to-end suite locally against disposable Jenkins LTS; live CI is [planned](docs/e2e.md#implementation-roadmap-future).
 
 ```bash
 task test:e2e -- -list                                          # list suites and scenario IDs (offline)
@@ -585,7 +585,7 @@ task test:e2e -- -scenario trigger-my-runs                      # follow one UI 
 task test:e2e -- -scenario home-restart-state,home-authenticated # run scenarios in explicit order
 ```
 
-Prerequisites: Go, Task, `tmux`, and Docker with the local `docker-jenkins-lts:latest` image (built once with `docker build -t docker-jenkins-lts:latest -f dev/docker/Dockerfile dev/docker` or `task jenkins:lts`; inside `nix develop`, Go, Task, and `tmux` are provided automatically).
+Prerequisites: Go, Task, `tmux`, and access to Docker with the local `docker-jenkins-lts:latest` image. If the image is missing, build it with `docker build -t docker-jenkins-lts:latest -f dev/docker/Dockerfile dev/docker`; there is no need to start the developer Jenkins stack. `nix develop` provides Go, Task, and `tmux`.
 
 Each invocation:
 
@@ -595,7 +595,7 @@ Each invocation:
 - supports explicit state-retaining restart within a scenario (`sc.Restart(ctx)`) without leaking state to other scenarios
 - verifies health (`Doctor`, failing on crashes, panics, or `router bug:` lines) before and after driving, captures before/after evidence without `server.json` or API tokens, and cleans up only its owned container, volume, tmux server, and temporary state on success, failure, or `SIGINT`
 
-To add a new scenario, register a `Scenario` entry in `registerDefaultScenarios` in `dev/e2e/scenarios.go` with a stable ID, suite, seed profile, description, and `Run` function using `ScenarioContext` (`Start`, `Restart`, `VerifyBaseline`, `OwnedJobName`, `DeferCleanup`).
+See the [E2E design](docs/e2e.md) for architecture, coverage, and roadmap, or the [E2E standards](E2E_STANDARDS.md) to add or change a scenario.
 
 ### Run and debug the TUI
 

@@ -30,6 +30,7 @@ it, or carry it explicitly: `CGO_ENABLED=1 go test -race ./...`.
   Before implementing configuration, directory/XDG, cross-platform, or Bubble Tea
   patterns, follow [reference-repos](.agents/skills/reference-repos/SKILL.md).
 - **Rendering/styles:** [styling](CODING_STANDARDS.md#styling).
+- **E2E scenarios or user-facing changes:** [E2E standards](E2E_STANDARDS.md).
 - **Application changes:** mandatory [live verification](CODING_STANDARDS.md#live-verification)
   for `src/{ui,poll,store,notification,config,context,buildstatus,jobref}/` or `main.go`.
 - **Frame-path changes or any performance claim:** mandatory
