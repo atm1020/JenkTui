@@ -626,6 +626,42 @@ func classifyBoxes(f *Frame, boxes []FramedBox) {
 		}
 	}
 
+	// Also detect partially overlapping boxes (e.g. a modal starting at y=2 whose
+	// vertical walls cut across a background pane's top border at y=5).
+	for i := range boxes {
+		for j := i + 1; j < len(boxes); j++ {
+			ri, rj := boxes[i].Rect, boxes[j].Rect
+			if !ri.Intersects(rj) || ri.ContainsRect(rj) || rj.ContainsRect(ri) {
+				continue
+			}
+			over, under := j, i
+			iOver := boxWallCrossesHorizontalEdge(f, ri, rj)
+			jOver := boxWallCrossesHorizontalEdge(f, rj, ri)
+			switch {
+			case iOver && !jOver:
+				over, under = i, j
+			case jOver && !iOver:
+				over, under = j, i
+			default:
+				// Tie-breaker: a horizontally inset modal sits over a wider edge-anchored pane.
+				iInset := ri.X > 0 && ri.Right() < f.width
+				jInset := rj.X > 0 && rj.Right() < f.width
+				if iInset && !jInset {
+					over, under = i, j
+				} else if jInset && !iInset {
+					over, under = j, i
+				} else if ri.W*ri.H < rj.W*rj.H {
+					over, under = i, j
+				}
+			}
+			boxes[under].OccludedBy = append(boxes[under].OccludedBy, boxes[over].Rect)
+			boxes[under].occlusions = append(boxes[under].occlusions, regionOcclusion{
+				title: boxes[over].Title,
+				rect:  boxes[over].Rect,
+			})
+		}
+	}
+
 	footerRow, hasFooter := detectFooterRow(f, boxes)
 
 	for i := range boxes {
@@ -656,6 +692,27 @@ func classifyBoxes(f *Frame, boxes []FramedBox) {
 		b.IsDialog = !occluded && (b.Parent >= 0 || (inset && !hasTiledSibling) || standaloneFull || narrowOverlay)
 		b.IsPane = b.Parent < 0 && (!inset || hasTiledSibling || standaloneFull)
 	}
+}
+
+// boxWallCrossesHorizontalEdge reports whether upper's intact vertical walls
+// cut through lower's top or bottom horizontal border.
+func boxWallCrossesHorizontalEdge(f *Frame, upper, lower Rect) bool {
+	edges := [2]int{lower.Y, lower.Bottom() - 1}
+	walls := [2]int{upper.X, upper.Right() - 1}
+	for _, y := range edges {
+		if y <= upper.Y || y >= upper.Bottom()-1 {
+			continue
+		}
+		for _, x := range walls {
+			if x <= lower.X || x >= lower.Right()-1 {
+				continue
+			}
+			if c, ok := f.Cell(y, x); ok && !c.Continuation && c.Text == "│" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func detectFooterRow(f *Frame, boxes []FramedBox) (int, bool) {

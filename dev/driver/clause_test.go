@@ -472,6 +472,33 @@ func TestNegativeClausesRejectPartlyCoveredRegion(t *testing.T) {
 	}); !res.OK {
 		t.Fatalf("uncovered My Runs pane failed negative clauses: %+v", res.Failures)
 	}
+
+	// Real My Runs live geometry: Favorites dialog starts at y=2 and crosses the
+	// top border of the "runs" pane at y=4 (partially intersecting, not strictly inside).
+	myRunsHeader := makeBox("my runs", "", 90, testDimFG, []string{"  My Runs"})
+	runsPane := makeBox("runs", "4 runs", 90, testDimFG, []string{
+		"  job-a        #10  SUCCESS",
+		"  job-b        #11  SUCCESS",
+		"  job-c        #12  SUCCESS",
+		"  job-visible  #13  SUCCESS",
+	})
+	liveLikeScreen := strings.Repeat(" ", 90) + "\n" + myRunsHeader + "\n" + runsPane + "\n" + makeFooterLine(90, " admin · Local │ My Runs   ? help ")
+	crossingFrame := ParseFrame(overlayAt(liveLikeScreen, fav, 13, 2))
+	if res := Evaluate(crossingFrame, CheckSpec{
+		Region:  PaneRegion("runs"),
+		Clauses: []Clause{Absent("nonexistent-job")},
+	}); res.OK {
+		t.Fatal("Absent falsely passed on runs pane whose top edge was crossed by Favorites overlay")
+	} else if len(res.Failures) == 0 || !strings.Contains(res.Failures[0].Reason, "partly covered") || !strings.Contains(res.Failures[0].Reason, "Favorites") {
+		t.Errorf("crossing overlay failure should say partly covered by Favorites: %+v", res.Failures)
+	}
+	// Favorites itself remains an intact unoccluded dialog.
+	if res := Evaluate(crossingFrame, CheckSpec{
+		Region:  DialogRegion("Favorites"),
+		Clauses: []Clause{Present("other-fav"), Absent("job-visible")},
+	}); !res.OK {
+		t.Fatalf("Favorites dialog failed while crossing runs pane: %+v", res.Failures)
+	}
 }
 
 func TestAllNegativeClausesRequireAppAnchor(t *testing.T) {
