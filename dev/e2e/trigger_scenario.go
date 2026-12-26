@@ -6,11 +6,17 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/atm1020/jenktui/dev/driver"
 )
 
-const triggerJobAPI = favoritesJobURLPath + "api/json?tree=fullName,buildable,inQueue,nextBuildNumber,builds[number,queueId,building,result]"
+const (
+	triggerJobAPI     = favoritesJobURLPath + "api/json?tree=fullName,buildable,inQueue,nextBuildNumber,builds[number,queueId,building,result]"
+	triggerRunTimeout = 90 * time.Second
+)
 
 var triggerJobCrumb = regexp.MustCompile(`DevTeam.*Frontend.*mobile-app`)
 
@@ -61,7 +67,19 @@ func runTriggerMyRuns(ctx context.Context, sc *ScenarioContext) error {
 	if err := snap(ctx, sess, "trigger-before"); err != nil {
 		return err
 	}
-	return cancelDefaultTrigger(ctx, sess, baseline)
+	if err := cancelDefaultTrigger(ctx, sess, baseline); err != nil {
+		return err
+	}
+
+	jobURL := strings.TrimRight(sc.Env.JenkinsURL, "/") + favoritesJobURLPath
+	queueID, err := confirmTrigger(ctx, sess, baseline, jobURL)
+	if err != nil {
+		return err
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, triggerRunTimeout)
+	defer cancel()
+	_, err = waitForTriggeredBuild(waitCtx, sess, baseline, queueID)
+	return err
 }
 
 func observeTriggerJob(ctx context.Context, sess DriverSession, label string) (triggerJob, error) {
@@ -138,4 +156,102 @@ func validateTriggerCancellation(before, after triggerJob) error {
 		return fmt.Errorf("cancelling the trigger changed Jenkins: before=%+v after=%+v", before, after)
 	}
 	return nil
+}
+
+const triggerReceiptQuery = `SELECT server_id, job_url, coalesce(queue_id, 0) AS queue_id FROM trigger_intents`
+
+func confirmTrigger(ctx context.Context, sess DriverSession, baseline triggerJob, jobURL string) (int64, error) {
+	if err := openTriggerConfirmation(ctx, sess); err != nil {
+		return 0, err
+	}
+	// Recheck at the submission boundary, not just immediately after the abort.
+	before, err := observeTriggerJob(ctx, sess, "Jenkins before confirmation")
+	if err != nil {
+		return 0, err
+	}
+	if err := validateTriggerCancellation(baseline, before); err != nil {
+		return 0, err
+	}
+	if err := assertTableRowCount(ctx, sess, "trigger_intents", 0); err != nil {
+		return 0, err
+	}
+	if err := sess.SendKeys(ctx, "y"); err != nil {
+		return 0, fmt.Errorf("confirming trigger once: %w", err)
+	}
+	if err := sess.WaitRegionGone(ctx, driver.DialogRegion("Confirm"), driver.DefaultWaitTimeout); err != nil {
+		return 0, fmt.Errorf("waiting for confirmed dialog to close: %w", err)
+	}
+	toast := regexp.MustCompile(`Build triggered, polling started: .*DevTeam.*Frontend.*mobile-app`)
+	if err := mustWait(ctx, sess, "waiting for successful trigger feedback", driver.FooterRegion(), driver.PresentRegex(toast)); err != nil {
+		return 0, err
+	}
+	if err := snap(ctx, sess, "trigger-accepted"); err != nil {
+		return 0, err
+	}
+	return readTriggerReceipt(ctx, sess, jobURL)
+}
+
+func readTriggerReceipt(ctx context.Context, sess DriverSession, jobURL string) (int64, error) {
+	out, err := sess.QueryDB(ctx, triggerReceiptQuery)
+	if err != nil {
+		return 0, err
+	}
+	return validateTriggerReceipt(out, jobURL)
+}
+
+func validateTriggerReceipt(out, jobURL string) (int64, error) {
+	rows, err := parseTableRows(out)
+	if err != nil {
+		return 0, err
+	}
+	if len(rows) != 1 || len(rows[0]) != 3 || rows[0][0] != favoritesServerID || rows[0][1] != jobURL {
+		return 0, fmt.Errorf("expected one trigger receipt for %s on Local, got %v", jobURL, rows)
+	}
+	id, err := strconv.ParseInt(rows[0][2], 10, 64)
+	if err != nil || id <= 0 {
+		return 0, fmt.Errorf("missing Jenkins queue ID in trigger receipt: %v", rows[0])
+	}
+	return id, nil
+}
+
+// Find the only new run by comparing Jenkins history with the baseline and
+// independently matching the queue ID persisted from the UI's trigger response.
+func correlateTriggerBuild(baseline, current triggerJob, queueID int64) (triggerBuild, error) {
+	if current.FullName != baseline.FullName {
+		return triggerBuild{}, fmt.Errorf("unexpected Jenkins job %q, want %q", current.FullName, baseline.FullName)
+	}
+	if slices.Equal(current.Builds, baseline.Builds) && current.NextBuildNumber <= baseline.NextBuildNumber+1 {
+		return triggerBuild{}, nil // Still queued or not yet visible as a build.
+	}
+	if len(current.Builds) != len(baseline.Builds)+1 || !slices.Equal(current.Builds[1:], baseline.Builds) {
+		return triggerBuild{}, fmt.Errorf("expected exactly one build added to the Jenkins baseline: %+v", current)
+	}
+	build := current.Builds[0]
+	if build.QueueID != queueID || build.Number != baseline.NextBuildNumber || current.NextBuildNumber != build.Number+1 || current.InQueue {
+		return triggerBuild{}, fmt.Errorf("expected only build #%d from queue %d, got %+v (next=%d queued=%t)", baseline.NextBuildNumber, queueID, build, current.NextBuildNumber, current.InQueue)
+	}
+	return build, nil
+}
+
+func waitForTriggeredBuild(ctx context.Context, sess DriverSession, baseline triggerJob, queueID int64) (triggerBuild, error) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	var last triggerBuild
+	for {
+		job, err := observeTriggerJob(ctx, sess, "Jenkins after confirmation")
+		if err == nil {
+			last, err = correlateTriggerBuild(baseline, job, queueID)
+		}
+		if err != nil && ctx.Err() == nil {
+			return triggerBuild{}, err
+		}
+		if last.Number > 0 && !last.Building && last.Result != "" {
+			return last, nil
+		}
+		select {
+		case <-ctx.Done():
+			return triggerBuild{}, fmt.Errorf("waiting for Jenkins build from queue %d (last build: %+v): %w", queueID, last, ctx.Err())
+		case <-ticker.C:
+		}
+	}
 }
