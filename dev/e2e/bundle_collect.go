@@ -566,7 +566,7 @@ func (w *bundleWriter) writeFrameHistory(history driver.FrameHistory) error {
 		return nil
 	}
 	drop := func(entry driver.HistoryEntry) {
-		if entry.Kind == "frame" {
+		if entry.Kind == driver.HistoryKindFrame {
 			history.DroppedFrames++
 		} else {
 			history.DroppedMarkers++

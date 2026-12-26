@@ -11,6 +11,13 @@ const (
 	historyAge     = 5 * time.Second
 )
 
+// History entry kinds recorded in FrameHistory.
+const (
+	HistoryKindFrame        = "frame"
+	HistoryKindKeys         = "keys"
+	HistoryKindAssertFailed = "assert:failed"
+)
+
 // HistoryEntry is either a terminal capture or a marker. Markers carry no
 // action inputs or assertion arguments; those belong in the event stream.
 // Frame text is raw in memory and must be sanitized before export.
@@ -76,7 +83,7 @@ func (h *frameHistory) evict() {
 }
 
 func (h *frameHistory) countDrop(e HistoryEntry) {
-	if e.Kind == "frame" {
+	if e.Kind == HistoryKindFrame {
 		h.frames++
 	} else {
 		h.markers++

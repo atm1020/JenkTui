@@ -70,7 +70,7 @@ func (s *Session) sendKeys(ctx context.Context, sensitive bool, keys ...string) 
 		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "keys", Input: joined, Outcome: outcomeForError(err), Error: err.Error(), Sensitive: sensitive, DurationMS: time.Since(start).Milliseconds()})
 		return err
 	}
-	s.history.add("keys", "")
+	s.history.add(HistoryKindKeys, "")
 	if _, err := s.runTmux(ctx, sensitive, append([]string{"send-keys", "-t", "jt"}, keys...)...); err != nil {
 		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "keys", Input: joined, Outcome: outcomeForError(err), Error: err.Error(), Sensitive: sensitive, DurationMS: time.Since(start).Milliseconds()})
 		return err

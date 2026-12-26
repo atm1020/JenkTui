@@ -80,7 +80,7 @@ func (s *Session) captureTransitionFrame(ctx context.Context) (string, error) {
 	if !ok || (status != "0" && status != "1") {
 		return "", errors.New("missing pane status during transition capture")
 	}
-	s.history.add("frame", raw)
+	s.history.add(HistoryKindFrame, raw)
 	if status == "1" {
 		return "", ErrPaneDead
 	}
