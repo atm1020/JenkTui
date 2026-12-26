@@ -97,20 +97,21 @@ func (s *interactiveFavoritesFakeSession) render() {
 		if inputText == "" {
 			inputText = "Search Favorites..."
 		}
-		b.WriteString("  ╭─ Favorites ──────────────────────────────────────────────╮  \n")
+		matches := s.matchingFavorites()
+		topBorder := "  ╭─ Favorites ──────────────────────────────────────────────╮  \n"
+		if len(matches) == 1 {
+			topBorder = "  ╭─ Favorites ───────────────────────────────────── 1 item ─╮  \n"
+		} else if len(matches) > 1 {
+			topBorder = fmt.Sprintf("  ╭─ Favorites ──────────────────────────────────── %d items ─╮  \n", len(matches))
+		}
+		b.WriteString(topBorder)
 		fmt.Fprintf(&b, "  │ > %-54s │  \n", inputText)
 		b.WriteString("  │ ──────────────────────────────────────────────────────── │  \n")
-		matches := s.matchingFavorites()
 		if len(s.dbFavorites) == 0 {
 			b.WriteString("  │ No saved favorites                                       │  \n")
 		} else if len(matches) == 0 {
 			b.WriteString("  │ No matching favorites                                    │  \n")
 		} else {
-			if len(matches) == 1 {
-				b.WriteString("  │ 1 item                                                   │  \n")
-			} else {
-				fmt.Fprintf(&b, "  │ %d items                                                  │  \n", len(matches))
-			}
 			for i, fav := range matches {
 				display := fav.name
 				if s.wrongSelection && i == 0 {

@@ -132,11 +132,13 @@ func verifyFavoritePersistsAndRemove(ctx context.Context, sess DriverSession) er
 	if err := sess.SendKeys(ctx, "f"); err != nil {
 		return fmt.Errorf("reopening Favorites after restart: %w", err)
 	}
+	if err := waitDialogRightMeta(ctx, sess, favoritesTitle, "1 item", driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("verifying Favorites item count after restart: %w", err)
+	}
 	if err := waitAssert(ctx, sess, driver.CheckSpec{
 		Region: favDialog,
 		Clauses: []driver.Clause{
 			driver.Present("Search Favorites..."),
-			driver.Present("1 item"),
 			driver.Present(favoritesJobName),
 			driver.NoSelection(),
 		},
@@ -266,11 +268,13 @@ func verifyFavoritesOpenAndSelect(ctx context.Context, sess DriverSession) error
 	if err := sess.SendKeys(ctx, "f"); err != nil {
 		return fmt.Errorf("opening Favorites picker: %w", err)
 	}
+	if err := waitDialogRightMeta(ctx, sess, favoritesTitle, "1 item", driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("verifying Favorites item count on open: %w", err)
+	}
 	if err := waitAssert(ctx, sess, driver.CheckSpec{
 		Region: favDialog,
 		Clauses: []driver.Clause{
 			driver.Present("Search Favorites..."),
-			driver.Present("1 item"),
 			driver.Present("S switch scope"),
 			driver.Present("enter focus results"),
 			driver.NoSelection(),
@@ -336,10 +340,12 @@ func verifyFavoritesRejectsUnderlyingJob(ctx context.Context, sess DriverSession
 	if err := sess.SendKeys(ctx, "C-r"); err != nil {
 		return fmt.Errorf("clearing Favorites filter: %w", err)
 	}
+	if err := waitDialogRightMeta(ctx, sess, favoritesTitle, "1 item", driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("waiting for Favorites item count after clearing filter: %w", err)
+	}
 	if err := waitAssert(ctx, sess, driver.CheckSpec{
 		Region: favDialog,
 		Clauses: []driver.Clause{
-			driver.Present("1 item"),
 			driver.Present(favoritesJobName),
 		},
 	}, driver.DefaultWaitTimeout); err != nil {
@@ -460,4 +466,41 @@ func waitRegionGone(ctx context.Context, sess DriverSession, region driver.Regio
 		Region:     region,
 		RegionGone: true,
 	}, timeout)
+}
+
+func waitDialogRightMeta(ctx context.Context, sess DriverSession, title, wantRight string, timeout time.Duration) error {
+	if timeout <= 0 {
+		timeout = driver.DefaultWaitTimeout
+	}
+	deadline := time.Now().Add(timeout)
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+
+	spec := driver.DialogRegion(title)
+	var lastErr error
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		ansi, err := sess.ScreenANSI(ctx)
+		if err != nil {
+			return err
+		}
+		region, locErr := driver.LocateRegion(driver.ParseFrame(ansi), spec)
+		if locErr != nil {
+			lastErr = locErr
+		} else if region.Right == wantRight {
+			return nil
+		} else {
+			lastErr = fmt.Errorf("dialog(%q) top-border right metadata = %q, want %q", title, region.Right, wantRight)
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("timed out after %s waiting for dialog(%q) metadata %q: %w", timeout, title, wantRight, lastErr)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
 }
