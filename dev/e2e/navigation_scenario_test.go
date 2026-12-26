@@ -283,14 +283,7 @@ func TestSearchJobBuildLogRegisteredInSmoke(t *testing.T) {
 
 func TestSearchJobBuildLogFullJourney(t *testing.T) {
 	t.Parallel()
-	const fixtureBuild = 17
-	fake := newInteractiveNavFakeSession(driver.Config{
-		JenkinsURL:   "http://127.0.0.1:18080",
-		User:         "local",
-		StateRoot:    t.TempDir(),
-		EvidenceRoot: t.TempDir(),
-	}, "run-nav", "2.492.1", fixtureBuild)
-
+	var fake *interactiveNavFakeSession
 	sc := &ScenarioContext{
 		Scenario: Scenario{ID: scenarioSearchJobBuildLog, Suite: DefaultSuiteName, SeedProfile: SeedProfileSmoke},
 		Env: EnvInfo{
@@ -298,10 +291,12 @@ func TestSearchJobBuildLogFullJourney(t *testing.T) {
 			JenkinsVersion: "2.492.1",
 			User:           "local",
 		},
+		runID:      "run-nav",
+		stateRoot:  t.TempDir(),
+		evidRoot:   t.TempDir(),
 		envBackend: &fakeEnvBackend{},
 		sessionFactory: func(cfg driver.Config, runID string) (DriverSession, error) {
-			fake.cfg = cfg
-			fake.render()
+			fake = newInteractiveNavFakeSession(cfg, runID, "2.492.1", 17)
 			return fake, nil
 		},
 	}
