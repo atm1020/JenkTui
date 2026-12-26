@@ -2,6 +2,7 @@ package ui
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -222,8 +223,8 @@ func TestDeleteServerFlows(t *testing.T) {
 		if !ok || len(batch) < 2 {
 			t.Fatalf("expected batched close + cancel commands, got %T", cancelCmd())
 		}
-		for i := len(batch) - 1; i >= 0; i-- {
-			runAllCmds(t, a, batch[i])
+		for _, b := range slices.Backward(batch) {
+			runAllCmds(t, a, b)
 		}
 		sel, ok := a.dialog.(*serverselector.Dialog)
 		if !ok {
@@ -365,7 +366,7 @@ func containsDeletedToast(msgs []tea.Msg, name string) bool {
 }
 
 func findLine(s, substr string) string {
-	for _, line := range strings.Split(s, "\n") {
+	for line := range strings.SplitSeq(s, "\n") {
 		if strings.Contains(line, substr) {
 			return line
 		}

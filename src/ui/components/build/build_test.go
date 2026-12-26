@@ -272,7 +272,7 @@ func TestBuildInfoUsesFriendlyStatusLabelAndMovesDurationToStagesPanel(t *testin
 	if strings.Contains(header, "Duration:") {
 		t.Errorf("build info should not repeat Duration once shown in stages panel: %q", header)
 	}
-	headerTopBorder := strings.Split(header, "\n")[0]
+	headerTopBorder, _, _ := strings.Cut(header, "\n")
 	if strings.Contains(headerTopBorder, "In progress") {
 		t.Errorf("build info top border should not duplicate status badge: %q", headerTopBorder)
 	}
@@ -281,7 +281,7 @@ func TestBuildInfoUsesFriendlyStatusLabelAndMovesDurationToStagesPanel(t *testin
 		t.Errorf("build info rendered spinner %q %d times, want 1:\n%s", spinnerGlyph, strings.Count(header, spinnerGlyph), header)
 	}
 
-	stagesTopBorder := strings.Split(ansi.Strip(m.renderStagesPanel()), "\n")[0]
+	stagesTopBorder, _, _ := strings.Cut(ansi.Strip(m.renderStagesPanel()), "\n")
 	for _, want := range []string{"[1] stages", "#18 · 1 running", "1m 1s"} {
 		if !strings.Contains(stagesTopBorder, want) {
 			t.Errorf("stages panel top border missing %q:\n%s", want, stagesTopBorder)

@@ -150,12 +150,12 @@ func TestView_WithParams_AlignsColumnsAndRendersSeparators(t *testing.T) {
 	}
 
 	var envCol, regionCol, sepCount int
-	for _, line := range strings.Split(plain, "\n") {
-		if idx := strings.Index(line, "staging"); idx >= 0 {
-			envCol = ansi.StringWidth(line[:idx])
+	for line := range strings.SplitSeq(plain, "\n") {
+		if before, _, ok := strings.Cut(line, "staging"); ok {
+			envCol = ansi.StringWidth(before)
 		}
-		if idx := strings.Index(line, "us-central1"); idx >= 0 {
-			regionCol = ansi.StringWidth(line[:idx])
+		if before, _, ok := strings.Cut(line, "us-central1"); ok {
+			regionCol = ansi.StringWidth(before)
 		}
 		if strings.HasPrefix(line, "│  ──") {
 			sepCount++

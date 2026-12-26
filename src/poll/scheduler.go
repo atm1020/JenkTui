@@ -234,10 +234,7 @@ func resetSchedulerTimer(
 	if next.IsZero() {
 		return nil
 	}
-	delay := next.Sub(now)
-	if delay < 0 {
-		delay = 0
-	}
+	delay := max(next.Sub(now), 0)
 	timer.reset(delay)
 	return timer.ticks()
 }

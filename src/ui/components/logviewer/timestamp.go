@@ -104,7 +104,7 @@ func StripLeadingTimestamps(line string) string {
 // HH:MM:SS form, the remaining line body after separating whitespace, and true.
 func SplitLeadingTimestamps(line string) (compactTS, body string, ok bool) {
 	pos := 0
-	for count := 0; count < 2; count++ {
+	for count := range 2 {
 		hhmmss, end, matched := parseSingleTimestamp(line[pos:])
 		if !matched {
 			break

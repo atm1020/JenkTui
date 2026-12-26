@@ -451,16 +451,12 @@ func (m *Model) fetchScript() tea.Cmd {
 		)
 
 		var wg sync.WaitGroup
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			scriptContent, scriptErr = run.GetReplayScript(scriptCtx)
-		}()
+		})
 
 		if fetchMeta {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				meta, err := fetchReplayJobMeta(requestCtx, job)
 				if err != nil {
 					metaErr = err
@@ -468,7 +464,7 @@ func (m *Model) fetchScript() tea.Cmd {
 					return
 				}
 				jobMeta = meta
-			}()
+			})
 		}
 
 		wg.Wait()

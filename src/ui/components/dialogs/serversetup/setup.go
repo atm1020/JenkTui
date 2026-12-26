@@ -250,7 +250,7 @@ func (d *Dialog) buildFieldBlocks(t *styles.Theme, contentW int) [][]string {
 
 		if i == tokenFieldIndex && d.editing {
 			wrapped := dialogshell.WrapText("Leave token unchanged to keep the stored credential.", fieldW)
-			for _, gLine := range strings.Split(wrapped, "\n") {
+			for gLine := range strings.SplitSeq(wrapped, "\n") {
 				lines = append(lines, fieldIndent+guidanceStyle.Render(gLine))
 			}
 		}

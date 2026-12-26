@@ -484,7 +484,7 @@ func resolveOuterWidth(opts Options, sections []Section) int {
 			frame = 2
 		}
 		normalized := strings.ReplaceAll(sec.Body, "\r\n", "\n")
-		for _, line := range strings.Split(normalized, "\n") {
+		for line := range strings.SplitSeq(normalized, "\n") {
 			if w := ansi.StringWidth(line) + frame; w > natural {
 				natural = w
 			}

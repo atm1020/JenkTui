@@ -243,9 +243,9 @@ func (p *progressiveHTMLParser) restore(s progressiveHTMLSnapshot) {
 }
 
 func (p *progressiveHTMLParser) activeSpan() (string, bool) {
-	for i := len(p.stack) - 1; i >= 0; i-- {
-		if p.stack[i].nodeID != "" {
-			return p.stack[i].nodeID, p.stack[i].isOutput
+	for _, v := range slices.Backward(p.stack) {
+		if v.nodeID != "" {
+			return v.nodeID, v.isOutput
 		}
 	}
 	return "", false
@@ -535,12 +535,9 @@ func parseSpanOpenTag(tag string, nodes map[string]htmlNodeMeta) spanFrame {
 		}
 		return spanFrame{nodeID: nodeID, isOutput: false, hidden: hidden}
 	}
-	for _, cls := range strings.Fields(classVal) {
-		if strings.HasPrefix(cls, "pipeline-node-") {
-			nodeID := strings.TrimPrefix(cls, "pipeline-node-")
-			if nodeID != "" {
-				return spanFrame{nodeID: nodeID, isOutput: true, hidden: hidden}
-			}
+	for cls := range strings.FieldsSeq(classVal) {
+		if nodeID, ok := strings.CutPrefix(cls, "pipeline-node-"); ok && nodeID != "" {
+			return spanFrame{nodeID: nodeID, isOutput: true, hidden: hidden}
 		}
 	}
 	return spanFrame{hidden: hidden}
@@ -550,7 +547,7 @@ func isDisplayNoneStyle(style string) bool {
 	if style == "" {
 		return false
 	}
-	for _, decl := range strings.Split(style, ";") {
+	for decl := range strings.SplitSeq(style, ";") {
 		k, v, ok := strings.Cut(decl, ":")
 		if !ok {
 			continue
@@ -656,8 +653,7 @@ func indexPlainConsoleLog(filePath string, stages []gojenkins.PipelineNode) (*Lo
 		}
 
 		inStage := false
-		for i := len(stageStack) - 1; i >= 0; i-- {
-			st := stageStack[i]
+		for i, st := range slices.Backward(stageStack) {
 			if st == "" {
 				continue
 			}

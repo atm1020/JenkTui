@@ -689,7 +689,7 @@ func TestRenderNaturalWidthResolution(t *testing.T) {
 
 	t.Run("short body expands to modal minimum width", func(t *testing.T) {
 		view := Render(Options{Title: "Hi", WindowWidth: 80}, Section{Body: "ok"})
-		firstLine := strings.Split(ansi.Strip(view), "\n")[0]
+		firstLine, _, _ := strings.Cut(ansi.Strip(view), "\n")
 		if got := ansi.StringWidth(firstLine); got != 40 {
 			t.Fatalf("natural width = %d, want 40", got)
 		}

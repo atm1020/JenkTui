@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"image/color"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -719,9 +720,7 @@ func (m *Model) handleCopyNodesResolved(msg CopyNodesResolvedMsg) tea.Cmd {
 			runCache = make(map[string]string, len(msg.ResolvedNodes))
 			m.resolvedStageNodes[msg.RunID] = runCache
 		}
-		for stageID, execNode := range msg.ResolvedNodes {
-			runCache[stageID] = execNode
-		}
+		maps.Copy(runCache, msg.ResolvedNodes)
 	}
 	return build.CopyRunNodesCmd(m.ctx, msg.Stages, m.wWidth, m.wHeight)
 }

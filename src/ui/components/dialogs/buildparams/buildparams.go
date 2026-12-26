@@ -524,7 +524,7 @@ func (d *BuildParamsDialog) buildParamBlocks(t *styles.Theme, contentW int) [][]
 		lines := []string{headerLine}
 
 		if desc := strings.TrimSpace(util.SanitizeSingleLine(p.def.Description)); desc != "" {
-			for _, dLine := range strings.Split(dialogshell.WrapText(desc, fieldW), "\n") {
+			for dLine := range strings.SplitSeq(dialogshell.WrapText(desc, fieldW), "\n") {
 				lines = append(lines, fieldIndent+descStyle.Render(dLine))
 			}
 		}
@@ -547,7 +547,7 @@ func (d *BuildParamsDialog) buildParamBlocks(t *styles.Theme, contentW int) [][]
 		}
 
 		if p.reason != "" {
-			for _, wLine := range strings.Split(dialogshell.WrapText(util.SanitizeSingleLine(p.reason), fieldW), "\n") {
+			for wLine := range strings.SplitSeq(dialogshell.WrapText(util.SanitizeSingleLine(p.reason), fieldW), "\n") {
 				lines = append(lines, fieldIndent+warnStyle.Render(wLine))
 			}
 		}

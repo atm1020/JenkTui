@@ -749,7 +749,7 @@ func collectMsgTree(msg tea.Msg) []tea.Msg {
 	}
 
 	value := reflect.ValueOf(msg)
-	if value.Kind() == reflect.Slice && value.Type().Elem() == reflect.TypeOf(tea.Cmd(nil)) {
+	if value.Kind() == reflect.Slice && value.Type().Elem() == reflect.TypeFor[tea.Cmd]() {
 		var out []tea.Msg
 		for i := 0; i < value.Len(); i++ {
 			out = append(out, collectCmdMsgs(value.Index(i).Interface().(tea.Cmd))...)

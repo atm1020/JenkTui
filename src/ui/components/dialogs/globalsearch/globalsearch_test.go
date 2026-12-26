@@ -343,7 +343,7 @@ func TestGlobalSearchKeepsTransparentCanvasExceptSelectedRow(t *testing.T) {
 	// When results are focused, only the selected row's two lines carry SelectedBackground.
 	dialog.focusToSearchResult()
 	bgLines := 0
-	for _, line := range strings.Split(dialog.View(), "\n") {
+	for line := range strings.SplitSeq(dialog.View(), "\n") {
 		if strings.Contains(line, "[48;") || strings.Contains(line, ";48;") {
 			bgLines++
 		}

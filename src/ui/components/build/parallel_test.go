@@ -448,7 +448,7 @@ func TestBuildPageTimelineSeparatesParallelBarsAndIndentsIconsUnderTree(t *testi
 	if !strings.Contains(plain, "┬") {
 		t.Fatalf("timeline missing header divider tick marks:\n%s", plain)
 	}
-	for _, line := range strings.Split(plain, "\n") {
+	for line := range strings.SplitSeq(plain, "\n") {
 		if strings.Contains(line, "Unit") {
 			if strings.Index(line, "├─") > strings.Index(line, styles.SuccessIcon) {
 				t.Fatalf("parallel branch should place tree connector before status icon, got: %q", line)
@@ -457,7 +457,7 @@ func TestBuildPageTimelineSeparatesParallelBarsAndIndentsIconsUnderTree(t *testi
 	}
 
 	// Verify rendered framed panel never exceeds terminal width.
-	for _, line := range strings.Split(panel, "\n") {
+	for line := range strings.SplitSeq(panel, "\n") {
 		if w := ansi.StringWidth(line); w > 120 {
 			t.Fatalf("stages panel line width %d exceeds terminal width 120: %q", w, line)
 		}

@@ -596,10 +596,7 @@ func (m *Model) enterFiltering() tea.Cmd {
 	m.buildInput.SetValue(m.query.BuildID)
 
 	m.statusOptions = statusFilterOptions()
-	m.statusCursor = slices.Index(m.statusOptions, m.query.Status)
-	if m.statusCursor < 0 {
-		m.statusCursor = 0
-	}
+	m.statusCursor = max(slices.Index(m.statusOptions, m.query.Status), 0)
 
 	m.syncTableSize()
 	return tea.Batch(m.nameInput.Focus(), textinput.Blink)

@@ -169,7 +169,7 @@ func leafFor(selected mode, hosts string) localca.LeafOptions {
 
 func splitHosts(raw string) []string {
 	var hosts []string
-	for _, host := range strings.Split(raw, ",") {
+	for host := range strings.SplitSeq(raw, ",") {
 		if trimmed := strings.TrimSpace(host); trimmed != "" {
 			hosts = append(hosts, trimmed)
 		}

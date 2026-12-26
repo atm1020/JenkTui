@@ -217,19 +217,15 @@ func loadBuild(
 
 	var wg sync.WaitGroup
 	if needJob {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			if err := fetchJobDetails(phaseCtx, jenkins, job); err != nil {
 				jobErr = err
 				cancelPhase()
 			}
-		}()
+		})
 	}
 	if needRun {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			r, err := job.GetPipelineRun(phaseCtx, run.ID)
 			if err != nil {
 				runErr = err
@@ -237,12 +233,10 @@ func loadBuild(
 				return
 			}
 			loaded = r
-		}()
+		})
 	}
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		b, err := fetchBuildDetails(phaseCtx, job, id)
 		if err != nil {
 			buildErr = err
@@ -250,12 +244,10 @@ func loadBuild(
 			return
 		}
 		build = b
-	}()
+	})
 
 	if fetchStageInPhase1 && phase1Stage.ID != "" {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			n, err := run.GetNode(phaseCtx, phase1Stage.ID)
 			if err != nil {
 				nodeErr = err
@@ -264,17 +256,15 @@ func loadBuild(
 			}
 			node = n
 			fetchedStageID = phase1Stage.ID
-		}()
+		})
 	}
 
 	if fetchStageInPhase1 && jenkins != nil && jenkins.Requester != nil {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			if tree, ok, _ := stagegraph.FetchTree(phaseCtx, jenkins, cache, serverKey, run); ok {
 				pluginTree = tree
 			}
-		}()
+		})
 	}
 
 	wg.Wait()
@@ -304,9 +294,7 @@ func loadBuild(
 		p2Ctx, cancelP2 := context.WithCancel(ctx)
 		var p2wg sync.WaitGroup
 		if phase2Stage.ID != "" {
-			p2wg.Add(1)
-			go func() {
-				defer p2wg.Done()
+			p2wg.Go(func() {
 				n, err := run.GetNode(p2Ctx, phase2Stage.ID)
 				if err != nil {
 					nodeErr = err
@@ -315,16 +303,14 @@ func loadBuild(
 				}
 				node = n
 				fetchedStageID = phase2Stage.ID
-			}()
+			})
 		}
 		if jenkins != nil && jenkins.Requester != nil {
-			p2wg.Add(1)
-			go func() {
-				defer p2wg.Done()
+			p2wg.Go(func() {
 				if tree, ok, _ := stagegraph.FetchTree(p2Ctx, jenkins, cache, serverKey, run); ok {
 					pluginTree = tree
 				}
-			}()
+			})
 		}
 		p2wg.Wait()
 		cancelP2()

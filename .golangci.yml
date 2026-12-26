@@ -12,6 +12,7 @@ linters:
     - goprintffuncname
     # - gosec
     - misspell
+    - modernize
     # - nakedret
     # - nestif
     # - nilerr

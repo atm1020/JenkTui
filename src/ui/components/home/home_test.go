@@ -126,7 +126,7 @@ func TestViewOmitsMissingServerAndJenkinsRowsWithoutBlankGaps(t *testing.T) {
 			plain := ansi.Strip(m.View())
 
 			var boxInterior []string
-			for _, line := range strings.Split(plain, "\n") {
+			for line := range strings.SplitSeq(plain, "\n") {
 				trimmed := strings.TrimSpace(line)
 				if strings.HasPrefix(trimmed, "│") && strings.HasSuffix(trimmed, "│") {
 					inner := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(trimmed, "│"), "│"))

@@ -265,7 +265,7 @@ func TestQueryRuns_DeterministicTieBreak(t *testing.T) {
 	if err != nil {
 		t.Fatalf("QueryRuns: %v", err)
 	}
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		again, err := s.QueryRuns(RunQuery{SortBy: RunSortDate, Direction: SortDescending})
 		if err != nil {
 			t.Fatalf("QueryRuns: %v", err)

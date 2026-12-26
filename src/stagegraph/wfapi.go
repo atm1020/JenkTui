@@ -512,10 +512,7 @@ func positiveMin(a, b int64) int64 {
 }
 
 func liveUpperBound(run gojenkins.PipelineRun, nowMillis int64) int64 {
-	upper := nowMillis
-	if run.EndTime > upper {
-		upper = run.EndTime
-	}
+	upper := max(run.EndTime, nowMillis)
 	if run.StartTime > 0 && run.Duration > 0 {
 		if end := run.StartTime + run.Duration; end > upper {
 			upper = end

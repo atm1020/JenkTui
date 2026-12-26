@@ -412,7 +412,7 @@ func TestBufferedViewport_SoftWrapSelectedLineHighlightsFullContinuationWidth(t 
 	}
 	// Both row 0 (hard) and row 1 (soft continuation) should carry the cursor
 	// row background across the full viewport width.
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		if !strings.Contains(rendered[i], githubCursorLineBackgroundANSI) {
 			t.Errorf("wrapped cursor row %d missing cursor background: %q", i, rendered[i])
 		}
@@ -506,7 +506,7 @@ func TestBufferedViewportGutterCursorMarkerUsesThemeForeground(t *testing.T) {
 
 	hardRow := gutter(viewport.GutterContext{Index: 0, TotalLines: 10, Soft: false})
 	markerSegment := ""
-	for _, segment := range strings.Split(hardRow, "\x1b[m") {
+	for segment := range strings.SplitSeq(hardRow, "\x1b[m") {
 		if strings.Contains(segment, "›") {
 			markerSegment = segment
 			break
@@ -898,7 +898,7 @@ func TestBufferedViewport_SoftWrapPreservesLogStylesAndSearchHighlight(t *testin
 
 	const currentMatchBg = "48;2;102;78;28"
 	foundCurrentMatch := false
-	for i := 0; i < wantRows; i++ {
+	for i := range wantRows {
 		if got := ansi.StringWidth(rendered[i]); got != 30 {
 			t.Errorf("wrapped row %d width = %d, want 30", i, got)
 		}
