@@ -88,7 +88,7 @@ func TestUpColdStartAndRepeatReuse(t *testing.T) {
 					if !containerCreated {
 						return "", "Error: No such container: " + call.args[3], errors.New("exit 1")
 					}
-					return `[{"Name":"/jenktui-smoke-ci","Config":{"Image":"docker-jenkins-lts:latest","Labels":{"jenktui.managed":"true","jenktui.purpose":"smoke","jenktui.smoke.id":"ci"}},"State":{"Running":true,"Status":"running"},"NetworkSettings":{"Ports":{"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18081"}]}}}]`, "", nil
+					return `[{"Name":"/jenktui-smoke-ci","Config":{"Image":"docker-jenkins-lts:latest","Labels":{"jenktui.managed":"true","jenktui.purpose":"smoke","jenktui.smoke.id":"ci"}},"HostConfig":{"PortBindings":{"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18081"}]}},"State":{"Running":true,"Status":"running"},"NetworkSettings":{"Ports":{"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18081"}]}}}]`, "", nil
 				case len(call.args) >= 2 && call.args[0] == "volume" && call.args[1] == "inspect":
 					if !volumeCreated {
 						return "", "Error: No such volume: " + call.args[2], errors.New("exit 1")
@@ -350,4 +350,164 @@ func TestSyncPluginsIfNeeded(t *testing.T) {
 			t.Fatalf("expected log naming missing plugin, got %q", out.String())
 		}
 	})
+}
+
+func TestUpRefusesStoppedContainerWithDifferentPort(t *testing.T) {
+	repoRoot := t.TempDir()
+	startCalled := false
+	runner := &fakeRunner{
+		handler: func(call recordedCall) (string, string, error) {
+			switch {
+			case call.name == "docker" && len(call.args) >= 2 && call.args[0] == "image" && call.args[1] == "inspect":
+				return `[{"Id":"sha256:abc123","RepoTags":["docker-jenkins-lts:latest"]}]`, "", nil
+			case call.name == "docker" && len(call.args) >= 3 && call.args[0] == "inspect":
+				return `[{"Name":"/jenktui-smoke-stopped","Config":{"Image":"docker-jenkins-lts:latest","Labels":{"jenktui.managed":"true","jenktui.purpose":"smoke","jenktui.smoke.id":"stopped"}},"HostConfig":{"PortBindings":{"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18081"}]}},"State":{"Running":false,"Status":"exited"},"NetworkSettings":{"Ports":{}}}]`, "", nil
+			case call.name == "docker" && len(call.args) >= 1 && call.args[0] == "start":
+				startCalled = true
+				return "", "", nil
+			default:
+				return "", fmt.Sprintf("unexpected call: %+v", call), errors.New("unexpected")
+			}
+		},
+	}
+
+	var stdout, stderr bytes.Buffer
+	_, err := runUpOrVerify(context.Background(), runner, upOptions{
+		id:           "stopped",
+		port:         18082,
+		image:        defaultSmokeImage,
+		timeout:      time.Minute,
+		pollInterval: time.Second,
+		repoRoot:     repoRoot,
+		stdout:       &stdout,
+		stderr:       &stderr,
+	})
+	if err == nil {
+		t.Fatal("expected error when reusing stopped container bound to a different port")
+	}
+	if startCalled {
+		t.Fatal("docker start must not be called when stopped container has a mismatched port")
+	}
+	if !strings.Contains(err.Error(), "go run ./dev/smoke down -id stopped") {
+		t.Fatalf("error should include exact down command, got: %v", err)
+	}
+	if !strings.Contains(err.Error(), "-port 18081") {
+		t.Fatalf("error should include matching -port hint, got: %v", err)
+	}
+}
+
+func TestUpRefusesEmptyHostIP(t *testing.T) {
+	for _, running := range []bool{false, true} {
+		name := "stopped"
+		stateJSON := `{"Running":false,"Status":"exited"}`
+		netPortsJSON := `{}`
+		if running {
+			name = "running"
+			stateJSON = `{"Running":true,"Status":"running"}`
+			netPortsJSON = `{"8080/tcp":[{"HostIp":"","HostPort":"18080"}]}`
+		}
+		t.Run(name, func(t *testing.T) {
+			startCalled := false
+			runner := &fakeRunner{
+				handler: func(call recordedCall) (string, string, error) {
+					switch {
+					case call.name == "docker" && len(call.args) >= 2 && call.args[0] == "image" && call.args[1] == "inspect":
+						return `[{"Id":"sha256:abc123","RepoTags":["docker-jenkins-lts:latest"]}]`, "", nil
+					case call.name == "docker" && len(call.args) >= 3 && call.args[0] == "inspect":
+						return fmt.Sprintf(`[{"Name":"/jenktui-smoke-wild","Config":{"Image":"docker-jenkins-lts:latest","Labels":{"jenktui.managed":"true","jenktui.purpose":"smoke","jenktui.smoke.id":"wild"}},"HostConfig":{"PortBindings":{"8080/tcp":[{"HostIp":"","HostPort":"18080"}]}},"State":%s,"NetworkSettings":{"Ports":%s}}]`, stateJSON, netPortsJSON), "", nil
+					case call.name == "docker" && len(call.args) >= 1 && call.args[0] == "start":
+						startCalled = true
+						return "", "", nil
+					default:
+						return "", fmt.Sprintf("unexpected call: %+v", call), errors.New("unexpected")
+					}
+				},
+			}
+
+			var stdout, stderr bytes.Buffer
+			_, err := runUpOrVerify(context.Background(), runner, upOptions{
+				id:           "wild",
+				port:         18080,
+				image:        defaultSmokeImage,
+				timeout:      time.Minute,
+				pollInterval: time.Second,
+				repoRoot:     t.TempDir(),
+				stdout:       &stdout,
+				stderr:       &stderr,
+			})
+			if err == nil {
+				t.Fatalf("expected error for empty HostIP (running=%t)", running)
+			}
+			if startCalled {
+				t.Fatal("docker start must not be called when HostIP is empty")
+			}
+			if !strings.Contains(err.Error(), "127.0.0.1") || !strings.Contains(err.Error(), "go run ./dev/smoke down -id wild") {
+				t.Fatalf("error should require 127.0.0.1 and include down hint, got: %v", err)
+			}
+		})
+	}
+}
+
+func TestFailedUpKeepsResourcesAndPrintsDownHint(t *testing.T) {
+	repoRoot := t.TempDir()
+	noopPath := filepath.Join(repoRoot, noopSeedRelPath)
+	if err := os.MkdirAll(filepath.Dir(noopPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(noopPath, []byte("// noop\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoRoot, pluginsRelPath), []byte("cloudbees-folder\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rmCalled := false
+	runner := &fakeRunner{
+		handler: func(call recordedCall) (string, string, error) {
+			switch call.name {
+			case "docker":
+				switch {
+				case len(call.args) >= 2 && call.args[0] == "image" && call.args[1] == "inspect":
+					return `[{"Id":"sha256:abc123","RepoTags":["docker-jenkins-lts:latest"]}]`, "", nil
+				case len(call.args) >= 3 && call.args[0] == "inspect":
+					return "", "Error: No such container", errors.New("exit 1")
+				case len(call.args) >= 2 && call.args[0] == "volume" && call.args[1] == "inspect":
+					return "", "Error: No such volume", errors.New("exit 1")
+				case len(call.args) >= 2 && call.args[0] == "volume" && call.args[1] == "create":
+					return "jenktui-smoke-fail1-home\n", "", nil
+				case len(call.args) >= 4 && call.args[0] == "run" && slices.Contains(call.args, "cat"):
+					return "cloudbees-folder\n", "", nil
+				case len(call.args) >= 1 && call.args[0] == "run":
+					return "containerid123\n", "", nil
+				case len(call.args) >= 1 && call.args[0] == "rm":
+					rmCalled = true
+					return "", "", nil
+				}
+			case "go":
+				return "", "precondition failed (mobile-app-log): timed out\n", errors.New("exit status 1")
+			}
+			return "", fmt.Sprintf("unexpected call: %+v", call), errors.New("unexpected")
+		},
+	}
+
+	var stdout, stderr bytes.Buffer
+	_, err := runUpOrVerify(context.Background(), runner, upOptions{
+		id:           "fail1",
+		port:         18083,
+		image:        defaultSmokeImage,
+		timeout:      time.Minute,
+		pollInterval: time.Second,
+		repoRoot:     repoRoot,
+		stdout:       &stdout,
+		stderr:       &stderr,
+	})
+	if err == nil {
+		t.Fatal("expected failed up to return an error")
+	}
+	if rmCalled {
+		t.Fatal("failed up must keep resources for inspection, not remove them")
+	}
+	if !strings.Contains(stderr.String(), "go run ./dev/smoke down -id fail1") {
+		t.Fatalf("stderr should print exact down command for id fail1, got:\n%s", stderr.String())
+	}
 }

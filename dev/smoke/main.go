@@ -362,6 +362,7 @@ func runUpOrVerify(ctx context.Context, runner cmdRunner, opts upOptions) (combi
 	}
 
 	reused := false
+	createdOrStarted := false
 	if !opts.verifyOnly {
 		if opts.fresh {
 			if err := teardownOwnedResources(ctx, runner, res, logOut); err != nil {
@@ -370,8 +371,11 @@ func runUpOrVerify(ctx context.Context, runner cmdRunner, opts upOptions) (combi
 		}
 
 		var startErr error
-		reused, startErr = ensureOwnedContainer(ctx, runner, res, opts.image, opts.repoRoot, logOut)
+		reused, createdOrStarted, startErr = ensureOwnedContainer(ctx, runner, res, opts.image, opts.repoRoot, logOut)
 		if startErr != nil {
+			if createdOrStarted {
+				printFailedUpHint(opts.stderr, res.ID)
+			}
 			return combinedProvenance{}, startErr
 		}
 	} else {
@@ -385,15 +389,25 @@ func runUpOrVerify(ctx context.Context, runner cmdRunner, opts upOptions) (combi
 		if err := verifyOwnershipLabels("container", res.Container, res.ID, info.Config.Labels); err != nil {
 			return combinedProvenance{}, err
 		}
+		if err := verifyBoundPort(res, info); err != nil {
+			return combinedProvenance{}, err
+		}
 		if !info.State.Running {
 			return combinedProvenance{}, fmt.Errorf("owned smoke container %q is not running (status=%s)", res.Container, info.State.Status)
 		}
 		reused = true
 	}
 
+	failWithHint := func(err error) (combinedProvenance, error) {
+		if !opts.verifyOnly && createdOrStarted {
+			printFailedUpHint(opts.stderr, res.ID)
+		}
+		return combinedProvenance{}, err
+	}
+
 	seedProvPath, cleanupProv, err := tempProvenancePath()
 	if err != nil {
-		return combinedProvenance{}, err
+		return failWithHint(err)
 	}
 	defer cleanupProv()
 
@@ -420,16 +434,16 @@ func runUpOrVerify(ctx context.Context, runner cmdRunner, opts upOptions) (combi
 		fmt.Fprint(opts.stderr, seedStderr)
 	}
 	if err != nil {
-		return combinedProvenance{}, fmt.Errorf("dev/seed smoke failed: %w", err)
+		return failWithHint(fmt.Errorf("dev/seed smoke failed: %w", err))
 	}
 
 	rawSeedProv, err := os.ReadFile(seedProvPath)
 	if err != nil {
-		return combinedProvenance{}, fmt.Errorf("reading dev/seed provenance: %w", err)
+		return failWithHint(fmt.Errorf("reading dev/seed provenance: %w", err))
 	}
 	var seedProv seedProvenance
 	if err := json.Unmarshal(rawSeedProv, &seedProv); err != nil {
-		return combinedProvenance{}, fmt.Errorf("parsing dev/seed provenance: %w", err)
+		return failWithHint(fmt.Errorf("parsing dev/seed provenance: %w", err))
 	}
 
 	combined := combinedProvenance{
@@ -451,11 +465,18 @@ func runUpOrVerify(ctx context.Context, runner cmdRunner, opts upOptions) (combi
 
 	if opts.provenanceOut != "" {
 		if err := writeJSONFile(opts.provenanceOut, combined); err != nil {
-			return combinedProvenance{}, fmt.Errorf("writing provenance to %s: %w", opts.provenanceOut, err)
+			return failWithHint(fmt.Errorf("writing provenance to %s: %w", opts.provenanceOut, err))
 		}
 	}
 
 	return combined, nil
+}
+
+func printFailedUpHint(w io.Writer, id string) {
+	if w == nil {
+		return
+	}
+	fmt.Fprintf(w, "Disposable smoke resources for id %q were kept for inspection; tear them down with:\n  go run ./dev/smoke down -id %s\n", id, id)
 }
 
 func inspectLocalImage(ctx context.Context, runner cmdRunner, imageRef string) (dockerImageIdentity, error) {
@@ -487,21 +508,26 @@ func inspectLocalImage(ctx context.Context, runner cmdRunner, imageRef string) (
 	}, nil
 }
 
+type portBinding struct {
+	HostIP   string `json:"HostIp"`
+	HostPort string `json:"HostPort"`
+}
+
 type containerInspect struct {
 	Name   string `json:"Name"`
 	Config struct {
 		Image  string            `json:"Image"`
 		Labels map[string]string `json:"Labels"`
 	} `json:"Config"`
+	HostConfig struct {
+		PortBindings map[string][]portBinding `json:"PortBindings"`
+	} `json:"HostConfig"`
 	State struct {
 		Running bool   `json:"Running"`
 		Status  string `json:"Status"`
 	} `json:"State"`
 	NetworkSettings struct {
-		Ports map[string][]struct {
-			HostIP   string `json:"HostIp"`
-			HostPort string `json:"HostPort"`
-		} `json:"Ports"`
+		Ports map[string][]portBinding `json:"Ports"`
 	} `json:"NetworkSettings"`
 }
 
@@ -558,6 +584,10 @@ func verifyOwnershipLabels(kind, name, id string, labels map[string]string) erro
 	return nil
 }
 
+// ensureOwnedContainer ensures the owned disposable container is running.
+// It returns (reused, createdOrStarted, err), where createdOrStarted is true
+// whenever this invocation created a volume/container or started a stopped
+// container, so callers can print a teardown hint if a later step fails.
 func ensureOwnedContainer(
 	ctx context.Context,
 	runner cmdRunner,
@@ -565,37 +595,38 @@ func ensureOwnedContainer(
 	imageRef string,
 	repoRoot string,
 	out io.Writer,
-) (bool, error) {
+) (bool, bool, error) {
 	info, exists, err := inspectContainer(ctx, runner, res.Container)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	if exists {
 		if err := verifyOwnershipLabels("container", res.Container, res.ID, info.Config.Labels); err != nil {
-			return false, err
+			return false, false, err
 		}
 		if err := verifyBoundPort(res, info); err != nil {
-			return false, err
+			return false, false, err
 		}
 		if !info.State.Running {
 			fmt.Fprintf(out, "Starting existing owned smoke container %s...\n", res.Container)
 			if _, stderr, err := runner.Run(ctx, "", "docker", "start", res.Container); err != nil {
-				return false, fmt.Errorf("starting container %q: %w (%s)", res.Container, err, strings.TrimSpace(stderr))
+				return false, false, fmt.Errorf("starting container %q: %w (%s)", res.Container, err, strings.TrimSpace(stderr))
 			}
-		} else {
-			fmt.Fprintf(out, "Reusing running owned smoke container %s (%s).\n", res.Container, res.URL)
+			return true, true, nil
 		}
-		return true, nil
+		fmt.Fprintf(out, "Reusing running owned smoke container %s (%s).\n", res.Container, res.URL)
+		return true, false, nil
 	}
 
 	// Ensure owned disposable volume exists and has ownership labels.
+	createdOrStarted := false
 	volInfo, volExists, err := inspectVolume(ctx, runner, res.Volume)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	if volExists {
 		if err := verifyOwnershipLabels("volume", res.Volume, res.ID, volInfo.Labels); err != nil {
-			return false, err
+			return false, false, err
 		}
 	} else {
 		fmt.Fprintf(out, "Creating disposable smoke volume %s...\n", res.Volume)
@@ -607,17 +638,18 @@ func ensureOwnedContainer(
 			res.Volume,
 		)
 		if err != nil {
-			return false, fmt.Errorf("creating volume %q: %w (%s)", res.Volume, err, strings.TrimSpace(stderr))
+			return false, false, fmt.Errorf("creating volume %q: %w (%s)", res.Volume, err, strings.TrimSpace(stderr))
 		}
+		createdOrStarted = true
 	}
 
 	noopSeedPath := filepath.Join(repoRoot, noopSeedRelPath)
 	if _, err := os.Stat(noopSeedPath); err != nil {
-		return false, fmt.Errorf("missing smoke no-op seed override %s: %w", noopSeedPath, err)
+		return false, createdOrStarted, fmt.Errorf("missing smoke no-op seed override %s: %w", noopSeedPath, err)
 	}
 
 	if err := syncPluginsIfNeeded(ctx, runner, res, imageRef, repoRoot, out); err != nil {
-		return false, err
+		return false, createdOrStarted, err
 	}
 
 	fmt.Fprintf(out, "Starting disposable smoke Jenkins container %s on %s using %s...\n", res.Container, res.URL, imageRef)
@@ -636,9 +668,9 @@ func ensureOwnedContainer(
 		imageRef,
 	)
 	if err != nil {
-		return false, fmt.Errorf("starting disposable Jenkins container %q: %w (%s)", res.Container, err, strings.TrimSpace(stderr))
+		return false, createdOrStarted, fmt.Errorf("starting disposable Jenkins container %q: %w (%s)", res.Container, err, strings.TrimSpace(stderr))
 	}
-	return false, nil
+	return false, true, nil
 }
 
 func syncPluginsIfNeeded(
@@ -722,21 +754,55 @@ func parsePluginNames(content string) []string {
 }
 
 func verifyBoundPort(res smokeResources, info containerInspect) error {
-	bindings := info.NetworkSettings.Ports["8080/tcp"]
-	if len(bindings) == 0 {
-		// Stopped containers have empty runtime NetworkSettings.Ports; allow start.
-		if !info.State.Running {
-			return nil
-		}
-		return fmt.Errorf("container %q has no published 8080/tcp port", res.Container)
-	}
 	wantPort := strconv.Itoa(res.Port)
-	for _, b := range bindings {
-		if (b.HostIP == "127.0.0.1" || b.HostIP == "") && b.HostPort == wantPort {
-			return nil
+	downCmd := fmt.Sprintf("go run ./dev/smoke down -id %s", res.ID)
+
+	configured := info.HostConfig.PortBindings["8080/tcp"]
+	if len(configured) == 0 {
+		return fmt.Errorf("container %q has no configured 8080/tcp port binding (expected 127.0.0.1:%d); tear it down with: %s",
+			res.Container, res.Port, downCmd)
+	}
+
+	var matchedConfigured bool
+	var loopbackOtherPort string
+	for _, b := range configured {
+		if b.HostIP == "127.0.0.1" && b.HostPort == wantPort {
+			matchedConfigured = true
+			break
+		}
+		if b.HostIP == "127.0.0.1" && b.HostPort != "" && loopbackOtherPort == "" {
+			loopbackOtherPort = b.HostPort
 		}
 	}
-	return fmt.Errorf("container %q is bound to %+v, expected 127.0.0.1:%d", res.Container, bindings, res.Port)
+	if !matchedConfigured {
+		if loopbackOtherPort != "" {
+			return fmt.Errorf("container %q is configured for 127.0.0.1:%s, expected 127.0.0.1:%d; re-run with -port %s or tear it down with: %s",
+				res.Container, loopbackOtherPort, res.Port, loopbackOtherPort, downCmd)
+		}
+		return fmt.Errorf("container %q port binding %+v does not match required 127.0.0.1:%d (explicit loopback HostIP 127.0.0.1 is required); tear it down with: %s",
+			res.Container, configured, res.Port, downCmd)
+	}
+
+	if info.State.Running {
+		live := info.NetworkSettings.Ports["8080/tcp"]
+		if len(live) == 0 {
+			return fmt.Errorf("running container %q has no published 8080/tcp port (expected 127.0.0.1:%d); tear it down with: %s",
+				res.Container, res.Port, downCmd)
+		}
+		var matchedLive bool
+		for _, b := range live {
+			if b.HostIP == "127.0.0.1" && b.HostPort == wantPort {
+				matchedLive = true
+				break
+			}
+		}
+		if !matchedLive {
+			return fmt.Errorf("running container %q published binding %+v does not match required 127.0.0.1:%d; tear it down with: %s",
+				res.Container, live, res.Port, downCmd)
+		}
+	}
+
+	return nil
 }
 
 func teardownOwnedResources(ctx context.Context, runner cmdRunner, res smokeResources, out io.Writer) error {
