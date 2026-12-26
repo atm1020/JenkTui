@@ -23,9 +23,10 @@ tasks:
       GOTOOLCHAIN: go1.26.0
 
   lint:
-    desc: Run base linters
+    desc: Run base linters and scenario source checker
     cmds:
       - golangci-lint run --path-mode=abs --config=".golangci.yml" --timeout=5m
+      - go run ./dev/scenariolint
     env:
       GOEXPERIMENT: null
 
@@ -92,6 +93,21 @@ tasks:
     desc: Run opt-in isolated E2E scenarios sequentially against one owned disposable Jenkins LTS (requires Docker and tmux; pass flags via --, e.g. -- -list or -- -scenario home-authenticated)
     cmds:
       - go run ./dev/e2e {{.CLI_ARGS}}
+
+  lint:e2e:
+    desc: Check scenario boundaries without Docker or tmux
+    cmds:
+      - golangci-lint run --path-mode=abs --config=".golangci.yml" --enable-only=depguard,forbidigo ./dev/e2e/...
+      - go run ./dev/scenariolint
+    env:
+      GOEXPERIMENT: null
+
+  test:e2e:lint:
+    desc: Exercise scenario lint rules against broken and compliant fixtures
+    cmds:
+      - go test ./dev/scenariolint -run '^TestLintFixtures$' -count=1 -args -lint-fixtures
+    env:
+      GOEXPERIMENT: null
 
   test:coverage:
     desc: Run tests and enforce minimum coverage
