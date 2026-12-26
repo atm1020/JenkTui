@@ -578,6 +578,7 @@ Ordinary unit and race tests (`task test`, `task check`) run completely offline 
 
 ```bash
 task test:e2e -- -list                                          # list suites and scenario IDs (offline)
+task test:e2e -- -coverage                                      # list routes, registrations and gaps (offline)
 task test:e2e                                                   # run default smoke suite sequentially
 task test:e2e -- -suite smoke                                   # explicit suite selection
 task test:e2e -- -scenario home-authenticated                   # run one scenario by stable ID

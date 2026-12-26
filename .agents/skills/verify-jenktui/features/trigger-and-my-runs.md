@@ -101,8 +101,10 @@ Look under `dist/e2e/<run-id>/scenarios/<scenario-run-id>/` for `trigger-default
 `my-runs-success` snapshots and the transcript of keys, Jenkins samples, and
 read-only queries. On a follow failure, check `my-runs-failure` and the final
 Jenkins/SQLite observations in the transcript, plus the runner's failure bundle.
-Other trigger and My Runs entry points below still need manual coverage when
-affected by a change.
+In `task test:e2e -- -coverage`, this scenario registers
+`trigger-and-my-runs/trigger-from-job` and `trigger-and-my-runs/my-runs-key`,
+not `trigger-and-my-runs/trigger-from-my-runs` or
+`trigger-and-my-runs/trigger-from-build`. Drive those routes below when affected.
 
 ## Driving it with jt
 

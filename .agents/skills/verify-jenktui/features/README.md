@@ -80,7 +80,7 @@ order:
 
 ## Features
 
-One row per feature file; related surfaces share a recipe. Historical
+Related surfaces share a recipe. Historical
 end-to-end evidence is in `dist/verify/proof-*` (2026-10-03, Jenkins 2.568.3).
 All twelve feature files received source review and live coverage on 2026-12-21
 against Jenkins 2.580.3 (`dist/verify/maint-main/`, `maint-srv/`, `maint-tls/`,
@@ -90,23 +90,15 @@ deleted-build HTTP 404 HTML error diagnostics, and disposable API-token crumb
 preflight. That maintenance pass does not establish every sub-feature or
 optional external effect below.
 
-| Surfaces | Recipe |
-|---|---|
-| API-token trigger/replay crumb preflight + strict routing | [crumb-preflight.md](./crumb-preflight.md) |
-| Shared error dialog + explicit HTML copy | [error-details.md](./error-details.md) |
-| Home splash, footer chrome, theme selector, two-tier help | [home-theme-help.md](./home-theme-help.md) |
-| Command palette, notification-style popup, framed dialog shell styling, shortcuts, and action dispatch | [command-palette.md](./command-palette.md) |
-| Global search dialog | [search-and-browse.md](./search-and-browse.md) |
-| Automated Global Search → job → build → console → return (`search-job-build-log`) | [search and destinations](./search-and-browse.md#automated-e2e-scenario), [build and stages](./job-and-build.md#automated-e2e-scenario), [console](./log-viewer.md#automated-e2e-scenario) |
-| Folder listing | [search-and-browse.md](./search-and-browse.md) |
-| Job page (master-detail `[1] builds`, `insights`, vertical `[2] stages` timeline) + poll startup/failure/replay/unsupported-kind states | [job-and-build.md](./job-and-build.md) |
-| Unified Build & inline Log page (Omaci-style framed `build`/`stages`/`steps`/`log`, 4 log scopes, zoom, `\` stages sidebar) | [job-and-build.md](./job-and-build.md) |
-| Integrated console log viewer (zoomed full log, `\` stages sidebar, chunked scroll, search, `t` timestamp modes / `log_timestamp_mode` / `key_map.log_viewer.cycle_timestamps`, 4 scopes) | [log-viewer.md](./log-viewer.md) |
-| Trigger loading feedback + confirm + My Runs (`trigger-my-runs` smoke), `agent` tag, changes by other processes, `runs.db` upgrade | [trigger-and-my-runs.md](./trigger-and-my-runs.md) |
-| Completion footer expiry and delivery-retry deduplication | [completion-footer.md](./completion-footer.md) |
-| Favorites scope, navigation hints, result focus, and saved items | [favorites.md](./favorites.md) |
-| Build form, artifacts/open-folder confirmation, replay, cancellation | [build-actions.md](./build-actions.md) |
-| Server picker, add/edit setup, confirmed delete (framed dialog shell), private-CA test/save | [server-selector.md](./server-selector.md) |
+Run `task test:e2e -- -coverage` from the repo root for the offline inventory of
+all recipe families. It prints recipe paths, stable `feature/entry` IDs, exact
+entry points, outcomes, and either suite/scenario registrations or gaps.
+Palette actions that open a feature are listed under their destination
+(e.g. `favorites/open-palette`). The [route catalog](../../../../dev/e2e/coverage_routes.json)
+is the authoritative inventory; these recipes describe how to drive it.
+[Overlay a suite summary](../../../../docs/e2e.md#route-inventory-and-run-evidence)
+to see results for that run only; historical recipe evidence does not count as
+a scenario pass.
 
 Trigger verification (2026-11-08): `dist/verify/trigger-1-all/` and
 `trigger-1-params/` cover job/build/My Runs triggers; `trigger-1-dynamic-e2e/`

@@ -61,6 +61,10 @@ underlying job, read-only SQLite verification (`server_id`, `url`, `kind`),
 state-retaining restart persistence, removal via `d`, close/reopen empty proof,
 and named before/after snaps.
 
+In `task test:e2e -- -coverage`, `favorites/open-key` is registered by this
+scenario. `favorites/open-palette` and `favorites/open-scope-switch` are gaps;
+a passing `f` run does not prove either alternative.
+
 ```bash
 task test:e2e -- -scenario favorites-lifecycle
 task test:e2e -- -scenario favorites-lifecycle,home-authenticated
