@@ -57,7 +57,7 @@ func TestReplayBundleValidation(t *testing.T) {
 				{Kind: driver.EventAction, Name: "keys", Input: "C-p", Outcome: driver.OutcomeOK},
 				{Kind: driver.EventAssert, Name: replayMarker + "open", Outcome: driver.OutcomeOK},
 				{Kind: driver.EventAssert, Name: "assert", Target: "screen", Outcome: driver.OutcomeTimeout, Error: "timeout"},
-				{Kind: driver.EventAssert, Name: replayMarker + "selection", Outcome: driver.OutcomeTimeout, Error: "timeout"},
+				{Kind: driver.EventAssert, Name: replayMarker + "selection", Outcome: driver.OutcomeTimeout, Actual: "mismatch", Error: "timeout"},
 				{Kind: driver.EventSnap, Name: "snap", Target: "after", Outcome: driver.OutcomeOK},
 			}
 			m := FailureBundleManifest{
@@ -87,7 +87,7 @@ func TestReplayBundleValidation(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || plan.failure != (replayFailure{"selection", 4, driver.OutcomeTimeout}) || plan.terminal.Cols != 140 {
+			if err != nil || plan.failure != (replayFailure{step: "selection", seq: 4, outcome: driver.OutcomeTimeout, signal: "mismatch"}) || plan.terminal.Cols != 140 {
 				t.Fatalf("plan=%+v err=%v", plan, err)
 			}
 		})

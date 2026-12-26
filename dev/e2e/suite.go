@@ -98,6 +98,8 @@ type SuiteReport struct {
 	EvidenceDir string           `json:"evidence_dir"`
 	Environment *EnvInfo         `json:"environment,omitempty"`
 	Scenarios   []ScenarioResult `json:"scenarios"`
+
+	cleanupFailed bool
 }
 
 // SuiteRunner orchestrates one E2E suite invocation: validating selection,
@@ -241,6 +243,7 @@ func (r *SuiteRunner) Run(ctx context.Context) (report SuiteReport, retErr error
 			}
 		}
 		if cleanupErr := errors.Join(errs...); cleanupErr != nil {
+			report.cleanupFailed = true
 			retErr = errors.Join(retErr, cleanupErr)
 			report.Passed = false
 			report.Error = retErr.Error()
@@ -249,6 +252,7 @@ func (r *SuiteRunner) Run(ctx context.Context) (report SuiteReport, retErr error
 		report.DurationMS = time.Since(started).Milliseconds()
 		writeSummaryFile(suiteEvidDir, report)
 		if leakErr := verifyNoSensitiveEvidence(suiteEvidDir, envToken); leakErr != nil {
+			report.cleanupFailed = true
 			retErr = errors.Join(retErr, leakErr)
 			report.Passed = false
 			report.Error = retErr.Error()

@@ -34,12 +34,13 @@ type replayBuildStep struct {
 }
 
 type replayBuildRun struct {
-	plan    *replayPlan // nil on an ordinary recording run
-	build   int
-	outcome driver.EventOutcome
-	step    replayStepSpec
-	signal  string
-	err     error
+	plan         *replayPlan // nil on an ordinary recording run
+	build        int
+	outcome      driver.EventOutcome
+	step         replayStepSpec
+	signal       string
+	err          error
+	observations []replayObservation
 }
 
 func (r *replayBuildRun) run(ctx context.Context, sc *ScenarioContext) error {
@@ -53,8 +54,9 @@ func (r *replayBuildRun) run(ctx context.Context, sc *ScenarioContext) error {
 			ev.Error = r.err.Error()
 		}
 		sc.Recorder().Record(ev)
+		r.observations = append(r.observations, replayObservation{r.step.id, r.outcome, r.signal})
 		if r.err != nil {
-			return fmt.Errorf("%s: %w", r.step.id, r.err)
+			return r.stepError()
 		}
 		if r.plan != nil && r.step.id == r.plan.failure.step {
 			// There is no recorded continuation to run, even if the current
@@ -64,6 +66,8 @@ func (r *replayBuildRun) run(ctx context.Context, sc *ScenarioContext) error {
 	}
 	return nil
 }
+
+func (r *replayBuildRun) stepError() error { return fmt.Errorf("%s: %w", r.step.id, r.err) }
 
 func replaySignal(err error) string {
 	if err == nil {
@@ -95,8 +99,13 @@ func replayBuildSteps() []replayBuildStep {
 		{
 			spec: replayStepSpec{id: "baseline", precondition: true, trace: []replayTrace{{kind: driver.EventPrecondition, name: "verify_baseline", target: string(SeedProfileSmoke)}}},
 			run: func(ctx context.Context, sc *ScenarioContext, r *replayBuildRun) error {
-				if r.plan != nil && replayFixtureDigest(sc.Env.FixtureVersion) != r.plan.fixture {
-					return errors.New("fresh seed fixture digest differs from the original")
+				if r.plan != nil {
+					if !replayLoopback(sc.Env.JenkinsURL) || sc.Env.SeedProfile != sc.Scenario.SeedProfile {
+						return errors.New("fresh backend did not report the expected loopback smoke fixture")
+					}
+					if replayFixtureDigest(sc.Env.FixtureVersion) != r.plan.fixture {
+						return errors.New("fresh seed fixture digest differs from the original")
+					}
 				}
 				return sc.VerifyBaseline(ctx)
 			},

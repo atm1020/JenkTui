@@ -50,6 +50,7 @@ type replayFailure struct {
 	step    string
 	seq     int
 	outcome driver.EventOutcome
+	signal  string
 }
 
 // replayInputError carries only fixed diagnostics and trusted step IDs. The
@@ -239,16 +240,17 @@ func validateReplayTrace(events []driver.RecordedEvent, steps []replayStepSpec, 
 		e := events[pos]
 		pos++
 		if e.Outcome == driver.OutcomeOK {
-			if !complete {
+			if !complete || e.Actual != "" || e.Error != "" {
 				return replayFailure{}, replayReject(step.id, "passing step lacks its required observations")
 			}
 			continue
 		}
-		if (!step.precondition && len(step.trace) != 0 && start == pos-1) ||
-			!validReplayFailure(e.Outcome) || e.Error == "" || failed.Seq != e.Seq || failed.Name != e.Name || failed.Kind != string(e.Kind) {
+		if (!step.precondition && (start == pos-1 || events[pos-2].Outcome != e.Outcome)) ||
+			!validReplayFailure(e.Outcome) || e.Error == "" || !validReplaySignal(e.Actual) ||
+			failed.Seq != e.Seq || failed.Name != e.Name || failed.Kind != string(e.Kind) {
 			return replayFailure{}, replayReject(step.id, "failure marker does not match the manifest")
 		}
-		failure = replayFailure{step.id, e.Seq, e.Outcome}
+		failure = replayFailure{step: step.id, seq: e.Seq, outcome: e.Outcome, signal: e.Actual}
 	}
 	if failure.step == "" {
 		return replayFailure{}, replayReject("events", "no supported failed step in trace")
@@ -266,6 +268,10 @@ func validateReplayTrace(events []driver.RecordedEvent, steps []replayStepSpec, 
 		tail = tail[1:]
 	}
 	return failure, nil
+}
+
+func validReplaySignal(signal string) bool {
+	return signal == "mismatch" || signal == "region" || signal == "error"
 }
 
 func validReplayFailure(outcome driver.EventOutcome) bool {
