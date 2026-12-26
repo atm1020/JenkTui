@@ -72,6 +72,53 @@ Examples:
   jt crumb demo 'Added to favorites' 10
 `
 
+const helpAssert = `jt assert RUN [FLAGS...]
+
+Evaluate region, selection, text, alignment, clipping, and style assertions
+against one parsed ANSI terminal frame from the live session (via dev/driver).
+All specified clauses are checked simultaneously on the same frame. Missing or
+ambiguous regions and capture errors never satisfy negative assertions.
+
+Region flags (at most one; default --screen):
+  --dialog TITLE      intact unoccluded framed dialog with exact TITLE
+  --dialog-any        sole open framed dialog (fails if 0 or >1)
+  --dialog-re REGEX   intact unoccluded framed dialog matching REGEX
+  --pane TITLE        intact framed pane with exact TITLE
+  --pane-re REGEX     intact framed pane matching REGEX
+  --footer            styled footer bar (works with collapsed or expanded help)
+  --screen            entire terminal frame
+
+Clause flags (repeatable; combine freely on one frame):
+  --present TEXT      literal text present inside the region
+  --present-re REGEX  regex matches inside the region
+  --absent TEXT       literal text absent inside the region
+  --absent-re REGEX   regex does not match inside the region
+  --selected TEXT     highlighted/selected row contains TEXT
+  --selected-re RE    highlighted/selected row matches RE
+  --no-selection      no row in the region is highlighted
+  --align SPEC        left[:TEXT], right[:TEXT], center[:TEXT], col=N:TEXT,
+                      or columns:A,B[,C...] (same interior display column)
+  --not-clipped TEXT  TEXT appears in full without ellipsis or split wide chars
+  --no-clipping       no truncation ellipsis or split wide chars in region
+  --style SPEC        ATTR[,ATTR]:TEXT (bold, not-bold, italic, underline,
+                      reverse, fg=#rrggbb|nondefault|default, bg=...)
+  --gone              assert target --dialog or --pane is not present on screen
+
+Timing flags:
+  --timeout DUR       bounded readiness wait (e.g. 5s, 500ms, or seconds; default 0 = immediate)
+  --stable DUR        condition must hold continuously for DUR
+  --poll DUR          poll interval override
+
+Exit codes: 0 passed, 1 assertion/timeout/region/app failure, 2 usage error.
+
+Examples:
+  jt assert demo --dialog Favorites --selected mobile-app --timeout 5s
+  jt assert demo --dialog Favorites --no-selection --present mobile-app
+  jt assert demo --dialog Favorites --align columns:Backend,mobile-app --no-clipping
+  jt assert demo --dialog Favorites --gone --timeout 5s
+  jt assert demo --footer --present 'Added to favorites' --stable 500ms
+`
+
 const helpScreen = `jt screen RUN
 
 Print the current screen as plain text.
