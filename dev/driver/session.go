@@ -129,16 +129,35 @@ func NewSession(cfg Config, runID string) (*Session, error) {
 	}, nil
 }
 
-func (s *Session) RunID() string       { return s.run }
-func (s *Session) Config() Config      { return s.cfg }
-func (s *Session) StateDir() string    { return s.state }
-func (s *Session) HomeDir() string     { return s.home }
-func (s *Session) BinaryPath() string  { return s.bin }
+// RunID returns the RUN identifier for this session.
+func (s *Session) RunID() string { return s.run }
+
+// Config returns a copy of the normalized session configuration.
+func (s *Session) Config() Config { return s.cfg }
+
+// StateDir returns the isolated per-RUN state directory deleted by Down.
+func (s *Session) StateDir() string { return s.state }
+
+// HomeDir returns the isolated $HOME directory used by JenkTui.
+func (s *Session) HomeDir() string { return s.home }
+
+// BinaryPath returns the JenkTui binary path configured for this session.
+func (s *Session) BinaryPath() string { return s.bin }
+
+// EvidenceDir returns the evidence directory preserved across Down.
 func (s *Session) EvidenceDir() string { return s.evid }
-func (s *Session) DataDir() string     { return s.data }
-func (s *Session) SocketName() string  { return s.sock }
-func (s *Session) LogPath() string     { return filepath.Join(s.data, "logs", "jenktui.log") }
-func (s *Session) DBPath() string      { return filepath.Join(s.data, "runs.db") }
+
+// DataDir returns the isolated JenkTui XDG data directory.
+func (s *Session) DataDir() string { return s.data }
+
+// SocketName returns the private tmux socket name (jtv-<RunID>).
+func (s *Session) SocketName() string { return s.sock }
+
+// LogPath returns the isolated jenktui.log path.
+func (s *Session) LogPath() string { return filepath.Join(s.data, "logs", "jenktui.log") }
+
+// DBPath returns the isolated runs.db path.
+func (s *Session) DBPath() string { return filepath.Join(s.data, "runs.db") }
 
 func (s *Session) tmux(ctx context.Context, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "tmux", append([]string{"-L", s.sock}, args...)...)
@@ -274,6 +293,19 @@ func (s *Session) jenkinsClient() (*http.Client, error) {
 // Up prepares the JenkTui binary (building into isolated state by default, or
 // using Config.BinaryPath when supplied), writes isolated config, starts the
 // private tmux server, and waits for the home or server-picker screen.
+//
+// Cleanup contract on error:
+//   - If ctx is cancelled after tmux starts (or window-size/initial transcript
+//     setup fails), Up kills the private tmux server immediately so no orphan
+//     process remains, while leaving state/logs intact for post-mortem inspection.
+//   - If startup fails because the app exits early (ErrPaneDead) or times out
+//     waiting for readiness (ErrTimeout), the private tmux server (remain-on-exit)
+//     and isolated state remain alive so callers can inspect Screen, LogTail, or
+//     Doctor.
+//   - If Up fails during build or file setup, partial state directories may exist.
+//
+// In all failure paths (except ErrAlreadyRunning), callers should still call Down
+// to archive evidence, stop any remaining tmux server, and remove isolated state.
 func (s *Session) Up(ctx context.Context) (UpResult, error) {
 	if err := ctx.Err(); err != nil {
 		return UpResult{}, err
@@ -378,8 +410,13 @@ func (s *Session) Up(ctx context.Context) (UpResult, error) {
 }
 
 // Doctor performs a read-only health check of the session, its log, and Jenkins.
-// When any check fails, it returns the populated report alongside ErrDoctorFailed.
+// If ctx is cancelled before or during the check, Doctor returns ctx.Err().
+// Otherwise, when any check fails, it returns the populated report alongside
+// ErrDoctorFailed.
 func (s *Session) Doctor(ctx context.Context) (DoctorReport, error) {
+	if err := ctx.Err(); err != nil {
+		return DoctorReport{}, err
+	}
 	var report DoctorReport
 	check := func(ok bool, desc string) {
 		report.Checks = append(report.Checks, DoctorCheck{OK: ok, Description: desc})
@@ -389,14 +426,28 @@ func (s *Session) Doctor(ctx context.Context) (DoctorReport, error) {
 	}
 
 	alive := s.Alive(ctx)
+	if err := ctx.Err(); err != nil {
+		return report, err
+	}
 	check(alive, "tmux server "+s.sock+" has session")
 	if alive {
 		dead := s.paneValue(ctx, "#{pane_dead}")
+		if err := ctx.Err(); err != nil {
+			return report, err
+		}
 		check(dead == "0", fmt.Sprintf("app process still running (pane_dead=%s)", dead))
 		if runtime.GOOS == "linux" {
-			exe, _ := os.Readlink("/proc/" + s.paneValue(ctx, "#{pane_pid}") + "/exe")
+			pid := s.paneValue(ctx, "#{pane_pid}")
+			if err := ctx.Err(); err != nil {
+				return report, err
+			}
+			exe, readErr := os.Readlink("/proc/" + pid + "/exe")
 			expected := s.expectedBinary()
-			check(exe != "" && exe == expected, fmt.Sprintf("pane runs our binary (%s)", exe))
+			if readErr != nil {
+				check(false, fmt.Sprintf("pane runs our binary (%v)", readErr))
+			} else {
+				check(exe != "" && exe == expected, fmt.Sprintf("pane runs our binary (%s)", exe))
+			}
 		} else {
 			info("pane binary check skipped (needs /proc)")
 		}
@@ -413,6 +464,9 @@ func (s *Session) Doctor(ctx context.Context) (DoctorReport, error) {
 			bytes.Count(logData, []byte("ERRO")), s.run)
 	}
 	code, _, getErr := s.JenkinsGet(ctx, "/api/json")
+	if err := ctx.Err(); err != nil {
+		return report, err
+	}
 	check(code == http.StatusOK, fmt.Sprintf("Jenkins %s auth OK (HTTP %d)", s.cfg.JenkinsURL, code))
 	if getErr != nil {
 		info("jenkins request error: %v", getErr)
@@ -421,6 +475,9 @@ func (s *Session) Doctor(ctx context.Context) (DoctorReport, error) {
 		info("ca_cert_path %s", s.cfg.CACertPath)
 	}
 	seeded := s.jenkinsStatus(ctx, "/job/DevTeam/job/Frontend/job/mobile-app/api/json")
+	if err := ctx.Err(); err != nil {
+		return report, err
+	}
 	check(seeded == http.StatusOK, fmt.Sprintf("seed data present (mobile-app HTTP %d)", seeded))
 	if b, err := os.ReadFile(filepath.Join(s.evid, "build.txt")); err == nil {
 		info("build %s", strings.TrimSpace(string(b)))

@@ -76,6 +76,44 @@ type Config struct {
 	PollInterval time.Duration
 }
 
+type redactedConfig Config
+
+func (c Config) redacted() redactedConfig {
+	rc := redactedConfig(c)
+	if rc.Token != "" {
+		rc.Token = "[REDACTED]"
+	}
+	return rc
+}
+
+// String returns a log-safe representation of Config with Token redacted.
+func (c Config) String() string {
+	return fmt.Sprintf("%+v", c.redacted())
+}
+
+// GoString returns a Go-syntax representation of Config with Token redacted.
+func (c Config) GoString() string {
+	rc := c.redacted()
+	return fmt.Sprintf(
+		"driver.Config{Repo:%q, BinaryPath:%q, JenkinsURL:%q, CACertPath:%q, User:%q, Token:%q, StateRoot:%q, EvidenceRoot:%q, Cols:%d, Rows:%d, ConfigJSON:%q, Editor:%q, SecondServer:%t, Development:%t, ReadyTimeout:%d, PollInterval:%d}",
+		rc.Repo, rc.BinaryPath, rc.JenkinsURL, rc.CACertPath, rc.User, rc.Token,
+		rc.StateRoot, rc.EvidenceRoot, rc.Cols, rc.Rows, rc.ConfigJSON, rc.Editor,
+		rc.SecondServer, rc.Development, rc.ReadyTimeout, rc.PollInterval,
+	)
+}
+
+// Format ensures Token is redacted for %v, %+v, %#v, and other fmt verbs.
+func (c Config) Format(f fmt.State, verb rune) {
+	switch {
+	case verb == 'v' && f.Flag('#'):
+		fmt.Fprint(f, c.GoString())
+	case verb == 'v' && f.Flag('+'):
+		fmt.Fprintf(f, "%+v", c.redacted())
+	default:
+		fmt.Fprintf(f, "%v", c.redacted())
+	}
+}
+
 // RunInfo describes a RUN directory found under StateRoot.
 type RunInfo struct {
 	RunID    string

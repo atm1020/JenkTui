@@ -432,6 +432,12 @@ func TestSharedSessionBetweenGoAndJT(t *testing.T) {
 		if code, out, stderr := runJT(t, "screen", runID); code != 0 || !strings.Contains(out, "ECHO:from-go") {
 			t.Fatalf("jt screen after Go input: code=%d out=%q stderr=%q", code, out, stderr)
 		}
+		// Verify CLI real-timeout text and exit code 1 remain intact.
+		if code, _, stderr := runJT(t, "wait", runID, "NEVER_MATCH_CLI", "0.2"); code != 1 ||
+			!strings.Contains(stderr, "timed out after 200ms waiting for /NEVER_MATCH_CLI/") ||
+			!strings.Contains(stderr, "--- screen ---") {
+			t.Errorf("jt wait timeout: code=%d stderr=%q", code, stderr)
+		}
 
 		// Kill the app inside the pane and confirm jt keys/type fail with exit 1.
 		if err := sess.Type(bg, "DIE"); err != nil {

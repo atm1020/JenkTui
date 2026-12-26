@@ -26,10 +26,16 @@ type WaitError struct {
 }
 
 func (e *WaitError) Error() string {
-	if errors.Is(e.Err, ErrPaneDead) {
+	switch {
+	case errors.Is(e.Err, ErrPaneDead):
 		return fmt.Sprintf("app exited while waiting for /%s/", e.Pattern)
+	case errors.Is(e.Err, ErrTimeout):
+		return fmt.Sprintf("timed out after %s waiting for /%s/", e.Timeout, e.Pattern)
+	case e.Err != nil:
+		return fmt.Sprintf("wait for /%s/ failed: %v", e.Pattern, e.Err)
+	default:
+		return fmt.Sprintf("wait for /%s/ failed", e.Pattern)
 	}
-	return fmt.Sprintf("timed out after %s waiting for /%s/", e.Timeout, e.Pattern)
 }
 
 func (e *WaitError) Unwrap() error { return e.Err }
@@ -96,8 +102,12 @@ func (s *Session) waitNamed(ctx context.Context, name string, pattern *regexp.Re
 			tErr = s.transcriptf("%s DEAD: /%s/", name, pattern.String())
 		case errors.Is(err, ErrTimeout):
 			tErr = s.transcriptf("%s TIMEOUT: /%s/ after %s", name, pattern.String(), timeout)
-		default:
+		case errors.Is(err, context.Canceled):
 			tErr = s.transcriptf("%s CANCELED: /%s/", name, pattern.String())
+		case errors.Is(err, context.DeadlineExceeded):
+			tErr = s.transcriptf("%s DEADLINE EXCEEDED: /%s/", name, pattern.String())
+		default:
+			tErr = s.transcriptf("%s ERROR: /%s/: %v", name, pattern.String(), err)
 		}
 		return "", errors.Join(err, tErr)
 	}

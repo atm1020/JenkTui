@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -1125,5 +1126,169 @@ func TestOpenReadOnlyEscapesSpecialURIPath(t *testing.T) {
 	dst := filepath.Join(dir, "backup.db")
 	if err := backupDB(ctx, src, dst); err != nil {
 		t.Fatalf("backupDB on special path failed: %v", err)
+	}
+}
+
+func TestConfigRedactsToken(t *testing.T) {
+	const secret = "super-secret-jenkins-token-12345"
+	cfg := Config{
+		JenkinsURL:   "http://127.0.0.1:8080",
+		User:         "admin",
+		Token:        secret,
+		StateRoot:    "/tmp/state",
+		EvidenceRoot: "/tmp/evidence",
+	}
+	type wrapper struct {
+		C Config
+	}
+	outputs := map[string]string{
+		"%v":          fmt.Sprintf("%v", cfg),
+		"%+v":         fmt.Sprintf("%+v", cfg),
+		"%#v":         fmt.Sprintf("%#v", cfg),
+		"%s":          fmt.Sprintf("%s", cfg),
+		"ptr %v":      fmt.Sprintf("%v", &cfg),
+		"ptr %+v":     fmt.Sprintf("%+v", &cfg),
+		"ptr %#v":     fmt.Sprintf("%#v", &cfg),
+		"wrapped %+v": fmt.Sprintf("%+v", wrapper{C: cfg}),
+		"wrapped %#v": fmt.Sprintf("%#v", wrapper{C: cfg}),
+		"String()":    cfg.String(),
+		"GoString()":  cfg.GoString(),
+	}
+	for label, got := range outputs {
+		if strings.Contains(got, secret) {
+			t.Errorf("%s leaked Token: %s", label, got)
+		}
+		if !strings.Contains(got, "[REDACTED]") {
+			t.Errorf("%s missing [REDACTED]: %s", label, got)
+		}
+	}
+}
+
+func TestWaitErrorFormattingAndTranscript(t *testing.T) {
+	tests := []struct {
+		name string
+		err  *WaitError
+		want string
+	}{
+		{
+			name: "timeout",
+			err:  &WaitError{Err: ErrTimeout, Pattern: "Ready", Timeout: 5 * time.Second},
+			want: "timed out after 5s waiting for /Ready/",
+		},
+		{
+			name: "dead pane",
+			err:  &WaitError{Err: ErrPaneDead, Pattern: "Ready", Timeout: 5 * time.Second},
+			want: "app exited while waiting for /Ready/",
+		},
+		{
+			name: "other cause",
+			err:  &WaitError{Err: errors.New("socket disappeared"), Pattern: "Ready", Timeout: 5 * time.Second},
+			want: "wait for /Ready/ failed: socket disappeared",
+		},
+		{
+			name: "nil cause",
+			err:  &WaitError{Pattern: "Ready"},
+			want: "wait for /Ready/ failed",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.err.Error(); got != tt.want {
+				t.Errorf("Error() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not installed")
+	}
+	jenkins := startFakeJenkins(t)
+	bin := buildFakeApp(t)
+	root := t.TempDir()
+	s, err := NewSession(Config{
+		BinaryPath:   bin,
+		JenkinsURL:   jenkins.URL,
+		StateRoot:    filepath.Join(root, "state"),
+		EvidenceRoot: filepath.Join(root, "evidence"),
+		PollInterval: 50 * time.Millisecond,
+	}, "wait-transcript")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bg := context.Background()
+	t.Cleanup(func() { _, _ = s.Down(bg) })
+	if _, err := s.Up(bg); err != nil {
+		t.Fatalf("Up failed: %v", err)
+	}
+
+	// DeadlineExceeded via context records DEADLINE EXCEEDED, not CANCELED.
+	dlCtx, dlCancel := context.WithTimeout(bg, 100*time.Millisecond)
+	defer dlCancel()
+	if _, err := s.Wait(dlCtx, regexp.MustCompile("NEVER_DL"), 10*time.Second); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Wait(deadline) = %v, want context.DeadlineExceeded", err)
+	}
+	// Explicit cancel records CANCELED.
+	cCtx, cCancel := context.WithCancel(bg)
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		cCancel()
+	}()
+	if _, err := s.Wait(cCtx, regexp.MustCompile("NEVER_CANCEL"), 10*time.Second); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Wait(cancel) = %v, want context.Canceled", err)
+	}
+	// Real timeout records TIMEOUT.
+	if _, err := s.Wait(bg, regexp.MustCompile("NEVER_TIMEOUT"), 150*time.Millisecond); !errors.Is(err, ErrTimeout) {
+		t.Fatalf("Wait(timeout) = %v, want ErrTimeout", err)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(s.EvidenceDir(), "transcript.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	transcript := string(raw)
+	for _, want := range []string{
+		"wait DEADLINE EXCEEDED: /NEVER_DL/",
+		"wait CANCELED: /NEVER_CANCEL/",
+		"wait TIMEOUT: /NEVER_TIMEOUT/",
+	} {
+		if !strings.Contains(transcript, want) {
+			t.Errorf("transcript missing %q:\n%s", want, transcript)
+		}
+	}
+}
+
+func TestDoctorCancellation(t *testing.T) {
+	root := t.TempDir()
+	// Pre-cancelled context must return context.Canceled, not ErrDoctorFailed.
+	s, err := NewSession(Config{
+		StateRoot:    filepath.Join(root, "state"),
+		EvidenceRoot: filepath.Join(root, "evidence"),
+	}, "doc-cancel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	canceledCtx, cancelNow := context.WithCancel(context.Background())
+	cancelNow()
+	if _, err := s.Doctor(canceledCtx); !errors.Is(err, context.Canceled) {
+		t.Errorf("Doctor(canceled) = %v, want context.Canceled", err)
+	}
+
+	// Mid-call cancellation while waiting on Jenkins HTTP must return context.DeadlineExceeded.
+	slowJenkins := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer slowJenkins.Close()
+	slowSess, err := NewSession(Config{
+		JenkinsURL:   slowJenkins.URL,
+		StateRoot:    filepath.Join(root, "state"),
+		EvidenceRoot: filepath.Join(root, "evidence"),
+	}, "doc-mid-cancel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	midCtx, midCancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer midCancel()
+	if _, err := slowSess.Doctor(midCtx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Doctor(mid-cancel) = %v, want context.DeadlineExceeded", err)
 	}
 }
