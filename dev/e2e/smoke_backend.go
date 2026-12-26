@@ -1,0 +1,320 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+const (
+	defaultJenkinsUser  = "admin"
+	defaultJenkinsToken = "admin"
+)
+
+// protectedDevPorts mirrors dev/smoke's protected developer ports so the E2E
+// runner never binds a developer Jenkins port.
+var protectedDevPorts = map[int]bool{
+	8080: true,
+	8081: true,
+	8443: true,
+}
+
+// EnvStartOptions configures one owned disposable Jenkins environment.
+type EnvStartOptions struct {
+	InstanceID    string
+	Port          int
+	Image         string
+	SeedProfile   SeedProfile
+	Timeout       time.Duration
+	PollInterval  time.Duration
+	Fresh         bool
+	ProvenanceOut string
+	RepoRoot      string
+	StateDir      string
+	Stdout        io.Writer
+	Stderr        io.Writer
+}
+
+// EnvInfo describes a started, seeded, and verified Jenkins environment.
+// Token is intentionally excluded from JSON serialization so provenance and
+// summary files never persist credentials.
+type EnvInfo struct {
+	InstanceID     string      `json:"instance_id"`
+	ContainerName  string      `json:"container_name"`
+	VolumeName     string      `json:"volume_name"`
+	JenkinsURL     string      `json:"jenkins_url"`
+	JenkinsVersion string      `json:"jenkins_version"`
+	User           string      `json:"user"`
+	Token          string      `json:"-"`
+	SeedProfile    SeedProfile `json:"seed_profile"`
+	ProvenancePath string      `json:"provenance_path,omitempty"`
+}
+
+// EnvironmentBackend owns starting, verifying, and tearing down the disposable
+// Jenkins environment for one suite run.
+type EnvironmentBackend interface {
+	Start(ctx context.Context, opts EnvStartOptions) (EnvInfo, error)
+	Verify(ctx context.Context, opts EnvStartOptions) error
+	Down(ctx context.Context, instanceID string, repoRoot string, stdout, stderr io.Writer) error
+}
+
+// smokeProvenanceFile matches the subset of dev/smoke's combinedProvenance JSON
+// needed by the E2E suite.
+type smokeProvenanceFile struct {
+	InstanceID     string `json:"instance_id"`
+	ContainerName  string `json:"container_name"`
+	VolumeName     string `json:"volume_name"`
+	JenkinsURL     string `json:"jenkins_url"`
+	JenkinsVersion string `json:"jenkins_version"`
+}
+
+// SmokeCLIBackend delegates disposable container ownership and fixture seeding
+// directly to dev/smoke (and through it, dev/seed) without duplicating Docker
+// or seeding logic.
+type SmokeCLIBackend struct {
+	mu       sync.Mutex
+	smokeBin string
+}
+
+// NewSmokeCLIBackend creates a backend backed by dev/smoke.
+func NewSmokeCLIBackend() *SmokeCLIBackend {
+	return &SmokeCLIBackend{}
+}
+
+func (b *SmokeCLIBackend) ensureSmokeBinary(ctx context.Context, repoRoot, stateDir string) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.smokeBin != "" {
+		if _, err := os.Stat(b.smokeBin); err == nil {
+			return b.smokeBin, nil
+		}
+		b.smokeBin = ""
+	}
+	if repoRoot == "" {
+		return "", errors.New("repo root is required to build dev/smoke helper")
+	}
+	dir := stateDir
+	if dir == "" {
+		var err error
+		dir, err = os.MkdirTemp("", "jenktui-e2e-smoke-bin-*")
+		if err != nil {
+			return "", err
+		}
+	}
+	binPath := filepath.Join(dir, "smoke-cli")
+	if err := os.MkdirAll(filepath.Dir(binPath), 0o700); err != nil {
+		return "", err
+	}
+	cmd := exec.CommandContext(ctx, "go", "build", "-o", binPath, "./dev/smoke")
+	cmd.Dir = repoRoot
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("building dev/smoke helper: %w\n%s", err, strings.TrimSpace(string(out)))
+	}
+	b.smokeBin = binPath
+	return binPath, nil
+}
+
+// Start invokes `dev/smoke up` to start one owned Jenkins LTS container, prepare
+// the smoke seed profile, and wait for authenticated readiness.
+func (b *SmokeCLIBackend) Start(ctx context.Context, opts EnvStartOptions) (EnvInfo, error) {
+	if opts.SeedProfile != SeedProfileSmoke {
+		return EnvInfo{}, fmt.Errorf("unsupported seed profile %q (supported: %q)", opts.SeedProfile, SeedProfileSmoke)
+	}
+	if protectedDevPorts[opts.Port] {
+		return EnvInfo{}, fmt.Errorf("refusing protected developer port %d", opts.Port)
+	}
+
+	binPath, err := b.ensureSmokeBinary(ctx, opts.RepoRoot, opts.StateDir)
+	if err != nil {
+		return EnvInfo{}, err
+	}
+
+	provPath := opts.ProvenanceOut
+	if provPath == "" {
+		provPath = filepath.Join(opts.StateDir, "provenance.json")
+	}
+	if err := os.MkdirAll(filepath.Dir(provPath), 0o700); err != nil {
+		return EnvInfo{}, fmt.Errorf("creating provenance directory: %w", err)
+	}
+
+	args := []string{
+		"up",
+		"-id", opts.InstanceID,
+		"-port", strconv.Itoa(opts.Port),
+		"-provenance-out", provPath,
+	}
+	if opts.Fresh {
+		args = append(args, "-fresh")
+	}
+	if opts.Image != "" {
+		args = append(args, "-image", opts.Image)
+	}
+	if opts.Timeout > 0 {
+		args = append(args, "-timeout", opts.Timeout.String())
+	}
+	if opts.PollInterval > 0 {
+		args = append(args, "-poll-interval", opts.PollInterval.String())
+	}
+
+	if err := runProcessGroupCmd(ctx, opts.RepoRoot, binPath, args, opts.Stdout, opts.Stderr); err != nil {
+		return EnvInfo{}, fmt.Errorf("dev/smoke up failed: %w", err)
+	}
+
+	raw, err := os.ReadFile(provPath)
+	if err != nil {
+		return EnvInfo{}, fmt.Errorf("reading smoke provenance %s: %w", provPath, err)
+	}
+	var prov smokeProvenanceFile
+	if err := json.Unmarshal(raw, &prov); err != nil {
+		return EnvInfo{}, fmt.Errorf("parsing smoke provenance %s: %w", provPath, err)
+	}
+	if prov.JenkinsURL == "" || prov.JenkinsVersion == "" {
+		return EnvInfo{}, fmt.Errorf("incomplete smoke provenance in %s: url=%q version=%q", provPath, prov.JenkinsURL, prov.JenkinsVersion)
+	}
+
+	return EnvInfo{
+		InstanceID:     prov.InstanceID,
+		ContainerName:  prov.ContainerName,
+		VolumeName:     prov.VolumeName,
+		JenkinsURL:     prov.JenkinsURL,
+		JenkinsVersion: prov.JenkinsVersion,
+		User:           defaultJenkinsUser,
+		Token:          defaultJenkinsToken,
+		SeedProfile:    opts.SeedProfile,
+		ProvenancePath: provPath,
+	}, nil
+}
+
+// Verify invokes `dev/smoke verify` to confirm readiness and clean fixture baseline
+// without mutating Jenkins builds.
+func (b *SmokeCLIBackend) Verify(ctx context.Context, opts EnvStartOptions) error {
+	if opts.SeedProfile != SeedProfileSmoke {
+		return fmt.Errorf("unsupported seed profile %q (supported: %q)", opts.SeedProfile, SeedProfileSmoke)
+	}
+	binPath, err := b.ensureSmokeBinary(ctx, opts.RepoRoot, opts.StateDir)
+	if err != nil {
+		return err
+	}
+
+	args := []string{
+		"verify",
+		"-id", opts.InstanceID,
+		"-port", strconv.Itoa(opts.Port),
+	}
+	if opts.Image != "" {
+		args = append(args, "-image", opts.Image)
+	}
+	if opts.Timeout > 0 {
+		args = append(args, "-timeout", opts.Timeout.String())
+	}
+	if opts.PollInterval > 0 {
+		args = append(args, "-poll-interval", opts.PollInterval.String())
+	}
+	if err := runProcessGroupCmd(ctx, opts.RepoRoot, binPath, args, opts.Stdout, opts.Stderr); err != nil {
+		return fmt.Errorf("dev/smoke verify failed: %w", err)
+	}
+	return nil
+}
+
+// Down invokes `dev/smoke down` for the suite's owned disposable instance ID.
+func (b *SmokeCLIBackend) Down(ctx context.Context, instanceID string, repoRoot string, stdout, stderr io.Writer) error {
+	if instanceID == "" {
+		return nil
+	}
+	var (
+		binPath string
+		args    []string
+	)
+	b.mu.Lock()
+	cached := b.smokeBin
+	b.mu.Unlock()
+	if cached != "" {
+		if _, err := os.Stat(cached); err == nil {
+			binPath = cached
+			args = []string{"down", "-id", instanceID}
+		}
+	}
+	if binPath == "" {
+		binPath = "go"
+		args = []string{"run", "./dev/smoke", "down", "-id", instanceID}
+	}
+	if err := runProcessGroupCmd(ctx, repoRoot, binPath, args, stdout, stderr); err != nil {
+		return fmt.Errorf("dev/smoke down failed: %w", err)
+	}
+	return nil
+}
+
+// runProcessGroupCmd runs name in its own process group so cancelling ctx
+// terminates any nested child processes (such as dev/seed or docker) cleanly
+// before teardown runs.
+func runProcessGroupCmd(ctx context.Context, dir, name string, args []string, stdout, stderr io.Writer) error {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir = dir
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		// Signal the whole process group so grandchildren stop before teardown.
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+	}
+	cmd.WaitDelay = 3 * time.Second
+
+	var errBuf bytes.Buffer
+	if stdout != nil {
+		cmd.Stdout = stdout
+	} else {
+		cmd.Stdout = io.Discard
+	}
+	if stderr != nil {
+		cmd.Stderr = io.MultiWriter(stderr, &errBuf)
+	} else {
+		cmd.Stderr = &errBuf
+	}
+
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		tail := strings.TrimSpace(errBuf.String())
+		if tail != "" {
+			return fmt.Errorf("%w: %s", err, tail)
+		}
+		return err
+	}
+	return nil
+}
+
+// allocateLoopbackPort picks an available ephemeral loopback port that is not
+// one of the protected developer Jenkins ports.
+func allocateLoopbackPort(ctx context.Context) (int, error) {
+	var lc net.ListenConfig
+	for range 16 {
+		ln, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
+		if err != nil {
+			return 0, fmt.Errorf("allocating loopback port: %w", err)
+		}
+		addr, ok := ln.Addr().(*net.TCPAddr)
+		_ = ln.Close()
+		if !ok {
+			continue
+		}
+		if addr.Port >= 1024 && !protectedDevPorts[addr.Port] {
+			return addr.Port, nil
+		}
+	}
+	return 0, errors.New("could not allocate an unprotected loopback port")
+}

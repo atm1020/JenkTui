@@ -1,0 +1,150 @@
+// Command e2e runs isolated Go end-to-end scenarios sequentially against one
+// owned disposable Jenkins LTS environment.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/atm1020/jenktui/dev/driver"
+)
+
+type stringSliceFlag []string
+
+func (s *stringSliceFlag) String() string { return strings.Join(*s, ",") }
+func (s *stringSliceFlag) Set(val string) error {
+	*s = append(*s, val)
+	return nil
+}
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	os.Exit(runCLI(ctx, os.Args[1:], defaultRegistry(), os.Stdout, os.Stderr))
+}
+
+func defaultRegistry() *Registry {
+	reg := NewRegistry()
+	registerDefaultScenarios(reg)
+	return reg
+}
+
+// registerDefaultScenarios is populated with real scenarios in Step c.
+func registerDefaultScenarios(_ *Registry) {}
+
+func runCLI(ctx context.Context, args []string, reg *Registry, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("e2e", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	var (
+		suiteFlag    = fs.String("suite", "", "Suite name to run (default: smoke when -scenario is unset)")
+		scenarioFlag stringSliceFlag
+		listFlag     = fs.Bool("list", false, "List registered suites and scenario IDs without starting Jenkins")
+		portFlag     = fs.Int("port", 0, "Disposable loopback port for Jenkins (0 allocates a free port)")
+		imageFlag    = fs.String("image", "", "Optional local Jenkins LTS Docker image override")
+		timeoutFlag  = fs.Duration("timeout", defaultSuiteTimeout, "Timeout for Jenkins startup and fixture preparation")
+		pollFlag     = fs.Duration("poll-interval", defaultPollInterval, "Poll interval for Jenkins readiness")
+		failFastFlag = fs.Bool("fail-fast", false, "Stop running remaining scenarios after the first failure")
+		evidRootFlag = fs.String("evidence-root", "", "Optional evidence output directory (default: <repo>/dist/e2e)")
+		stateRootFlg = fs.String("state-root", "", "Optional disposable state directory")
+	)
+	fs.Var(&scenarioFlag, "scenario", "Scenario ID to run (repeatable or comma-separated; runs in listed order)")
+
+	fs.Usage = func() {
+		fmt.Fprintf(stderr, `Usage: go run ./dev/e2e [flags]
+
+Run isolated JenkTui E2E scenarios sequentially against one owned disposable
+Jenkins LTS instance (never touches developer jenkins-lts on :8080).
+
+Examples:
+  go run ./dev/e2e -list
+  go run ./dev/e2e -suite smoke
+  go run ./dev/e2e -scenario home-authenticated
+  go run ./dev/e2e -scenario home-restart-state,home-authenticated
+
+Flags:
+`)
+		fs.PrintDefaults()
+	}
+
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "e2e: unexpected positional arguments: %v\n", fs.Args())
+		return 2
+	}
+
+	if *listFlag {
+		printScenarioList(stdout, reg)
+		return 0
+	}
+
+	sel := Selection{
+		Suite:       *suiteFlag,
+		ScenarioIDs: scenarioFlag,
+	}
+	// Validate selection before locating repo or starting Docker so invalid
+	// selections fail fast offline with exit code 2.
+	if _, err := reg.Select(sel); err != nil {
+		fmt.Fprintf(stderr, "e2e: %v\n", err)
+		return 2
+	}
+
+	repoRoot, err := driver.FindRepoRoot(ctx)
+	if err != nil {
+		fmt.Fprintf(stderr, "e2e: %v\n", err)
+		return 1
+	}
+
+	runner := NewSuiteRunner(reg, SuiteConfig{
+		RepoRoot:     repoRoot,
+		StateRoot:    *stateRootFlg,
+		EvidenceRoot: *evidRootFlag,
+		Port:         *portFlag,
+		Image:        *imageFlag,
+		Timeout:      *timeoutFlag,
+		PollInterval: *pollFlag,
+		FailFast:     *failFastFlag,
+		Selection:    sel,
+		Stdout:       stdout,
+		Stderr:       stderr,
+	})
+
+	report, err := runner.Run(ctx)
+	if err != nil {
+		if report.Canceled || errors.Is(err, context.Canceled) {
+			fmt.Fprintf(stderr, "e2e: cancelled (evidence: %s)\n", report.EvidenceDir)
+			return 130
+		}
+		fmt.Fprintf(stderr, "e2e: FAILED: %v (evidence: %s)\n", err, report.EvidenceDir)
+		return 1
+	}
+
+	fmt.Fprintf(stdout, "e2e: PASSED %d scenario(s) in %s (evidence: %s)\n",
+		len(report.Scenarios), (time.Duration(report.DurationMS) * time.Millisecond).Round(time.Millisecond), report.EvidenceDir)
+	return 0
+}
+
+func printScenarioList(w io.Writer, reg *Registry) {
+	scenarios := reg.List()
+	if len(scenarios) == 0 {
+		fmt.Fprintln(w, "No scenarios registered.")
+		return
+	}
+	fmt.Fprintf(w, "Suites: %s\n\n", strings.Join(reg.Suites(), ", "))
+	for _, sc := range scenarios {
+		fmt.Fprintf(w, "%-28s  suite=%-8s  seed=%-8s  %s\n", sc.ID, sc.Suite, sc.SeedProfile, sc.Description)
+	}
+}
