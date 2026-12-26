@@ -581,6 +581,7 @@ task test:e2e -- -list                                          # list suites an
 task test:e2e                                                   # run default smoke suite sequentially
 task test:e2e -- -suite smoke                                   # explicit suite selection
 task test:e2e -- -scenario home-authenticated                   # run one scenario by stable ID
+task test:e2e -- -scenario trigger-my-runs                      # follow one UI trigger to completion
 task test:e2e -- -scenario home-restart-state,home-authenticated # run scenarios in explicit order
 ```
 
