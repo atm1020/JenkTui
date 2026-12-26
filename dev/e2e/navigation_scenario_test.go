@@ -102,11 +102,13 @@ func (s *interactiveNavFakeSession) render() {
 		if s.logSearchOpen {
 			b.WriteString(fakeBoxContent("/ Search in logs...", 72, "", ""))
 		}
+		gutter := "  1 │ "
 		if s.logSearchQuery != "" && !s.logSearchOpen {
-			status += " | Matches: 1/1"
+			status = "Matches: 1/1 | " + status
+			gutter = "  1 │›"
 		}
 		b.WriteString(fakeBoxContent(status, 72, "", ""))
-		b.WriteString(fakeBoxContent("12:00:01 "+s.logLine, 72, "", ""))
+		b.WriteString(fakeBoxContent(gutter+s.logLine, 72, "", ""))
 		b.WriteString(fakeBoxLine("╰", "─", "╯", 72))
 	}
 
@@ -427,6 +429,23 @@ func TestSearchJobBuildLogNegativeChecks(t *testing.T) {
 				}
 			})
 		}
+	})
+
+	t.Run("visible match without cursor fails log search check", func(t *testing.T) {
+		t.Parallel()
+		var b strings.Builder
+		b.WriteString(fakeBoxLine("╭─ [3] log ─ Full Console (#17) ", "─", "╮", 72))
+		b.WriteString(fakeBoxContent("Matches: 1/1 | Loaded: 1-42/42 | Line: 17 | Scroll: 40%", 72, "", ""))
+		b.WriteString(fakeBoxContent("  17 │›[Pipeline] sh", 72, "", ""))
+		b.WriteString(fakeBoxContent("  33 │ "+navKnownLogText, 72, "", ""))
+		b.WriteString(fakeBoxLine("╰", "─", "╯", 72))
+
+		sess := makeSess(b.String())
+		if _, err := sess.AssertNow(context.Background(), logLoadedCheck(17)); err != nil {
+			t.Fatalf("expected the settled frame to pass the log readiness check: %v", err)
+		}
+		_, err := sess.AssertNow(context.Background(), logCursorCheck(17, navKnownLogText))
+		assertFails(t, err, "match on a different row from the cursor")
 	})
 
 	t.Run("stale build background fails back-to-job destination check", func(t *testing.T) {

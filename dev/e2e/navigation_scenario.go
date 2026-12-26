@@ -130,8 +130,8 @@ func fetchFixtureLogLine(ctx context.Context, sess DriverSession, jobURLPath str
 }
 
 // openLogAndVerifyLine opens and zooms the full console log, searches for
-// the Jenkins-verified line, and asserts it is rendered inside the [3] log pane
-// with a non-zero match counter and loaded status line.
+// the Jenkins-verified line, and waits for the cursor to land on that line
+// inside the loaded [3] log pane.
 func openLogAndVerifyLine(
 	ctx context.Context,
 	sess DriverSession,
@@ -171,11 +171,7 @@ func openLogAndVerifyLine(
 	if err := sess.SendKeys(ctx, "Enter"); err != nil {
 		return fmt.Errorf("submitting log search for %q: %w", knownLine, err)
 	}
-	loaded.Clauses = append(loaded.Clauses,
-		driver.PresentRegex(regexp.MustCompile(regexp.QuoteMeta(knownLine)+`\s*$`)),
-		driver.PresentRegex(navLogMatchRe),
-	)
-	if err := waitNavCheck(ctx, sess, fmt.Sprintf("verifying Jenkins log line %q inside [3] log pane", knownLine), loaded); err != nil {
+	if err := waitNavCheck(ctx, sess, fmt.Sprintf("waiting for log cursor on Jenkins line %q", knownLine), logCursorCheck(buildNum, knownLine)); err != nil {
 		return err
 	}
 	return snap(ctx, sess, "nav-06-log-viewer")
@@ -192,6 +188,14 @@ func logLoadedCheck(buildNum int) driver.CheckSpec {
 			driver.AbsentRegex(navLogPendingRe),
 		},
 	}
+}
+
+func logCursorCheck(buildNum int, knownLine string) driver.CheckSpec {
+	check := logLoadedCheck(buildNum)
+	// The viewer draws › after the line-number separator only on the cursor row.
+	cursorLine := regexp.MustCompile(`^\s*[1-9][0-9]*\s*│›\s*` + regexp.QuoteMeta(knownLine) + `\s*$`)
+	check.Clauses = append(check.Clauses, driver.PresentRegex(navLogMatchRe), driver.PresentRegex(cursorLine))
+	return check
 }
 
 // navigateBackAndVerifyDestinations unwinds from zoomed log -> split build ->

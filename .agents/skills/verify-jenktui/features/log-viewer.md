@@ -211,8 +211,9 @@ Steps:
 `search-job-build-log` in `dev/e2e/navigation_scenario.go` (suite `smoke`)
 focuses and zooms the full console log (`L` → `z`) for the correlated
 `DevTeam/Frontend/mobile-app` build, verifies a known line against Jenkins'
-read-only `consoleText` endpoint via log search (`/`) inside the `[3] log` pane
-with a non-zero match counter. It checks the `Full Console (#N)` border note
+read-only `consoleText` endpoint via log search (`/`) inside the `[3] log` pane.
+The match counter must be non-zero and the expected log row must carry the
+cursor marker (`›`) in its line-number gutter. It checks the `Full Console (#N)` border note
 and waits for the pane's loading text and braille spinner to clear, including
 while search applies its results. It unzooms (`z`), gives focus back to stages
 (`1`), then uses Back (`b`) twice to verify the job and home destinations.
