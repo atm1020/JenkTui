@@ -58,6 +58,13 @@ func registerDefaultScenarios(reg *Registry) {
 		Description: "Global Search to exact mobile-app job, build details and selected stage pane, console log verified against Jenkins, and back navigation",
 		Run:         runSearchJobBuildLog,
 	})
+	reg.MustRegister(Scenario{
+		ID:          "trigger-my-runs",
+		Suite:       DefaultSuiteName,
+		SeedProfile: SeedProfileSmoke,
+		Description: "Cancel the default trigger, confirm once, and follow the correlated Jenkins build to completion in My Runs and SQLite",
+		Run:         runTriggerMyRuns,
+	})
 }
 
 func runHomeAuthenticated(ctx context.Context, sc *ScenarioContext) error {
