@@ -353,6 +353,19 @@ func executeScenarioWithLifecycle(ctx context.Context, sc *ScenarioContext) (ret
 		teardownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
 
+		// Capture post-drive screen and health BEFORE running scenario cleanups
+		// that may mutate the screen or Jenkins state, even when the scenario
+		// body failed, appending any diagnostics after retErr so the original
+		// failure is never replaced.
+		if sc.session != nil && ctx.Err() == nil {
+			if _, snapErr := sc.session.Snap(teardownCtx, "after"); snapErr != nil {
+				retErr = errors.Join(retErr, fmt.Errorf("capturing after evidence: %w", snapErr))
+			}
+			if _, healthErr := sc.VerifyHealth(teardownCtx, "after"); healthErr != nil {
+				retErr = errors.Join(retErr, fmt.Errorf("post-drive health check failed: %w", healthErr))
+			}
+		}
+
 		// Run scenario-registered cleanup hooks in LIFO order (e.g., owned Jenkins jobs).
 		for _, fn := range slices.Backward(sc.cleanups) {
 			if err := fn(teardownCtx); err != nil {
@@ -361,20 +374,6 @@ func executeScenarioWithLifecycle(ctx context.Context, sc *ScenarioContext) (ret
 		}
 
 		if sc.session != nil {
-			// Best-effort capture of post-drive screen before teardown.
-			if ctx.Err() == nil {
-				if _, snapErr := sc.session.Snap(teardownCtx, "after"); snapErr != nil && retErr == nil {
-					retErr = errors.Join(retErr, fmt.Errorf("capturing after evidence: %w", snapErr))
-				}
-			}
-
-			// Mandatory post-drive health check when the scenario body succeeded.
-			if retErr == nil && ctx.Err() == nil {
-				if _, healthErr := sc.VerifyHealth(ctx, "after"); healthErr != nil {
-					retErr = errors.Join(retErr, fmt.Errorf("post-drive health check failed: %w", healthErr))
-				}
-			}
-
 			if _, downErr := sc.session.Down(ctx); downErr != nil {
 				retErr = errors.Join(retErr, fmt.Errorf("session teardown: %w", downErr))
 			}

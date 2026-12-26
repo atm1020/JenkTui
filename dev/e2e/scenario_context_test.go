@@ -604,3 +604,187 @@ func TestMakeScenarioRunIDIsCompactAndValid(t *testing.T) {
 		t.Fatalf("run ID %q length %d exceeds 32 chars", id, len(id))
 	}
 }
+
+func TestScenarioFailurePreservesAfterScreenHealthAndOriginalErrorBeforeCleanup(t *testing.T) {
+	t.Parallel()
+
+	t.Run("assertion failure captures after screen and doctor before cleanup mutates screen", func(t *testing.T) {
+		t.Parallel()
+
+		var sess *fakeDriverSession
+		var events []string
+		factory := func(cfg driver.Config, runID string) (DriverSession, error) {
+			sess = newFakeDriverSession(cfg, runID)
+			sess.doctorFn = func(call int) (driver.DoctorReport, error) {
+				if call > 1 {
+					events = append(events, "doctor-after")
+				}
+				return driver.DoctorReport{
+					Checks: []driver.DoctorCheck{{OK: true, Description: "app process still running (pane_dead=0)"}},
+				}, nil
+			}
+			return sess, nil
+		}
+
+		reg := testRegistry(t, Scenario{
+			ID: "assert-fail", Suite: "smoke", SeedProfile: SeedProfileSmoke,
+			Run: func(ctx context.Context, sc *ScenarioContext) error {
+				if _, err := sc.Start(ctx); err != nil {
+					return err
+				}
+				sess.screen = "FAILURE_TIME_SCREEN\nadmin · Local │ home\n"
+				sc.DeferCleanup(func(_ context.Context) error {
+					events = append(events, "cleanup")
+					sess.screen = "POST_CLEANUP_MUTATED_SCREEN\n"
+					return nil
+				})
+				return fmt.Errorf("assertion failed: wrong version")
+			},
+		})
+
+		report, err := NewSuiteRunner(reg, SuiteConfig{
+			RepoRoot:       t.TempDir(),
+			StateRoot:      t.TempDir(),
+			EvidenceRoot:   t.TempDir(),
+			RunID:          "e2e-fail-evid",
+			Builder:        func(_ context.Context, _, out string) (string, error) { return out, nil },
+			Env:            &fakeEnvBackend{},
+			SessionFactory: factory,
+		}).Run(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "assertion failed: wrong version") {
+			t.Fatalf("expected original assertion error preserved, got %v", err)
+		}
+		if report.Passed || len(report.Scenarios) != 1 {
+			t.Fatalf("unexpected report: %+v", report)
+		}
+
+		evidDir := report.Scenarios[0].EvidenceDir
+		afterBytes, readErr := os.ReadFile(filepath.Join(evidDir, "after.txt"))
+		if readErr != nil {
+			t.Fatalf("missing after.txt on failure: %v", readErr)
+		}
+		if !strings.Contains(string(afterBytes), "FAILURE_TIME_SCREEN") {
+			t.Fatalf("after.txt should capture pre-cleanup failure screen, got %q", string(afterBytes))
+		}
+		if _, statErr := os.Stat(filepath.Join(evidDir, "doctor-after.txt")); statErr != nil {
+			t.Fatalf("missing doctor-after.txt on failure: %v", statErr)
+		}
+		if !slices.Equal(events, []string{"doctor-after", "cleanup"}) {
+			t.Fatalf("expected doctor-after before cleanup, got order %v", events)
+		}
+	})
+
+	t.Run("dead app records health failure alongside original error without replacing it", func(t *testing.T) {
+		t.Parallel()
+
+		var sess *fakeDriverSession
+		factory := func(cfg driver.Config, runID string) (DriverSession, error) {
+			sess = newFakeDriverSession(cfg, runID)
+			sess.doctorFn = func(call int) (driver.DoctorReport, error) {
+				if call == 1 {
+					return driver.DoctorReport{Checks: []driver.DoctorCheck{{OK: true, Description: "healthy before"}}}, nil
+				}
+				return driver.DoctorReport{
+					Checks: []driver.DoctorCheck{{OK: false, Description: "app process still running (pane_dead=1)"}},
+				}, driver.ErrDoctorFailed
+			}
+			return sess, nil
+		}
+
+		reg := testRegistry(t, Scenario{
+			ID: "dead-app", Suite: "smoke", SeedProfile: SeedProfileSmoke,
+			Run: func(ctx context.Context, sc *ScenarioContext) error {
+				if _, err := sc.Start(ctx); err != nil {
+					return err
+				}
+				sess.screen = "CRASH_SCREEN\n"
+				return fmt.Errorf("wait timed out before crash check")
+			},
+		})
+
+		report, err := NewSuiteRunner(reg, SuiteConfig{
+			RepoRoot:       t.TempDir(),
+			StateRoot:      t.TempDir(),
+			EvidenceRoot:   t.TempDir(),
+			RunID:          "e2e-dead-evid",
+			Builder:        func(_ context.Context, _, out string) (string, error) { return out, nil },
+			Env:            &fakeEnvBackend{},
+			SessionFactory: factory,
+		}).Run(context.Background())
+		if err == nil {
+			t.Fatal("expected error for dead app scenario")
+		}
+		if !strings.Contains(err.Error(), "wait timed out before crash check") {
+			t.Fatalf("original error was replaced: %v", err)
+		}
+		if !strings.Contains(err.Error(), "pane_dead=1") {
+			t.Fatalf("health failure was not recorded alongside original error: %v", err)
+		}
+		evidDir := report.Scenarios[0].EvidenceDir
+		if _, statErr := os.Stat(filepath.Join(evidDir, "after.txt")); statErr != nil {
+			t.Fatalf("missing after.txt on dead app: %v", statErr)
+		}
+		docBytes, readErr := os.ReadFile(filepath.Join(evidDir, "doctor-after.txt"))
+		if readErr != nil || !strings.Contains(string(docBytes), "pane_dead=1") {
+			t.Fatalf("expected doctor-after.txt recording pane_dead=1, err=%v content=%q", readErr, string(docBytes))
+		}
+		if sess.downCalls != 1 {
+			t.Fatalf("expected session Down=1, got %d", sess.downCalls)
+		}
+	})
+
+	t.Run("failing cleanup preserves original error and pre-cleanup evidence", func(t *testing.T) {
+		t.Parallel()
+
+		var sess *fakeDriverSession
+		factory := func(cfg driver.Config, runID string) (DriverSession, error) {
+			sess = newFakeDriverSession(cfg, runID)
+			return sess, nil
+		}
+
+		reg := testRegistry(t, Scenario{
+			ID: "fail-cleanup", Suite: "smoke", SeedProfile: SeedProfileSmoke,
+			Run: func(ctx context.Context, sc *ScenarioContext) error {
+				if _, err := sc.Start(ctx); err != nil {
+					return err
+				}
+				sess.screen = "PRE_CLEANUP_FAIL_SCREEN\n"
+				sc.DeferCleanup(func(_ context.Context) error {
+					sess.screen = "MUTATED_BY_FAILING_CLEANUP\n"
+					return fmt.Errorf("cleanup delete job failed")
+				})
+				return fmt.Errorf("primary assertion failure")
+			},
+		})
+
+		report, err := NewSuiteRunner(reg, SuiteConfig{
+			RepoRoot:       t.TempDir(),
+			StateRoot:      t.TempDir(),
+			EvidenceRoot:   t.TempDir(),
+			RunID:          "e2e-failclean",
+			Builder:        func(_ context.Context, _, out string) (string, error) { return out, nil },
+			Env:            &fakeEnvBackend{},
+			SessionFactory: factory,
+		}).Run(context.Background())
+		if err == nil {
+			t.Fatal("expected failure")
+		}
+		if !strings.Contains(err.Error(), "primary assertion failure") {
+			t.Fatalf("original error was lost: %v", err)
+		}
+		if !strings.Contains(err.Error(), "cleanup delete job failed") {
+			t.Fatalf("cleanup error was lost: %v", err)
+		}
+		evidDir := report.Scenarios[0].EvidenceDir
+		afterBytes, readErr := os.ReadFile(filepath.Join(evidDir, "after.txt"))
+		if readErr != nil || !strings.Contains(string(afterBytes), "PRE_CLEANUP_FAIL_SCREEN") {
+			t.Fatalf("expected pre-cleanup after.txt, err=%v content=%q", readErr, string(afterBytes))
+		}
+		if _, statErr := os.Stat(filepath.Join(evidDir, "doctor-after.txt")); statErr != nil {
+			t.Fatalf("missing doctor-after.txt: %v", statErr)
+		}
+		if sess.downCalls != 1 {
+			t.Fatalf("expected session Down=1, got %d", sess.downCalls)
+		}
+	})
+}
