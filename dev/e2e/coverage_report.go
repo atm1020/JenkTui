@@ -59,9 +59,10 @@ type coverageRow struct {
 }
 
 type coverageResult struct {
-	ID     string         `json:"id"`
-	Suite  string         `json:"suite"`
-	Status coverageStatus `json:"status"`
+	ID        string             `json:"id"`
+	Suite     string             `json:"suite"`
+	Status    coverageStatus     `json:"status"`
+	Exception *ScenarioException `json:"exception,omitempty"`
 }
 
 func loadCoverageRun(path string) (*SuiteReport, error) {
@@ -87,7 +88,7 @@ func buildCoverageReport(m coverageManifest, reg *Registry, run *SuiteReport) (c
 		return coverageReport{}, err
 	}
 	report := coverageReport{Version: 1}
-	results := make(map[string]coverageStatus)
+	results := make(map[string]ScenarioResult)
 	if run != nil {
 		if !suiteRunIDPattern.MatchString(run.RunID) {
 			return report, fmt.Errorf("suite summary has invalid run ID %q", run.RunID)
@@ -98,10 +99,10 @@ func buildCoverageReport(m coverageManifest, reg *Registry, run *SuiteReport) (c
 			if !ok || sc.Suite != result.Suite || !sameRoutes(sc.Routes, result.Routes) {
 				return report, fmt.Errorf("stale suite summary: scenario %q has an unknown ID or mismatched suite/routes; rerun with the current registry", result.ID)
 			}
-			if _, duplicate := results[result.ID]; duplicate || (result.Passed && result.Skipped) {
+			if _, duplicate := results[result.ID]; duplicate || (result.Skipped && (result.Passed || result.ExpectedFailure)) {
 				return report, fmt.Errorf("suite summary has duplicate or conflicting result for %q", result.ID)
 			}
-			results[result.ID] = result.status()
+			results[result.ID] = result
 		}
 	}
 
@@ -114,11 +115,12 @@ func buildCoverageReport(m coverageManifest, reg *Registry, run *SuiteReport) (c
 				Entry:  route.Entry, Outcome: route.Outcome, Scenarios: []coverageResult{},
 			}
 			for _, sc := range byRoute[id] {
-				status := results[sc.ID]
-				if status == "" {
-					status = coverageNotRun
+				result := coverageResult{ID: sc.ID, Suite: sc.Suite, Status: coverageNotRun, Exception: sc.Exception}
+				if observed, ok := results[sc.ID]; ok {
+					result.Status = observed.status()
+					result.Exception = observed.Exception
 				}
-				row.Scenarios = append(row.Scenarios, coverageResult{ID: sc.ID, Suite: sc.Suite, Status: status})
+				row.Scenarios = append(row.Scenarios, result)
 			}
 			if len(row.Scenarios) == 0 {
 				row.Status = coverageMissing
@@ -176,6 +178,12 @@ func writeCoverageReport(w io.Writer, format, summaryPath string, reg *Registry)
 		}
 		for _, sc := range row.Scenarios {
 			fmt.Fprintf(&text, "    %s: %s (suite: %s)\n", sc.Status, sc.ID, sc.Suite)
+			if x := sc.Exception; x != nil {
+				fmt.Fprintf(&text, "      exception %s: %s\n", x.Issue, x.Reason)
+				if x.Expires != "" {
+					fmt.Fprintf(&text, "      expires: %s UTC\n", x.Expires)
+				}
+			}
 		}
 	}
 	_, err = io.WriteString(w, text.String())

@@ -1,6 +1,6 @@
 # Terminal E2E design and roadmap
 
-**Status:** local, opt-in smoke suite implemented. The roadmap below is not a description of available commands or CI gates. See the [developer quickstart](../README.md#end-to-end-scenarios) to run it.
+**Status:** opt-in local terminal suites and Jenkins-free registration checks are implemented. The roadmap below is not a description of available commands or CI gates. See the [developer quickstart](../README.md#end-to-end-scenarios) to run it.
 
 ## Design in use
 
@@ -35,6 +35,47 @@ storage. Add a framework exemption only for a specific file with a reviewed
 capability, a reason scenario APIs cannot provide it, and offline coverage. Do
 not add a blanket test exclusion or move a scenario helper to bypass a rule.
 
+## Registration validation and adoption
+
+Run `task validate:e2e` (also in `task check`) from the checkout. This checks
+metadata only: it does not build the app, start Jenkins, or create a tmux session.
+Use `task test:e2e -- -coverage` to see which routes are still gaps.
+
+1. Catalog each distinct entry point and observable outcome in
+   [`coverage_routes.json`](../dev/e2e/coverage_routes.json) under its live recipe
+   ID. Register the scenario in [`scenarios.go`](../dev/e2e/scenarios.go) with a
+   unique ID, `Run`, the exact `Routes` it proves and a supported `SeedProfile`
+   (`smoke` today). Set `Suite` to `smoke` for the default subset or `full` for
+   regression-only cases. `-suite full` runs every registration exactly once.
+2. Record the scenario's suite and exact route IDs in
+   [`coverage_baseline.json`](../dev/e2e/coverage_baseline.json). Review this diff
+   explicitly: deleting a scenario, demoting it from smoke, or dropping one of
+   its route claims is a coverage change even if another scenario still covers
+   the route. Restore unintended losses; for intentional changes, document what
+   replaces or retires the behavior in the change summary.
+3. `migration_gaps` is the initial ATM-52 backlog, not an exemption list for
+   new routes. Leave unrelated legacy gaps visible; remove a gap when you
+   register coverage for it. A new unaccounted route, an orphaned baseline
+   registration, or a gap that is now covered fails validation.
+
+### Temporary exceptions
+
+Set `Scenario.Exception` only with a reason and a tracked ticket ID (e.g.
+`ATM-123`). With no `Failure`, this is an explicit skip: the scenario is not
+executed, and a selection containing only skips starts no Jenkins. An optional
+`Expires` date bounds a skip; prefer setting one.
+
+For an expected failure, set `Expires` (required; the exception stops working at
+00:00 UTC on that `YYYY-MM-DD` date) and `Failure` with a stable `Check` ID, exact
+`Region` label (e.g. `dialog("Favorites")`), and the exact failed `Clause`
+description from the driver. Return `atScenarioCheck("check-id", err)` at that
+assertion site. The original assertion and its failure evidence stay intact.
+Only that check's single observed clause failure in a resolved region can
+qualify. Wrong checks/clauses, capture or health errors, and cleanup failures
+still fail. A scenario that passes fails the suite as an unexpected pass;
+remove the stale exception rather than broadening it. `-validate` rejects
+invalid or expired metadata without running the scenario.
+
 ## Route inventory and run evidence
 
 ```bash
@@ -45,15 +86,15 @@ task test:e2e -- -coverage -summary 'dist/e2e/<run-id>/summary.json'
 
 Replace `<run-id>` with the actual run directory. `-format json` works with or without `-summary`. A report orders routes by catalog order and scenarios by registry order, regardless of the run's selection order. The JSON has a `version`, optional `run` verdict, and `routes`; each route has either a gap `status` and an empty `scenarios` array, or an array of scenario IDs, suites and individual statuses. There is no aggregate route pass when multiple scenarios share a route.
 
-- `planned/missing`: no executable scenario is registered; follow the linked recipe where applicable.
+- `planned/missing`: no executable scenario is registered; follow the linked recipe where applicable. Use `task validate:e2e` to verify these gaps are inventoried.
 - `registered/not-run`: the scenario has no result in this report. This includes omitted scenarios in partial, fail-fast, or canceled runs, and every registration in the inventory alone.
 - `passed` / `failed`: an explicit normal success / failure result.
 - `skipped`: an explicit skip, not merely an omitted scenario.
-- `expected-failure` / `unexpected-pass`: an explicitly expected failure was observed / the scenario instead succeeded. Neither is a normal pass; unexpected pass fails the suite. No current smoke scenario declares expected failures, and ordinary errors are never reclassified automatically.
+- `expected-failure` / `unexpected-pass`: an explicitly expected failure was observed / the scenario instead succeeded. Neither is a normal pass; unexpected pass fails the suite. The summary and coverage overlay show declared exception details; the inventory alone shows declarations as `registered/not-run`, not evidence.
 
 A summary with a removed scenario or changed suite/route set is rejected rather than attaching old results to new routes. Rerun if an older summary lacks route snapshots. The suite verdict separately accounts for cancellation and startup or cleanup errors; inspect the original summary and artifacts for failure details. The offline command's exit code reports whether it could generate the report, not whether the supplied run passed. This is terminal-route evidence, **not Go code coverage**, and no scenario result covers every route in its recipe.
 
-[`coverage_routes.json`](../dev/e2e/coverage_routes.json) owns stable `feature/entry` IDs, entry points and observable outcomes. A feature ID is the file stem of its [live recipe](../.agents/skills/verify-jenktui/features/README.md). Add new routes there, then reference the exact IDs in the scenario `Routes` field in [`scenarios.go`](../dev/e2e/scenarios.go); the executable registry remains the source of suite membership. Use a new ID when the route contract materially changes. For example, `favorites/open-key` is registered by `favorites-lifecycle`, but `favorites/open-palette` and `favorites/open-scope-switch` are gaps. `trigger-my-runs` submits from the job page and observes My Runs afterward; it does not cover `trigger-and-my-runs/trigger-from-my-runs`.
+[`coverage_routes.json`](../dev/e2e/coverage_routes.json) owns stable `feature/entry` IDs, entry points and observable outcomes. A feature ID is the file stem of its [live recipe](../.agents/skills/verify-jenktui/features/README.md). Add new routes there, then reference the exact IDs in the scenario `Routes` field in [`scenarios.go`](../dev/e2e/scenarios.go); the executable registry selects suite members, and the baseline records reviewed membership. Use a new ID when the route contract materially changes. For example, `favorites/open-key` is registered by `favorites-lifecycle`, but `favorites/open-palette` and `favorites/open-scope-switch` are gaps. `trigger-my-runs` submits from the job page and observes My Runs afterward; it does not cover `trigger-and-my-runs/trigger-from-my-runs`.
 
 ## Implementation roadmap (future)
 

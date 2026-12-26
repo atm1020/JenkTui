@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode"
 )
 
 // A route ID is feature/entry. The feature ID is also the live recipe's file stem.
@@ -62,6 +63,9 @@ func (m coverageManifest) validate() error {
 			if strings.TrimSpace(route.Entry) == "" || strings.TrimSpace(route.Outcome) == "" {
 				return fmt.Errorf("coverage route %q requires an entry and an outcome", feature.ID+"/"+route.ID)
 			}
+			if strings.ContainsFunc(route.Entry, unicode.IsControl) {
+				return fmt.Errorf("coverage route %q has an invalid entry point; describe the user action on one line", feature.ID+"/"+route.ID)
+			}
 		}
 	}
 	return nil
@@ -78,15 +82,15 @@ func (m coverageManifest) scenariosByRoute(reg *Registry) (map[string][]Scenario
 	}
 	for _, sc := range reg.List() {
 		if len(sc.Routes) == 0 {
-			return nil, fmt.Errorf("scenario %q has no coverage routes", sc.ID)
+			return nil, fmt.Errorf("scenario %q has no coverage routes; set Routes to the exact feature/entry IDs it proves", sc.ID)
 		}
 		seen := make(map[string]bool)
 		for _, id := range sc.Routes {
 			if _, ok := byRoute[id]; !ok {
-				return nil, fmt.Errorf("scenario %q references unknown coverage route %q", sc.ID, id)
+				return nil, fmt.Errorf("scenario %q references unknown coverage route %q; fix Routes or catalog the entry in coverage_routes.json", sc.ID, id)
 			}
 			if seen[id] {
-				return nil, fmt.Errorf("scenario %q repeats coverage route %q", sc.ID, id)
+				return nil, fmt.Errorf("scenario %q repeats coverage route %q; remove the duplicate from Routes", sc.ID, id)
 			}
 			seen[id] = true
 			byRoute[id] = append(byRoute[id], sc)

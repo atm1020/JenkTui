@@ -16,7 +16,17 @@ const (
 	SeedProfileSmoke SeedProfile = "smoke"
 )
 
-const DefaultSuiteName = "smoke"
+const (
+	DefaultSuiteName = "smoke"
+	FullSuiteName    = "full"
+)
+
+func (p SeedProfile) validate() error {
+	if p != SeedProfileSmoke {
+		return fmt.Errorf("unsupported seed profile %q; set SeedProfile to %q", p, SeedProfileSmoke)
+	}
+	return nil
+}
 
 var (
 	ErrUnknownScenario      = errors.New("unknown scenario")
@@ -37,9 +47,10 @@ type Scenario struct {
 	ID          string
 	RecipeID    string   // Optional primary recipe label for failure bundles.
 	Routes      []string // Exact feature/entry IDs proved by this scenario.
-	Suite       string
+	Suite       string   // smoke also runs in full; full is regression-only.
 	SeedProfile SeedProfile
 	Description string
+	Exception   *ScenarioException
 	Run         func(ctx context.Context, sc *ScenarioContext) error
 }
 
@@ -70,8 +81,8 @@ func (r *Registry) Register(s Scenario) error {
 	if !scenarioIDPattern.MatchString(s.ID) {
 		return fmt.Errorf("%w: scenario ID %q must match %s", ErrInvalidScenario, s.ID, scenarioIDPattern.String())
 	}
-	if strings.TrimSpace(s.Suite) == "" {
-		return fmt.Errorf("%w: scenario %q must declare a suite", ErrInvalidScenario, s.ID)
+	if s.Suite != DefaultSuiteName && s.Suite != FullSuiteName {
+		return fmt.Errorf("%w: scenario %q has invalid suite %q; set Suite to %q or %q", ErrInvalidScenario, s.ID, s.Suite, DefaultSuiteName, FullSuiteName)
 	}
 	if s.SeedProfile == "" {
 		return fmt.Errorf("%w: scenario %q must declare a seed profile", ErrInvalidScenario, s.ID)
@@ -101,16 +112,13 @@ func (r *Registry) List() []Scenario {
 
 // Suites returns all registered suite names sorted alphabetically.
 func (r *Registry) Suites() []string {
-	seen := make(map[string]bool)
-	var suites []string
-	for _, s := range r.order {
-		if !seen[s.Suite] {
-			seen[s.Suite] = true
-			suites = append(suites, s.Suite)
-		}
+	if len(r.order) == 0 {
+		return nil
 	}
-	slices.Sort(suites)
-	return suites
+	if r.hasSuite(DefaultSuiteName) {
+		return []string{FullSuiteName, DefaultSuiteName}
+	}
+	return []string{FullSuiteName}
 }
 
 // Select resolves scenarios matching sel, preserving requested order for explicit IDs.
@@ -153,7 +161,7 @@ func (r *Registry) Select(sel Selection) ([]Scenario, error) {
 			if !ok {
 				return nil, fmt.Errorf("%w: %q (available scenarios: %s)", ErrUnknownScenario, id, formatList(r.scenarioIDs()))
 			}
-			if suite != "" && sc.Suite != suite {
+			if suite != "" && !sc.inSuite(suite) {
 				return nil, fmt.Errorf("%w: scenario %q belongs to suite %q, not %q", ErrSuiteMismatch, sc.ID, sc.Suite, suite)
 			}
 			seen[id] = true
@@ -170,7 +178,7 @@ func (r *Registry) Select(sel Selection) ([]Scenario, error) {
 			return nil, fmt.Errorf("%w: %q (available suites: %s)", ErrUnknownSuite, suite, formatList(r.Suites()))
 		}
 		for _, sc := range r.order {
-			if sc.Suite == suite {
+			if sc.inSuite(suite) {
 				chosen = append(chosen, sc)
 			}
 		}
@@ -187,16 +195,18 @@ func (r *Registry) Select(sel Selection) ([]Scenario, error) {
 				ErrIncompatibleProfiles, chosen[0].ID, profile, sc.ID, sc.SeedProfile)
 		}
 	}
+	if err := profile.validate(); err != nil {
+		return nil, fmt.Errorf("scenario %q: %w", chosen[0].ID, err)
+	}
 	return chosen, nil
 }
 
+func (s Scenario) inSuite(suite string) bool {
+	return suite == FullSuiteName || s.Suite == suite
+}
+
 func (r *Registry) hasSuite(suite string) bool {
-	for _, s := range r.order {
-		if s.Suite == suite {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(r.order, func(sc Scenario) bool { return sc.inSuite(suite) })
 }
 
 func (r *Registry) scenarioIDs() []string {

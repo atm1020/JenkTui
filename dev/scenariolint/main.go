@@ -26,6 +26,8 @@ var frameworkFiles = map[string]bool{
 	"bundle_recorder_test.go": true, "bundle_sanitize.go": true, "bundle_sanitize_test.go": true,
 	"coverage_manifest.go": true, "coverage_manifest_test.go": true,
 	"coverage_report.go": true, "coverage_report_test.go": true,
+	"registration_validation.go": true, "registration_validation_test.go": true,
+	"scenario_exception.go": true, "scenario_exception_test.go": true,
 }
 
 type diagnostic struct {

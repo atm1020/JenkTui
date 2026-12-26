@@ -2,9 +2,6 @@ package main
 
 import (
 	"context"
-	"os"
-	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -14,28 +11,10 @@ const testCoverageManifest = `{"features":[{"id":"favorites","routes":[
 	{"id":"palette","entry":"P > Favorites","outcome":"Open Favorites"}
 ]}]}`
 
-func TestDefaultCoverageMatchesRecipesAndRegistry(t *testing.T) {
+func TestDefaultCoverageRouteExamples(t *testing.T) {
 	m, err := loadCoverageManifest(strings.NewReader(defaultCoverageRoutes))
 	if err != nil {
 		t.Fatal(err)
-	}
-	files, err := os.ReadDir("../../.agents/skills/verify-jenktui/features")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var recipes []string
-	for _, file := range files {
-		if !file.IsDir() && file.Name() != "README.md" && filepath.Ext(file.Name()) == ".md" {
-			recipes = append(recipes, strings.TrimSuffix(file.Name(), ".md"))
-		}
-	}
-	features := make([]string, 0, len(m.Features))
-	for _, feature := range m.Features {
-		features = append(features, feature.ID)
-	}
-	slices.Sort(features)
-	if !slices.Equal(features, recipes) {
-		t.Fatalf("coverage features = %v, live recipes = %v", features, recipes)
 	}
 	byRoute, err := m.scenariosByRoute(defaultRegistry())
 	if err != nil {
@@ -65,6 +44,7 @@ func TestCoverageManifestValidation(t *testing.T) {
 		{"duplicate feature", `{"features":[{"id":"a","routes":[{"id":"b","entry":"key","outcome":"screen"}]},{"id":"a"}]}`, "duplicate coverage feature"},
 		{"duplicate route", strings.Replace(testCoverageManifest, `"palette"`, `"direct"`, 1), "duplicate coverage route"},
 		{"invalid route", strings.Replace(testCoverageManifest, `"palette"`, `"P/Favorites"`, 1), "invalid or duplicate coverage route"},
+		{"invalid entry point", strings.Replace(testCoverageManifest, `"f"`, `"f\nP"`, 1), "invalid entry point"},
 		{"missing outcome", strings.Replace(testCoverageManifest, `"Open Favorites"`, `""`, 1), "requires an entry and an outcome"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

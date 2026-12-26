@@ -515,13 +515,14 @@ func newIsolatedScenarioExecutor(factory SessionFactory) ScenarioExecutor {
 			stderr:         req.Stderr,
 		}
 
-		runErr := executeScenarioWithLifecycle(ctx, sc)
+		runErr, expected := executeScenarioWithLifecycle(ctx, sc)
 		res := ScenarioResult{
-			ID:          req.Scenario.ID,
-			Suite:       req.Scenario.Suite,
-			Passed:      runErr == nil,
-			DurationMS:  time.Since(start).Milliseconds(),
-			EvidenceDir: sc.EvidenceDir(),
+			ID:              req.Scenario.ID,
+			Suite:           req.Scenario.Suite,
+			Passed:          runErr == nil,
+			ExpectedFailure: expected,
+			DurationMS:      time.Since(start).Milliseconds(),
+			EvidenceDir:     sc.EvidenceDir(),
 		}
 		if runErr != nil {
 			res.Error = runErr.Error()
@@ -530,7 +531,7 @@ func newIsolatedScenarioExecutor(factory SessionFactory) ScenarioExecutor {
 	}
 }
 
-func executeScenarioWithLifecycle(ctx context.Context, sc *ScenarioContext) (retErr error) {
+func executeScenarioWithLifecycle(ctx context.Context, sc *ScenarioContext) (retErr error, expected bool) {
 	sc.startedAt = time.Now().UTC()
 	defer func() {
 		if r := recover(); r != nil {
@@ -646,12 +647,18 @@ func executeScenarioWithLifecycle(ctx context.Context, sc *ScenarioContext) (ret
 				retErr = errors.Join(retErr, leakErr)
 			}
 		}
+		// Diagnostics, cancellation and cleanup errors must never be waived.
+		if expected {
+			expected = ctx.Err() == nil && sc.Scenario.Exception.Failure.matches(retErr)
+		}
 	}()
 
 	const scenarioRunLimit = 5 * time.Minute
 	runCtx, cancel := context.WithTimeout(ctx, scenarioRunLimit)
 	defer cancel()
-	return errors.Join(sc.Scenario.Run(runCtx, sc), runCtx.Err())
+	retErr = errors.Join(sc.Scenario.Run(runCtx, sc), runCtx.Err())
+	x := sc.Scenario.Exception
+	return retErr, x != nil && x.Failure != nil && x.Failure.matches(retErr)
 }
 
 // verifyNoSensitiveEvidence guards that scenario or suite evidence directories

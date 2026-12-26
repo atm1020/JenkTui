@@ -403,9 +403,10 @@ container (separate from the developer `jenkins-lts` on `:8080`), run the opt-in
 suite in `dev/e2e/`:
 
 ```bash
+task validate:e2e          # Jenkins-free registration and exception check
 task test:e2e -- -list
 task test:e2e -- -coverage  # offline route inventory, not run evidence
-task test:e2e
+task test:e2e              # smoke; use -- -suite full for every scenario
 task test:e2e -- -scenario home-authenticated
 task test:e2e -- -scenario home-restart-state,home-authenticated
 task test:e2e -- -scenario favorites-lifecycle

@@ -578,10 +578,11 @@ Ordinary unit and race tests (`task test`, `task check`) run completely offline 
 
 ```bash
 task lint:e2e                                                  # check scenario boundaries (offline)
+task validate:e2e                                              # validate routes, suites, fixtures and exceptions (offline)
 task test:e2e -- -list                                          # list suites and scenario IDs (offline)
 task test:e2e -- -coverage                                      # list routes, registrations and gaps (offline)
 task test:e2e                                                   # run default smoke suite sequentially
-task test:e2e -- -suite smoke                                   # explicit suite selection
+task test:e2e -- -suite full                                    # run every registered scenario once
 task test:e2e -- -scenario home-authenticated                   # run one scenario by stable ID
 task test:e2e -- -scenario trigger-my-runs                      # follow one UI trigger to completion
 task test:e2e -- -scenario home-restart-state,home-authenticated # run scenarios in explicit order
@@ -592,7 +593,7 @@ Prerequisites: Go, Task, `tmux`, and access to Docker with the local `docker-jen
 Each invocation:
 
 - validates selection first (unknown IDs, unknown suites, duplicates, and empty runs exit `2` offline before building or starting Docker)
-- builds JenkTui once and starts one owned disposable Jenkins LTS via `dev/smoke` on a free loopback port (never touching developer `jenkins-lts` on `:8080`, `jenkins_lts_home`, or `~/.config/JenkTui`)
+- unless all selected scenarios are explicitly skipped, builds JenkTui once and starts one owned disposable Jenkins LTS via `dev/smoke` on a free loopback port (never touching developer `jenkins-lts` on `:8080`, `jenkins_lts_home`, or `~/.config/JenkTui`)
 - gives each scenario a fresh JenkTui process, private `tmux` server (`jtv-<run>`), isolated `HOME`, config, `runs.db`, and evidence folder under `dist/e2e/<run-id>/`
 - supports explicit state-retaining restart within a scenario (`sc.Restart(ctx)`) without leaking state to other scenarios
 - verifies health (`Doctor`, failing on crashes, panics, or `router bug:` lines) before and after driving, captures before/after evidence without `server.json` or API tokens, and cleans up only its owned container, volume, tmux server, and temporary state on success, failure, or `SIGINT`
