@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/atm1020/jenktui/src/jenkinshttp"
@@ -40,14 +41,15 @@ var ansiEscape = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 // the jt CLI) can construct a Session for the same StateRoot, EvidenceRoot, and
 // RunID to operate the same live terminal instance.
 type Session struct {
-	cfg   Config
-	run   string
-	state string
-	home  string
-	bin   string
-	evid  string
-	data  string
-	sock  string
+	cfg      Config
+	run      string
+	state    string
+	home     string
+	bin      string
+	evid     string
+	data     string
+	sock     string
+	recorder atomic.Pointer[eventRecorderBox]
 }
 
 // UpResult describes a newly launched and ready JenkTui session.
@@ -160,11 +162,19 @@ func (s *Session) LogPath() string { return filepath.Join(s.data, "logs", "jenkt
 func (s *Session) DBPath() string { return filepath.Join(s.data, "runs.db") }
 
 func (s *Session) tmux(ctx context.Context, args ...string) (string, error) {
+	return s.runTmux(ctx, false, args...)
+}
+
+func (s *Session) runTmux(ctx context.Context, sensitive bool, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "tmux", append([]string{"-L", s.sock}, args...)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
+		// tmux may echo invalid key arguments in its diagnostics.
+		if sensitive {
+			return "", fmt.Errorf("tmux %s: %w", args[0], err)
+		}
 		return "", fmt.Errorf("tmux %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
 	}
 	return string(out), nil

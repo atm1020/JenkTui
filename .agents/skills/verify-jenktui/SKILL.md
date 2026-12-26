@@ -385,6 +385,8 @@ task test:e2e -- -scenario favorites-lifecycle
 owned disposable Jenkins instance on a free loopback port, gives every scenario
 a fresh isolated `HOME`, private `tmux` socket, `runs.db`, and evidence folder
 under `dist/e2e/<run-id>/` (excluding `server.json` and tokens), runs `Doctor`
-before and after each scenario, and supports explicit state-retaining restart
-via `Session.Restart`. Keep `dev/e2e/scenarios.go` and this skill updated as
-new scenarios are added.
+before and after each scenario, captures a sanitized agent-ready failure bundle
+under `scenarios/<scenario-run-id>/failure-bundle/` on any failure (contract:
+[`dev/e2e/FAILURE_BUNDLE.md`](../../../dev/e2e/FAILURE_BUNDLE.md)), and supports
+explicit state-retaining restart via `Session.Restart`. Keep
+`dev/e2e/scenarios.go` and this skill updated as new scenarios are added.

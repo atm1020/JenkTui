@@ -159,13 +159,17 @@ func (s *Session) Frame(ctx context.Context) (*Frame, error) {
 // Capture errors, dead panes, and missing or ambiguous regions never count as
 // passing negative assertions.
 func (s *Session) Assert(ctx context.Context, spec CheckSpec, opts AssertOptions) (CheckResult, error) {
+	start := time.Now()
 	if err := spec.Validate(); err != nil {
+		s.recordEvent(RecordedEvent{Kind: EventAssert, Name: "assert", Outcome: OutcomeFailed, Error: err.Error(), DurationMS: time.Since(start).Milliseconds()})
 		return CheckResult{}, err
 	}
 	if err := opts.Validate(); err != nil {
+		s.recordEvent(RecordedEvent{Kind: EventAssert, Name: "assert", Expected: spec.Summary(), Outcome: OutcomeFailed, Error: err.Error(), DurationMS: time.Since(start).Milliseconds()})
 		return CheckResult{}, err
 	}
 	if err := s.needAlive(ctx); err != nil {
+		s.recordEvent(RecordedEvent{Kind: EventAssert, Name: "assert", Target: spec.Region.String(), Expected: spec.Summary(), Outcome: outcomeForError(err), Error: err.Error(), DurationMS: time.Since(start).Milliseconds()})
 		return CheckResult{}, err
 	}
 
@@ -184,11 +188,29 @@ func (s *Session) Assert(ctx context.Context, spec CheckSpec, opts AssertOptions
 		default:
 			tErr = s.transcriptf("assert FAIL: %s", spec.Summary())
 		}
-		return res, errors.Join(err, tErr)
+		joined := errors.Join(err, tErr)
+		var actual string
+		var ae *AssertError
+		if errors.As(err, &ae) && len(ae.Failures) > 0 {
+			actual = ae.Failures[0].Reason
+		}
+		s.recordEvent(RecordedEvent{
+			Kind:       EventAssert,
+			Name:       "assert",
+			Target:     spec.Region.String(),
+			Expected:   spec.Summary(),
+			Actual:     actual,
+			Outcome:    outcomeForError(err),
+			Error:      joined.Error(),
+			DurationMS: time.Since(start).Milliseconds(),
+		})
+		return res, joined
 	}
 	if err := s.transcriptf("assert ok: %s", spec.Summary()); err != nil {
+		s.recordEvent(RecordedEvent{Kind: EventAssert, Name: "assert", Target: spec.Region.String(), Expected: spec.Summary(), Outcome: OutcomeFailed, Error: err.Error(), DurationMS: time.Since(start).Milliseconds()})
 		return res, err
 	}
+	s.recordEvent(RecordedEvent{Kind: EventAssert, Name: "assert", Target: spec.Region.String(), Expected: spec.Summary(), Outcome: OutcomeOK, DurationMS: time.Since(start).Milliseconds()})
 	return res, nil
 }
 

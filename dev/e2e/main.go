@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -137,6 +138,7 @@ Flags:
 		Timeout:        *timeoutFlag,
 		PollInterval:   *pollFlag,
 		FailFast:       *failFastFlag,
+		CommandArgs:    slices.Clone(args),
 		Selection:      sel,
 		Stdout:         stdout,
 		Stderr:         stderr,
