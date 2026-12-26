@@ -533,12 +533,60 @@ func executeScenarioWithLifecycle(ctx context.Context, sc *ScenarioContext) (ret
 		// that may mutate the screen or Jenkins state, even when the scenario
 		// body failed, appending any diagnostics after retErr so the original
 		// failure is never replaced.
+		var (
+			afterDoc    *driver.DoctorReport
+			afterDocErr error
+		)
 		if sc.session != nil && ctx.Err() == nil {
 			if _, snapErr := sc.session.Snap(teardownCtx, "after"); snapErr != nil {
 				retErr = errors.Join(retErr, fmt.Errorf("capturing after evidence: %w", snapErr))
 			}
-			if _, healthErr := sc.VerifyHealth(teardownCtx, "after"); healthErr != nil {
+			docRep, healthErr := sc.VerifyHealth(teardownCtx, "after")
+			afterDoc = &docRep
+			afterDocErr = healthErr
+			if healthErr != nil {
 				retErr = errors.Join(retErr, fmt.Errorf("post-drive health check failed: %w", healthErr))
+			}
+		}
+
+		// On any failure, collect an agent-ready, sanitized failure bundle
+		// BEFORE cleanup hooks or teardown mutate/remove state. Collection
+		// errors never mask or replace the original failure.
+		if retErr != nil {
+			if evidDir := sc.EvidenceDir(); evidDir != "" {
+				realHome, _ := os.UserHomeDir()
+				bundleDir := filepath.Join(evidDir, BundleDirName)
+				if _, colErr := CollectFailureBundle(teardownCtx, BundleCollectRequest{
+					BundleDir:     bundleDir,
+					Scenario:      sc.Scenario,
+					SuiteRunID:    sc.SuiteRunID,
+					ScenarioRunID: sc.runID,
+					Index:         sc.Index,
+					Env:           sc.Env,
+					BinaryPath:    sc.BinaryPath,
+					RepoRoot:      sc.RepoRoot,
+					RealHome:      realHome,
+					Terminal: BundleTerminalInfo{
+						Cols:         sc.lastCfg.Cols,
+						Rows:         sc.lastCfg.Rows,
+						Term:         "xterm-256color",
+						ColorTerm:    "truecolor",
+						SecondServer: sc.lastCfg.SecondServer,
+						HasEditor:    sc.lastCfg.Editor != "",
+					},
+					FailFast:      false,
+					Timeout:       sc.envOpts.Timeout,
+					PollInterval:  sc.envOpts.PollInterval,
+					StartedAt:     sc.startedAt,
+					FailedAt:      time.Now().UTC(),
+					OriginalError: retErr,
+					Session:       sc.session,
+					Recorder:      sc.recorder,
+					DoctorReport:  afterDoc,
+					DoctorErr:     afterDocErr,
+				}); colErr != nil {
+					retErr = errors.Join(retErr, fmt.Errorf("collecting failure bundle: %w", colErr))
+				}
 			}
 		}
 
