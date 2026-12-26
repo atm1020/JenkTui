@@ -436,7 +436,8 @@ Local workflows are driven by [Task](https://taskfile.dev) (`Taskfile.yml`).
 |------|----------|
 | [Go](https://go.dev/dl/) 1.25.13+ | build, test, run |
 | [Task](https://taskfile.dev/installation/) | every `task …` command below |
-| [Docker](https://docs.docker.com/get-docker/) | local Jenkins and the SQLite admin UI |
+| [Docker](https://docs.docker.com/get-docker/) | local Jenkins, disposable E2E Jenkins, and the SQLite admin UI |
+| `tmux` | isolated terminal sessions for `task test:e2e` and `dev/jt` |
 | [Delve](https://github.com/go-delve/delve) (`dlv`) | `task debug` |
 
 Install Task, then the Go lint/format tools:
@@ -570,6 +571,30 @@ task jenkins:smoke:down                        # remove only the owned smoke con
 ```
 
 Smoke mode (`task seed:smoke` / `go run ./dev/seed smoke`) selects only `DevTeam/Frontend/mobile-app` (one completed, verified `SUCCESS` build with expected stages and console log) and `QA/smoke-tests` (trigger-ready, zero historical builds), suppresses startup demo jobs so `mobile-app` selection is unambiguous, and skips re-triggering builds on repeated preparation. Once `QA/smoke-tests` has a build (for example after running a smoke suite), `up` and `verify` fail on purpose until you reset disposable storage with `task jenkins:smoke:down` then `task jenkins:smoke:up` (or `task jenkins:smoke:up -- -fresh`).
+
+### End-to-end scenarios
+
+Ordinary unit and race tests (`task test`, `task check`) run completely offline and require neither Docker nor `tmux`. To run the opt-in end-to-end suite against a disposable Jenkins LTS instance, use the same command locally and in CI:
+
+```bash
+task test:e2e -- -list                                          # list suites and scenario IDs (offline)
+task test:e2e                                                   # run default smoke suite sequentially
+task test:e2e -- -suite smoke                                   # explicit suite selection
+task test:e2e -- -scenario home-authenticated                   # run one scenario by stable ID
+task test:e2e -- -scenario home-restart-state,home-authenticated # run scenarios in explicit order
+```
+
+Prerequisites: Go, Task, `tmux`, and Docker with the local `docker-jenkins-lts:latest` image (built once with `docker build -t docker-jenkins-lts:latest -f dev/docker/Dockerfile dev/docker` or `task jenkins:lts`; inside `nix develop`, Go, Task, and `tmux` are provided automatically).
+
+Each invocation:
+
+- validates selection first (unknown IDs, unknown suites, duplicates, and empty runs exit `2` offline before building or starting Docker)
+- builds JenkTui once and starts one owned disposable Jenkins LTS via `dev/smoke` on a free loopback port (never touching developer `jenkins-lts` on `:8080`, `jenkins_lts_home`, or `~/.config/JenkTui`)
+- gives each scenario a fresh JenkTui process, private `tmux` server (`jtv-<run>`), isolated `HOME`, config, `runs.db`, and evidence folder under `dist/e2e/<run-id>/`
+- supports explicit state-retaining restart within a scenario (`sc.Restart(ctx)`) without leaking state to other scenarios
+- verifies health (`Doctor`, failing on crashes, panics, or `router bug:` lines) before and after driving, captures before/after evidence without `server.json` or API tokens, and cleans up only its owned container, volume, tmux server, and temporary state on success, failure, or `SIGINT`
+
+To add a new scenario, register a `Scenario` entry in `registerDefaultScenarios` in `dev/e2e/scenarios.go` with a stable ID, suite, seed profile, description, and `Run` function using `ScenarioContext` (`Start`, `Restart`, `VerifyBaseline`, `OwnedJobName`, `DeferCleanup`).
 
 ### Run and debug the TUI
 
