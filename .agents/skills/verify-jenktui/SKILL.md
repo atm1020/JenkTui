@@ -361,9 +361,29 @@ build history, so ask first if anyone else uses that container).
 ## Helpers
 
 `jt` (`dev/jt/`) is a thin CLI over `dev/driver/`, which owns the shared session
-lifecycle, process health, deadlines, screen captures, and teardown for both
-manual CLI verification and Go end-to-end tests. A session started by either
-interface can be inspected, driven, or torn down from the other using the same
-RUN id, `JT_STATE_ROOT`, and `JT_EVIDENCE_ROOT`. It talks to Jenkins over HTTP
-and reads `runs.db` with the repo's pure-Go SQLite driver, so it needs no `curl`
-or `sqlite3`. Run `$J list` to see RUNs that still have state.
+lifecycle (`Up`, `Restart`, `Down`, `Doctor`, `PanePID`), process health,
+deadlines, screen captures, and teardown for both manual CLI verification and
+Go end-to-end tests. A session started by either interface can be inspected,
+driven, or torn down from the other using the same RUN id, `JT_STATE_ROOT`, and
+`JT_EVIDENCE_ROOT`. It talks to Jenkins over HTTP and reads `runs.db` with the
+repo's pure-Go SQLite driver, so it needs no `curl` or `sqlite3`. Run `$J list`
+to see RUNs that still have state.
+
+For automated, repeatable end-to-end scenarios against a disposable Jenkins LTS
+container (separate from the developer `jenkins-lts` on `:8080`), run the opt-in
+suite in `dev/e2e/`:
+
+```bash
+task test:e2e -- -list
+task test:e2e
+task test:e2e -- -scenario home-authenticated
+task test:e2e -- -scenario home-restart-state,home-authenticated
+```
+
+`dev/e2e` builds JenkTui once, reuses `dev/smoke` to start and tear down one
+owned disposable Jenkins instance on a free loopback port, gives every scenario
+a fresh isolated `HOME`, private `tmux` socket, `runs.db`, and evidence folder
+under `dist/e2e/<run-id>/` (excluding `server.json` and tokens), runs `Doctor`
+before and after each scenario, and supports explicit state-retaining restart
+via `Session.Restart`. Keep `dev/e2e/scenarios.go` and this skill updated as
+new scenarios are added.

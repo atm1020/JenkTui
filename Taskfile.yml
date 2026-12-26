@@ -88,6 +88,11 @@ tasks:
     env:
       CGO_ENABLED: "1"
 
+  test:e2e:
+    desc: Run opt-in isolated E2E scenarios sequentially against one owned disposable Jenkins LTS (requires Docker and tmux; pass flags via --, e.g. -- -list or -- -scenario home-authenticated)
+    cmds:
+      - go run ./dev/e2e {{.CLI_ARGS}}
+
   test:coverage:
     desc: Run tests and enforce minimum coverage
     cmds:
