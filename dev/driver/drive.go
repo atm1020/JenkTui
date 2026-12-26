@@ -41,11 +41,12 @@ type SnapResult struct {
 }
 
 // SendKeys sends tmux key names (or single characters) to the live session.
+// It fails with ErrPaneDead if the app process in the pane has already exited.
 func (s *Session) SendKeys(ctx context.Context, keys ...string) error {
 	if len(keys) == 0 {
 		return fmt.Errorf("%w: keys requires at least one key", ErrInvalidArg)
 	}
-	if err := s.needAlive(ctx); err != nil {
+	if err := s.needRunning(ctx); err != nil {
 		return err
 	}
 	if _, err := s.tmux(ctx, append([]string{"send-keys", "-t", "jt"}, keys...)...); err != nil {
@@ -56,8 +57,9 @@ func (s *Session) SendKeys(ctx context.Context, keys ...string) error {
 }
 
 // Type sends literal text to the live session without tmux key-name parsing.
+// It fails with ErrPaneDead if the app process in the pane has already exited.
 func (s *Session) Type(ctx context.Context, text string) error {
-	if err := s.needAlive(ctx); err != nil {
+	if err := s.needRunning(ctx); err != nil {
 		return err
 	}
 	if _, err := s.tmux(ctx, "send-keys", "-t", "jt", "-l", "--", text); err != nil {
@@ -90,7 +92,14 @@ func (s *Session) waitNamed(ctx context.Context, name string, pattern *regexp.Re
 	}
 	screen, err := s.waitFor(ctx, pattern, timeout, footerOnly)
 	if err != nil {
-		s.transcriptf("%s TIMEOUT: /%s/ after %s", name, pattern.String(), timeout)
+		switch {
+		case errors.Is(err, ErrPaneDead):
+			s.transcriptf("%s DEAD: /%s/", name, pattern.String())
+		case errors.Is(err, ErrTimeout):
+			s.transcriptf("%s TIMEOUT: /%s/ after %s", name, pattern.String(), timeout)
+		default:
+			s.transcriptf("%s CANCELED: /%s/", name, pattern.String())
+		}
 		return "", err
 	}
 	s.transcriptf("%s ok: /%s/", name, pattern.String())
@@ -110,7 +119,16 @@ func FooterRow(screen string) string {
 
 func (s *Session) waitFor(ctx context.Context, re *regexp.Regexp, timeout time.Duration, footerOnly bool) (string, error) {
 	deadline := time.Now().Add(timeout)
+	interval := s.cfg.PollInterval
+	if interval <= 0 {
+		interval = DefaultPollInterval
+	}
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
 	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		screen, err := s.plainScreen(ctx)
 		if err == nil {
 			region := screen
@@ -121,7 +139,13 @@ func (s *Session) waitFor(ctx context.Context, re *regexp.Regexp, timeout time.D
 				return screen, nil
 			}
 		}
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		if s.PaneDead(ctx) {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
 			captured, _ := s.plainScreen(ctx)
 			return "", &WaitError{
 				Err:     ErrPaneDead,
@@ -139,10 +163,11 @@ func (s *Session) waitFor(ctx context.Context, re *regexp.Regexp, timeout time.D
 				Screen:  captured,
 			}
 		}
+		timer.Reset(interval)
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
-		case <-time.After(DefaultPollInterval):
+		case <-timer.C:
 		}
 	}
 }

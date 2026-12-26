@@ -154,8 +154,24 @@ func (s *Session) Alive(ctx context.Context) bool {
 }
 
 func (s *Session) needAlive(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if !s.Alive(ctx) {
 		return fmt.Errorf("%w: no instance for RUN=%s", ErrNotRunning, s.run)
+	}
+	return nil
+}
+
+func (s *Session) needRunning(ctx context.Context) error {
+	if err := s.needAlive(ctx); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s.PaneDead(ctx) {
+		return fmt.Errorf("%w: pane for RUN=%s is dead", ErrPaneDead, s.run)
 	}
 	return nil
 }
@@ -248,6 +264,9 @@ func (s *Session) jenkinsClient() (*http.Client, error) {
 // using Config.BinaryPath when supplied), writes isolated config, starts the
 // private tmux server, and waits for the home or server-picker screen.
 func (s *Session) Up(ctx context.Context) (UpResult, error) {
+	if err := ctx.Err(); err != nil {
+		return UpResult{}, err
+	}
 	if s.Alive(ctx) {
 		return UpResult{}, fmt.Errorf("%w: RUN=%s already running", ErrAlreadyRunning, s.run)
 	}
@@ -309,6 +328,7 @@ func (s *Session) Up(ctx context.Context) (UpResult, error) {
 	// resize the app the agent is reading. (tmux 3.4 crashes when this is set
 	// in the config file, so set it on the live server.)
 	if _, err := s.tmux(ctx, "set", "-g", "window-size", "manual"); err != nil {
+		s.killServer()
 		return UpResult{}, err
 	}
 	if s.cfg.Repo != "" {
@@ -318,8 +338,14 @@ func (s *Session) Up(ctx context.Context) (UpResult, error) {
 	}
 	s.transcriptf("up: %s (HOME=%s, %dx%d, jenkins=%s, ca=%s)", s.bin, s.home, s.cfg.Cols, s.cfg.Rows, s.cfg.JenkinsURL, orNone(s.cfg.CACertPath))
 
-	screen, err := s.waitFor(ctx, readyPattern, DefaultReadyTimeout, false)
+	screen, err := s.waitFor(ctx, readyPattern, s.cfg.ReadyTimeout, false)
 	if err != nil {
+		if ctx.Err() != nil {
+			// Caller cancelled launch; stop the private tmux server so we don't
+			// leave an orphan process behind. Logs/state stay intact for Down.
+			s.killServer()
+			return UpResult{}, err
+		}
 		return UpResult{}, fmt.Errorf("app did not reach the home view (%w)", err)
 	}
 	state := "home"
@@ -398,7 +424,8 @@ func (s *Session) Doctor(ctx context.Context) (DoctorReport, error) {
 
 // Down stops this RUN's private tmux server, preserves evidence (final screen,
 // logs, runs.db backup — never server.json), and removes isolated state.
-// It is safe to call repeatedly and safe after a failed Up.
+// It is safe to call repeatedly, safe after a failed Up, and still tears down
+// cleanly even if ctx is already cancelled.
 func (s *Session) Down(ctx context.Context) (DownResult, error) {
 	res := DownResult{
 		RunID:       s.run,
@@ -407,16 +434,30 @@ func (s *Session) Down(ctx context.Context) (DownResult, error) {
 	if err := os.MkdirAll(s.evid, 0o755); err != nil {
 		return res, err
 	}
-	if s.Alive(ctx) {
-		if screen, err := s.plainScreen(ctx); err == nil {
+	teardownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+
+	if s.Alive(teardownCtx) {
+		if screen, err := s.plainScreen(teardownCtx); err == nil {
 			_ = os.WriteFile(filepath.Join(s.evid, "final-screen.txt"), []byte(screen), 0o644)
 		}
-		_, _ = s.tmux(ctx, "send-keys", "-t", "jt", "C-c")
-		for i := 0; i < 20 && !s.PaneDead(ctx); i++ {
-			time.Sleep(100 * time.Millisecond)
+		if ctx.Err() == nil && !s.PaneDead(teardownCtx) {
+			_, _ = s.tmux(teardownCtx, "send-keys", "-t", "jt", "C-c")
+			timer := time.NewTimer(100 * time.Millisecond)
+			defer timer.Stop()
+			for i := 0; i < 20 && !s.PaneDead(teardownCtx); i++ {
+				if i > 0 {
+					timer.Reset(100 * time.Millisecond)
+				}
+				select {
+				case <-ctx.Done():
+					i = 20
+				case <-timer.C:
+				}
+			}
 		}
 		// Only this RUN's private server, never by process name.
-		_, _ = s.tmux(ctx, "kill-server")
+		_, _ = s.tmux(teardownCtx, "kill-server")
 	}
 	// Preserve proof before deleting state. Never copy server.json: it holds
 	// credentials.
@@ -430,7 +471,7 @@ func (s *Session) Down(ctx context.Context) (DownResult, error) {
 		}
 	}
 	if _, err := os.Stat(s.DBPath()); err == nil {
-		if err := backupDB(ctx, s.DBPath(), filepath.Join(s.evid, "runs.db")); err != nil {
+		if err := backupDB(teardownCtx, s.DBPath(), filepath.Join(s.evid, "runs.db")); err != nil {
 			res.Warnings = append(res.Warnings, fmt.Sprintf("runs.db backup failed: %v", err))
 		}
 	}
@@ -442,6 +483,12 @@ func (s *Session) Down(ctx context.Context) (DownResult, error) {
 		return res, err
 	}
 	return res, nil
+}
+
+func (s *Session) killServer() {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _ = s.tmux(ctx, "kill-server")
 }
 
 func dirExists(path string) bool {

@@ -173,3 +173,25 @@ func TestDownWithoutInstanceIsSafe(t *testing.T) {
 		t.Error("down should leave a transcript")
 	}
 }
+
+func TestMoreUsageErrors(t *testing.T) {
+	isolate(t)
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"jenkins no slash", []string{"jenkins", "demo", "job/QA/api/json"}, "must start with /"},
+		{"log zero", []string{"log", "demo", "0"}, "must be a positive integer"},
+		{"log non-int", []string{"log", "demo", "abc"}, "must be a positive integer"},
+	}
+	for _, tt := range tests {
+		code, _, stderr := runJT(t, tt.args...)
+		if code != 2 || !strings.Contains(stderr, tt.want) {
+			t.Errorf("%s: code=%d stderr=%q, want 2 and %q", tt.name, code, stderr, tt.want)
+		}
+		if !strings.Contains(stderr, "\n  jt ") {
+			t.Errorf("%s: missing example in %q", tt.name, stderr)
+		}
+	}
+}

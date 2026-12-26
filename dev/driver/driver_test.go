@@ -342,6 +342,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 )
 
 func main() {
@@ -366,7 +367,9 @@ func main() {
 
 	switch cfg.Mode {
 	case "exit-immediately":
+		fmt.Println("fake-jenktui starting")
 		fmt.Println("CRASHED before ready")
+		time.Sleep(100 * time.Millisecond)
 		os.Exit(1)
 	case "hang":
 		fmt.Println("Loading forever...")
@@ -383,6 +386,7 @@ func main() {
 		line := strings.TrimSpace(sc.Text())
 		if line == "DIE" {
 			fmt.Println("DYING ON COMMAND")
+			time.Sleep(100 * time.Millisecond)
 			os.Exit(1)
 		}
 		fmt.Printf("ECHO:%s\n", line)
@@ -528,5 +532,407 @@ func TestPrebuiltBinaryLaunchDoctorAndDown(t *testing.T) {
 	}
 	if _, err := os.Stat(bin); err != nil {
 		t.Errorf("Down must not delete caller-supplied prebuilt binary: %v", err)
+	}
+}
+
+func TestInvalidArguments(t *testing.T) {
+	dir := t.TempDir()
+	for _, badRun := range []string{"", "../escape", "a/b", "has space", "dot.name"} {
+		if _, err := NewSession(Config{StateRoot: dir, EvidenceRoot: dir}, badRun); !errors.Is(err, ErrInvalidRunID) {
+			t.Errorf("NewSession(%q) = %v, want ErrInvalidRunID", badRun, err)
+		}
+	}
+	for name, cfg := range map[string]Config{
+		"small cols":        {Cols: 10, StateRoot: dir, EvidenceRoot: dir},
+		"small rows":        {Rows: 10, StateRoot: dir, EvidenceRoot: dir},
+		"negative ready":    {ReadyTimeout: -time.Second, StateRoot: dir, EvidenceRoot: dir},
+		"negative interval": {PollInterval: -time.Millisecond, StateRoot: dir, EvidenceRoot: dir},
+		"non-local url":     {JenkinsURL: "https://jenkins.example.com", StateRoot: dir, EvidenceRoot: dir},
+		"bad json":          {ConfigJSON: "{bad", StateRoot: dir, EvidenceRoot: dir},
+	} {
+		if _, err := NormalizeConfig(cfg); err == nil {
+			t.Errorf("NormalizeConfig(%s) succeeded, want error", name)
+		}
+	}
+
+	s, err := NewSession(Config{StateRoot: dir, EvidenceRoot: dir}, "args-check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := s.SendKeys(ctx); !errors.Is(err, ErrInvalidArg) {
+		t.Errorf("SendKeys() = %v, want ErrInvalidArg", err)
+	}
+	if _, err := s.Jenkins(ctx, "job/QA/api/json"); !errors.Is(err, ErrInvalidArg) {
+		t.Errorf("Jenkins(no-slash) = %v, want ErrInvalidArg", err)
+	}
+	if _, err := s.LogTail(0); !errors.Is(err, ErrInvalidArg) {
+		t.Errorf("LogTail(0) = %v, want ErrInvalidArg", err)
+	}
+	if _, err := s.LogTail(-3); !errors.Is(err, ErrInvalidArg) {
+		t.Errorf("LogTail(-3) = %v, want ErrInvalidArg", err)
+	}
+}
+
+func TestCancellation(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not installed")
+	}
+	jenkins := startFakeJenkins(t)
+	bin := buildFakeApp(t)
+	root := t.TempDir()
+	cfg := Config{
+		BinaryPath:   bin,
+		JenkinsURL:   jenkins.URL,
+		StateRoot:    filepath.Join(root, "state"),
+		EvidenceRoot: filepath.Join(root, "evidence"),
+		PollInterval: 50 * time.Millisecond,
+	}
+
+	s, err := NewSession(cfg, "cancel-live")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = s.Down(context.Background()) })
+
+	// Pre-cancelled context must return context.Canceled, not ErrNotRunning.
+	canceledCtx, cancelNow := context.WithCancel(context.Background())
+	cancelNow()
+	if _, err := s.Up(canceledCtx); !errors.Is(err, context.Canceled) {
+		t.Errorf("Up(canceled) = %v, want context.Canceled", err)
+	}
+	if err := s.SendKeys(canceledCtx, "Enter"); !errors.Is(err, context.Canceled) {
+		t.Errorf("SendKeys(canceled) = %v, want context.Canceled", err)
+	}
+	if err := s.Type(canceledCtx, "hi"); !errors.Is(err, context.Canceled) {
+		t.Errorf("Type(canceled) = %v, want context.Canceled", err)
+	}
+	if _, err := s.Screen(canceledCtx); !errors.Is(err, context.Canceled) {
+		t.Errorf("Screen(canceled) = %v, want context.Canceled", err)
+	}
+	if _, err := s.Snap(canceledCtx, "shot"); !errors.Is(err, context.Canceled) {
+		t.Errorf("Snap(canceled) = %v, want context.Canceled", err)
+	}
+	if _, err := s.Wait(canceledCtx, regexp.MustCompile("x"), time.Second); !errors.Is(err, context.Canceled) {
+		t.Errorf("Wait(canceled) = %v, want context.Canceled", err)
+	}
+
+	// Start the session, then cancel mid-Wait.
+	bg := context.Background()
+	if _, err := s.Up(bg); err != nil {
+		t.Fatalf("Up failed: %v", err)
+	}
+	waitCtx, cancelWait := context.WithTimeout(bg, 150*time.Millisecond)
+	defer cancelWait()
+	if _, err := s.Wait(waitCtx, regexp.MustCompile("NEVER_APPEARS"), 10*time.Second); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Wait(mid-cancel) = %v, want context.DeadlineExceeded", err)
+	}
+	if !s.Alive(bg) || s.PaneDead(bg) {
+		t.Fatal("session should remain alive after a cancelled Wait")
+	}
+
+	// Down with an already-cancelled context must still kill tmux and clean state.
+	if _, err := s.Down(canceledCtx); err != nil {
+		t.Fatalf("Down(canceled) failed: %v", err)
+	}
+	if s.Alive(bg) {
+		t.Error("Down(canceled) left tmux server running")
+	}
+	if _, err := os.Stat(s.StateDir()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Down(canceled) left state dir behind: %v", err)
+	}
+
+	// Cancel mid-Up while binary hangs before ready: must not leak tmux server.
+	hangCfg := cfg
+	hangCfg.ConfigJSON = `{"mode":"hang"}`
+	hangCfg.ReadyTimeout = 10 * time.Second
+	hangSess, err := NewSession(hangCfg, "cancel-up")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = hangSess.Down(bg) })
+
+	upCtx, cancelUp := context.WithTimeout(bg, 350*time.Millisecond)
+	defer cancelUp()
+	if _, err := hangSess.Up(upCtx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Up(hang, canceled) = %v, want context.DeadlineExceeded", err)
+	}
+	if hangSess.Alive(bg) {
+		t.Error("cancelled Up left an orphan tmux server running")
+	}
+	if _, err := hangSess.Down(bg); err != nil {
+		t.Fatalf("Down after cancelled Up failed: %v", err)
+	}
+}
+
+func TestDeadPane(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not installed")
+	}
+	jenkins := startFakeJenkins(t)
+	bin := buildFakeApp(t)
+	root := t.TempDir()
+	s, err := NewSession(Config{
+		BinaryPath:   bin,
+		JenkinsURL:   jenkins.URL,
+		StateRoot:    filepath.Join(root, "state"),
+		EvidenceRoot: filepath.Join(root, "evidence"),
+		PollInterval: 50 * time.Millisecond,
+	}, "dead-pane")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bg := context.Background()
+	t.Cleanup(func() { _, _ = s.Down(bg) })
+
+	if _, err := s.Up(bg); err != nil {
+		t.Fatalf("Up failed: %v", err)
+	}
+
+	// Invalid arg checks against a live session.
+	if _, err := s.Wait(bg, nil, time.Second); !errors.Is(err, ErrInvalidArg) {
+		t.Errorf("Wait(nil) = %v, want ErrInvalidArg", err)
+	}
+	if _, err := s.Wait(bg, regexp.MustCompile("x"), 0); !errors.Is(err, ErrInvalidArg) {
+		t.Errorf("Wait(0) = %v, want ErrInvalidArg", err)
+	}
+	if _, err := s.Snap(bg, "../bad"); !errors.Is(err, ErrInvalidArg) {
+		t.Errorf("Snap(../bad) = %v, want ErrInvalidArg", err)
+	}
+
+	// Instruct the fake app to exit so the pane dies while remain-on-exit keeps tmux alive.
+	if err := s.Type(bg, "DIE"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SendKeys(bg, "Enter"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !s.PaneDead(bg) {
+		if time.Now().After(deadline) {
+			t.Fatal("pane did not die after DIE command")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !s.Alive(bg) {
+		t.Fatal("remain-on-exit should keep tmux session alive after process exit")
+	}
+
+	// Sending input to a dead pane must fail with ErrPaneDead.
+	if err := s.SendKeys(bg, "Enter"); !errors.Is(err, ErrPaneDead) {
+		t.Errorf("SendKeys(dead) = %v, want ErrPaneDead", err)
+	}
+	if err := s.Type(bg, "still-there"); !errors.Is(err, ErrPaneDead) {
+		t.Errorf("Type(dead) = %v, want ErrPaneDead", err)
+	}
+
+	// Waiting for a missing pattern on a dead pane must fail immediately with WaitError + ErrPaneDead.
+	_, err = s.Wait(bg, regexp.MustCompile("NEVER_MATCH"), 10*time.Second)
+	var we *WaitError
+	if !errors.Is(err, ErrPaneDead) || !errors.As(err, &we) || !strings.Contains(we.Screen, "DYING ON COMMAND") {
+		t.Errorf("Wait(dead) = %v (WaitError=%+v), want ErrPaneDead with screen", err, we)
+	}
+
+	// Reading the dead pane's final screen and snapping it must still work.
+	screen, err := s.Screen(bg)
+	if err != nil || !strings.Contains(screen, "DYING ON COMMAND") {
+		t.Errorf("Screen(dead) = %q, %v", screen, err)
+	}
+	snap, err := s.Snap(bg, "after-crash")
+	if err != nil {
+		t.Fatalf("Snap(dead) failed: %v", err)
+	}
+	if raw, err := os.ReadFile(snap.TxtPath); err != nil || !strings.Contains(string(raw), "DYING ON COMMAND") {
+		t.Errorf("snap txt = %q, %v", raw, err)
+	}
+
+	// Doctor must detect the dead pane and return ErrDoctorFailed.
+	report, err := s.Doctor(bg)
+	if !errors.Is(err, ErrDoctorFailed) {
+		t.Fatalf("Doctor(dead) = %v, want ErrDoctorFailed", err)
+	}
+	var docBuf bytes.Buffer
+	report.Format(&docBuf)
+	if !strings.Contains(docBuf.String(), "FAIL app process still running (pane_dead=1)") {
+		t.Errorf("Doctor output missing dead-pane FAIL:\n%s", docBuf.String())
+	}
+
+	// Down must clean up cleanly and be safe to repeat.
+	for range 2 {
+		if _, err := s.Down(bg); err != nil {
+			t.Fatalf("Down(dead) failed: %v", err)
+		}
+	}
+	if s.Alive(bg) {
+		t.Error("tmux server still alive after Down")
+	}
+	if _, err := os.Stat(filepath.Join(s.EvidenceDir(), "final-screen.txt")); err != nil {
+		t.Errorf("final-screen.txt missing: %v", err)
+	}
+}
+
+func TestFailedStartupAndRepeatedCleanup(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not installed")
+	}
+	bin := buildFakeApp(t)
+	root := t.TempDir()
+	stateRoot := filepath.Join(root, "state")
+	evidRoot := filepath.Join(root, "evidence")
+	bg := context.Background()
+
+	t.Run("jenkins returns 500", func(t *testing.T) {
+		badJenkins := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "boom", http.StatusInternalServerError)
+		}))
+		defer badJenkins.Close()
+		s, err := NewSession(Config{
+			BinaryPath:   bin,
+			JenkinsURL:   badJenkins.URL,
+			StateRoot:    stateRoot,
+			EvidenceRoot: evidRoot,
+		}, "fail-http500")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Up(bg); err == nil || !strings.Contains(err.Error(), "HTTP 500") {
+			t.Fatalf("Up(500) = %v, want HTTP 500 error", err)
+		}
+		for range 2 {
+			if _, err := s.Down(bg); err != nil {
+				t.Fatalf("Down after 500 failed: %v", err)
+			}
+		}
+	})
+
+	t.Run("app exits before ready", func(t *testing.T) {
+		jenkins := startFakeJenkins(t)
+		s, err := NewSession(Config{
+			BinaryPath:   bin,
+			JenkinsURL:   jenkins.URL,
+			StateRoot:    stateRoot,
+			EvidenceRoot: evidRoot,
+			ConfigJSON:   `{"mode":"exit-immediately"}`,
+			PollInterval: 50 * time.Millisecond,
+		}, "fail-crash")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _, _ = s.Down(bg) })
+
+		_, err = s.Up(bg)
+		var we *WaitError
+		if !errors.Is(err, ErrPaneDead) || !errors.As(err, &we) || !strings.Contains(we.Screen, "CRASHED before ready") {
+			t.Fatalf("Up(crash) = %v (screen=%q), want ErrPaneDead with crash screen", err, we.Screen)
+		}
+		// Repeated Down must preserve logs & final screen, delete state, and NEVER copy server.json.
+		for range 2 {
+			if _, err := s.Down(bg); err != nil {
+				t.Fatalf("Down after crash failed: %v", err)
+			}
+		}
+		if s.Alive(bg) {
+			t.Error("tmux server survived Down")
+		}
+		if _, err := os.Stat(s.StateDir()); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("state dir survived Down: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(s.EvidenceDir(), "server.json")); !errors.Is(err, os.ErrNotExist) {
+			t.Error("server.json must never be copied into evidence")
+		}
+		if _, err := os.Stat(filepath.Join(s.EvidenceDir(), "logs", "jenktui.log")); err != nil {
+			t.Errorf("logs not preserved into evidence: %v", err)
+		}
+	})
+
+	t.Run("app hangs until ready timeout", func(t *testing.T) {
+		jenkins := startFakeJenkins(t)
+		s, err := NewSession(Config{
+			BinaryPath:   bin,
+			JenkinsURL:   jenkins.URL,
+			StateRoot:    stateRoot,
+			EvidenceRoot: evidRoot,
+			ConfigJSON:   `{"mode":"hang"}`,
+			ReadyTimeout: 400 * time.Millisecond,
+			PollInterval: 50 * time.Millisecond,
+		}, "fail-timeout")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _, _ = s.Down(bg) })
+
+		_, err = s.Up(bg)
+		var we *WaitError
+		if !errors.Is(err, ErrTimeout) || !errors.As(err, &we) || !strings.Contains(we.Screen, "Loading forever") {
+			t.Fatalf("Up(hang) = %v (WaitError=%+v), want ErrTimeout with screen", err, we)
+		}
+		for range 2 {
+			if _, err := s.Down(bg); err != nil {
+				t.Fatalf("Down after timeout failed: %v", err)
+			}
+		}
+		if s.Alive(bg) {
+			t.Error("tmux server survived Down")
+		}
+	})
+}
+
+func TestSessionIsolationAndDuplicateUp(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not installed")
+	}
+	jenkins := startFakeJenkins(t)
+	bin := buildFakeApp(t)
+	root := t.TempDir()
+	cfg := Config{
+		BinaryPath:   bin,
+		JenkinsURL:   jenkins.URL,
+		StateRoot:    filepath.Join(root, "state"),
+		EvidenceRoot: filepath.Join(root, "evidence"),
+		PollInterval: 50 * time.Millisecond,
+	}
+	bg := context.Background()
+
+	a, err := NewSession(cfg, "iso-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := NewSession(cfg, "iso-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = a.Down(bg)
+		_, _ = b.Down(bg)
+	})
+
+	if _, err := a.Up(bg); err != nil {
+		t.Fatalf("a.Up: %v", err)
+	}
+	if _, err := a.Up(bg); !errors.Is(err, ErrAlreadyRunning) {
+		t.Errorf("duplicate a.Up = %v, want ErrAlreadyRunning", err)
+	}
+	if _, err := b.Up(bg); err != nil {
+		t.Fatalf("b.Up: %v", err)
+	}
+
+	// Shutting down session A must never affect session B.
+	if _, err := a.Down(bg); err != nil {
+		t.Fatalf("a.Down: %v", err)
+	}
+	if a.Alive(bg) {
+		t.Error("a should be stopped")
+	}
+	if !b.Alive(bg) || b.PaneDead(bg) {
+		t.Fatal("stopping session a affected unrelated session b")
+	}
+	if err := b.Type(bg, "still-alive"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SendKeys(bg, "Enter"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Wait(bg, regexp.MustCompile("ECHO:still-alive"), 5*time.Second); err != nil {
+		t.Fatalf("b unresponsive after a.Down: %v", err)
 	}
 }

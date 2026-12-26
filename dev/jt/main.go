@@ -271,6 +271,9 @@ func cmdCrumb(ctx context.Context, s *driver.Session, args []string, stdout, std
 }
 
 func cmdWaitNamed(ctx context.Context, s *driver.Session, name string, args []string, stdout, stderr io.Writer) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if !s.Alive(ctx) {
 		return usageErr(fmt.Sprintf("no instance for RUN=%s", s.RunID()), "jt up "+s.RunID())
 	}

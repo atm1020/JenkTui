@@ -71,6 +71,8 @@ type Config struct {
 	Editor       string
 	SecondServer bool
 	Development  bool
+	ReadyTimeout time.Duration
+	PollInterval time.Duration
 }
 
 // RunInfo describes a RUN directory found under StateRoot.
@@ -168,6 +170,18 @@ func NormalizeConfig(cfg Config) (Config, error) {
 	}
 	if cfg.ConfigJSON == "" {
 		cfg.ConfigJSON = DefaultConfigJSON
+	}
+	if cfg.ReadyTimeout < 0 {
+		return Config{}, fmt.Errorf("%w: ReadyTimeout must not be negative", ErrInvalidConfig)
+	}
+	if cfg.ReadyTimeout == 0 {
+		cfg.ReadyTimeout = DefaultReadyTimeout
+	}
+	if cfg.PollInterval < 0 {
+		return Config{}, fmt.Errorf("%w: PollInterval must not be negative", ErrInvalidConfig)
+	}
+	if cfg.PollInterval == 0 {
+		cfg.PollInterval = DefaultPollInterval
 	}
 
 	if cfg.Cols < 20 {
