@@ -103,7 +103,9 @@ a scenario pass.
 Trigger verification (2026-11-08): `dist/verify/trigger-1-all/` and
 `trigger-1-params/` cover job/build/My Runs triggers; `trigger-1-dynamic-e2e/`
 proves cascading Active Choices values reach Jenkins and a resolved `SUCCESS`
-run is stored. See the trigger recipe for the required entry points.
+run is stored. The `trigger-my-runs` smoke scenario also captures the selected
+row's brief trigger feedback before confirmation; see the trigger recipe for
+that check and the separate submit entry points.
 
 Replay edit (`e` via `JT_EDITOR`) now has a safe non-interactive recipe in
 [build-actions.md](./build-actions.md).

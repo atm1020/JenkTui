@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/atm1020/jenktui/dev/driver"
+	"github.com/charmbracelet/x/ansi"
 )
 
 const testTriggerURL = "http://127.0.0.1" + favoritesJobURLPath
@@ -31,6 +33,40 @@ func TestMyRunsRowRequiresMatchingJobBuildAndStatusOnOneLine(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if pattern.MatchString(frame) {
 				t.Fatalf("accepted false completion: %s", frame)
+			}
+		})
+	}
+}
+
+func TestMyRunsTriggerFeedbackRequiresSpinnerOnActedOnRow(t *testing.T) {
+	const width = 64
+	row := func(build int, status string, selected bool) string {
+		text := fmt.Sprintf("  %s  #%d  %s", triggerJobDisplay, build, status)
+		text += strings.Repeat(" ", width-ansi.StringWidth(text))
+		if selected {
+			text = "\x1b[7m" + text + "\x1b[0m"
+		}
+		return "│" + text + "│\n"
+	}
+	pane := func(rows ...string) string {
+		return "╭─ runs " + strings.Repeat("─", width-7) + "╮\n" + strings.Join(rows, "") + "╰" + strings.Repeat("─", width) + "╯\n"
+	}
+	good := row(2, "⣾ Triggering", true)
+	success := row(2, "✓ Success", true)
+	feedback := myRunsTriggerFeedbackSpec(2)
+	if got := driver.Evaluate(driver.ParseFrame(pane(good)), feedback); !got.OK {
+		t.Fatalf("right selected row did not match: %+v", got)
+	}
+	for name, frame := range map[string]string{
+		"footer match":   pane(success) + "Local │ My Runs " + triggerJobDisplay + "  #2  ⣾ Triggering\n",
+		"different pane": strings.Replace(pane(good), "runs", "jobs", 1),
+		"wrong build":    pane(row(20, "⣾ Triggering", true), row(2, "✓ Success", false)),
+		"unselected":     pane(row(1, "✓ Success", true), row(2, "⣾ Triggering", false)),
+		"no spinner":     pane(row(2, "✓ Triggering", true)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if driver.Evaluate(driver.ParseFrame(frame), feedback).OK {
+				t.Fatal("matched feedback outside the acted-on selected row and status")
 			}
 		})
 	}

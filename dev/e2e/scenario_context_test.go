@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -221,7 +222,11 @@ func (f *fakeDriverSession) WaitRegionGone(ctx context.Context, region driver.Re
 }
 
 func (f *fakeDriverSession) SendKeys(_ context.Context, _ ...string) error { return nil }
-func (f *fakeDriverSession) Type(_ context.Context, _ string) error        { return nil }
+
+func (f *fakeDriverSession) ObserveKeyTransition(context.Context, string, driver.CheckSpec, driver.CheckSpec) (driver.TransitionResult, error) {
+	return driver.TransitionResult{}, errors.New("unexpected transition observation in fake session")
+}
+func (f *fakeDriverSession) Type(_ context.Context, _ string) error { return nil }
 func (f *fakeDriverSession) QueryDB(_ context.Context, _ string) (string, error) {
 	return "cnt\n---\n0\n", nil
 }

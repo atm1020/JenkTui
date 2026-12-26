@@ -33,6 +33,7 @@ type DriverSession interface {
 	AssertNow(ctx context.Context, spec driver.CheckSpec) (driver.CheckResult, error)
 	WaitAssert(ctx context.Context, spec driver.CheckSpec, timeout time.Duration) (driver.CheckResult, error)
 	WaitRegionGone(ctx context.Context, region driver.RegionSpec, timeout time.Duration) error
+	ObserveKeyTransition(ctx context.Context, key string, interim, finished driver.CheckSpec) (driver.TransitionResult, error)
 	SendKeys(ctx context.Context, keys ...string) error
 	Type(ctx context.Context, text string) error
 	QueryDB(ctx context.Context, query string) (string, error)
