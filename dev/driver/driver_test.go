@@ -374,6 +374,14 @@ func main() {
 		os.Exit(0)
 	}()
 
+	printFooter := func(label string) {
+		text := fmt.Sprintf(" admin · Local │ footer: %s   ? help ", label)
+		if pad := 80 - len([]rune(text)); pad > 0 {
+			text += strings.Repeat(" ", pad)
+		}
+		fmt.Printf("\x1b[48;2;24;24;37m%s\x1b[0m\n", text)
+	}
+
 	switch cfg.Mode {
 	case "exit-immediately":
 		fmt.Println("fake-jenktui starting")
@@ -387,7 +395,7 @@ func main() {
 		fmt.Println("Select Jenkins server")
 	default:
 		fmt.Println("Jenkins   2.492.1")
-		fmt.Println("footer: home")
+		printFooter("home")
 	}
 
 	sc := bufio.NewScanner(os.Stdin)
@@ -399,7 +407,7 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("ECHO:%s\n", line)
-		fmt.Printf("footer: %s\n", line)
+		printFooter(line)
 	}
 }
 `

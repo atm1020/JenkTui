@@ -126,7 +126,21 @@ unexpected, reset to a known view or relaunch before continuing.
 | `$J type RUN 'text'` | literal text, for search boxes (no key-name parsing; exits 1 if the app process died) |
 | `$J wait RUN 'ERE' [secs]` | poll until the regex matches the screen (default 20s); on timeout, dumps the screen and exits 1 |
 | `$J crumb RUN 'ERE' [secs]` | like `wait`, but matches only the footer row (breadcrumb + toast). Use it to prove **which page is active** |
+| `$J assert RUN FLAGS...` | assert region (`--dialog`, `--pane`, `--footer`, `--screen`), selection (`--selected`, `--no-selection`), presence/absence, alignment (`--align`), clipping (`--no-clipping`, `--not-clipped`), styles (`--style`), disappearance (`--gone`), and timing (`--timeout`, `--stable`) against one parsed ANSI frame; exits 0 on pass, 1 on failed check/timeout/missing or ambiguous region, 2 on usage error |
 | `$J screen RUN` | print the current screen |
+
+Prefer `$J assert` over plain `$J wait` whenever you need to prove content or
+selection **inside** a dialog, pane, or footer (for example
+`$J assert RUN --dialog Favorites --selected mobile-app --timeout 5s` or
+`$J assert RUN --dialog Favorites --gone --timeout 5s`) so text on the
+underlying screen cannot produce a false positive. All clauses in one
+`jt assert` call evaluate against the same parsed ANSI frame, and missing or
+ambiguous regions never pass negative assertions (`--absent`, `--no-selection`).
+Negative clauses also require an uncovered region and a recognised app surface
+(styled footer bar or titled box); `--no-selection` only recognises background-color
+or reverse-video highlights, and `--screen --absent` means "not visible now".
+Go end-to-end tests share the same assertion engine via `dev/driver`
+(`Session.Assert`, `Session.AssertNow`, `Session.WaitAssert`, `Session.WaitRegionGone`).
 
 **Always wait for the next view before sending the next key. Never use
 `sleep` instead.** `wait` uses Go regular expressions over the entire screen;
