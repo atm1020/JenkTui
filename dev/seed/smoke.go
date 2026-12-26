@@ -307,6 +307,7 @@ func prepareSmokeFixtures(ctx context.Context, httpClient *http.Client, opts smo
 	}
 
 	triggeredMobileApp := false
+	var preTriggerBuildNum int64
 	if !opts.verifyOnly {
 		if err := seedFolderList(ctx, jenkins, sel.folders); err != nil {
 			return smokeProvenance{}, &preconditionError{
@@ -324,17 +325,18 @@ func prepareSmokeFixtures(ctx context.Context, httpClient *http.Client, opts smo
 				continue
 			}
 
-			triggered, err := ensureRequiredSmokeBuild(ctx, httpClient, job, selected.spec, opts)
+			triggered, priorBuild, err := ensureRequiredSmokeBuild(ctx, httpClient, job, selected.spec, opts)
 			if err != nil {
 				return smokeProvenance{}, err
 			}
 			if selected.spec.path == smokeMobileAppPath {
 				triggeredMobileApp = triggered
+				preTriggerBuildNum = priorBuild
 			}
 		}
 	}
 
-	prov, err := waitAndVerifySmokeFixtures(ctx, httpClient, jenkins, sel, opts, triggeredMobileApp)
+	prov, err := waitAndVerifySmokeFixtures(ctx, httpClient, jenkins, sel, opts, triggeredMobileApp, preTriggerBuildNum)
 	if err != nil {
 		return smokeProvenance{}, err
 	}
@@ -526,41 +528,74 @@ func ensureSmokeJob(ctx context.Context, jenkins *gojenkins.Jenkins, def jobDef,
 	return job, nil
 }
 
+type mobileAppCheckOutcome int
+
+const (
+	// mobileAppReady indicates a verified completed SUCCESS build with expected stages and log markers.
+	mobileAppReady mobileAppCheckOutcome = iota
+	// mobileAppPending indicates a build is queued, in progress, or not yet visible after a trigger.
+	mobileAppPending
+	// mobileAppTransientError indicates a retryable Jenkins/HTTP/network error that must never trigger a build.
+	mobileAppTransientError
+	// mobileAppNeedsBuild indicates no build exists, a build finished non-SUCCESS, or a completed build failed content checks.
+	mobileAppNeedsBuild
+)
+
 // ensureRequiredSmokeBuild schedules a single build only when no verified
-// completed build exists and no build is already queued or running.
+// completed build exists, no build is already queued or running, and no
+// transient Jenkins error prevented inspecting the existing build.
 func ensureRequiredSmokeBuild(
 	ctx context.Context,
 	httpClient *http.Client,
 	job *gojenkins.Job,
 	spec smokeJobSpec,
 	opts smokeOptions,
-) (bool, error) {
-	if _, err := job.Poll(ctx); err != nil {
-		return false, &preconditionError{
-			precondition: "mobile-app-job",
-			detail:       fmt.Sprintf("polling %s", spec.path),
-			cause:        err,
+) (bool, int64, error) {
+	var lastPollErr error
+	for {
+		if _, err := job.Poll(ctx); err == nil {
+			break
+		} else {
+			if lastPollErr == nil || ctx.Err() == nil {
+				lastPollErr = err
+			}
+			if sleepErr := sleepWithContext(ctx, opts.pollInterval); sleepErr != nil {
+				return false, 0, &preconditionError{
+					precondition: "mobile-app-job",
+					detail:       fmt.Sprintf("timed out after %s polling %s", opts.timeout, spec.path),
+					cause:        lastPollErr,
+				}
+			}
 		}
 	}
 
-	// Reuse an already-verified completed build on repeat preparation.
-	if state, pending, err := verifyMobileAppState(ctx, httpClient, job, spec, opts); err == nil {
+	state, outcome, verifyErr := verifyMobileAppState(ctx, httpClient, job, spec, opts, 0, false)
+	switch outcome {
+	case mobileAppReady:
 		fmt.Fprintf(opts.out, "Reusing verified completed build #%d for %s.\n", state.BuildNumber, spec.path)
-		return false, nil
-	} else if pending {
+		return false, 0, nil
+	case mobileAppPending:
 		fmt.Fprintf(opts.out, "Build already queued or in progress for %s; waiting without enqueuing another.\n", spec.path)
-		return false, nil
+		return false, 0, nil
+	case mobileAppTransientError:
+		fmt.Fprintf(opts.out, "Transient error checking %s (%v); retrying verification without enqueuing a build.\n", spec.path, verifyErr)
+		return false, 0, nil
+	}
+
+	var preTriggerBuild int64
+	if job.Raw != nil {
+		preTriggerBuild = job.Raw.LastBuild.Number
 	}
 
 	fmt.Fprintf(opts.out, "Triggering 1 build for %s...\n", spec.path)
 	if _, err := job.InvokeSimple(ctx, map[string]string{}); err != nil {
-		return false, &preconditionError{
+		return false, 0, &preconditionError{
 			precondition: "mobile-app-completed-build",
 			detail:       fmt.Sprintf("triggering build for %s", spec.path),
 			cause:        err,
 		}
 	}
-	return true, nil
+	return true, preTriggerBuild, nil
 }
 
 func waitAndVerifySmokeFixtures(
@@ -570,6 +605,7 @@ func waitAndVerifySmokeFixtures(
 	sel smokeSelection,
 	opts smokeOptions,
 	triggeredMobileApp bool,
+	preTriggerBuildNum int64,
 ) (smokeProvenance, error) {
 	// Verify required folders exist at exact canonical paths.
 	folderPaths := make([]string, 0, len(sel.folders))
@@ -638,15 +674,33 @@ func waitAndVerifySmokeFixtures(
 					detail:       fmt.Sprintf("timed out after %s: %v", opts.timeout, lastVerifyErr),
 				}
 			}
-			return smokeProvenance{}, &preconditionError{
+			pollErr := &preconditionError{
 				precondition: "mobile-app-job",
 				detail:       fmt.Sprintf("polling %s", smokeMobileAppPath),
 				cause:        err,
 			}
+			if lastVerifyErr == nil || ctx.Err() == nil {
+				lastVerifyErr = pollErr
+			}
+			if sleepErr := sleepWithContext(ctx, opts.pollInterval); sleepErr != nil {
+				return smokeProvenance{}, &preconditionError{
+					precondition: extractPrecondition(lastVerifyErr, "mobile-app-job"),
+					detail:       fmt.Sprintf("timed out after %s: %v", opts.timeout, lastVerifyErr),
+				}
+			}
+			continue
 		}
 
-		state, pending, verifyErr := verifyMobileAppState(ctx, httpClient, mobileJob, mobileSpec, opts)
-		if verifyErr == nil {
+		state, outcome, verifyErr := verifyMobileAppState(
+			ctx,
+			httpClient,
+			mobileJob,
+			mobileSpec,
+			opts,
+			preTriggerBuildNum,
+			triggeredMobileApp,
+		)
+		if outcome == mobileAppReady {
 			mobileState = state
 			mobileState.TriggeredByRun = triggeredMobileApp
 			break
@@ -657,10 +711,14 @@ func waitAndVerifySmokeFixtures(
 				detail:       fmt.Sprintf("timed out after %s: %v", opts.timeout, lastVerifyErr),
 			}
 		}
-		if !pending || opts.verifyOnly {
+
+		retryable := outcome == mobileAppTransientError || (outcome == mobileAppPending && !opts.verifyOnly)
+		if !retryable {
 			return smokeProvenance{}, verifyErr
 		}
-		lastVerifyErr = verifyErr
+		if lastVerifyErr == nil || ctx.Err() == nil {
+			lastVerifyErr = verifyErr
+		}
 
 		if err := sleepWithContext(ctx, opts.pollInterval); err != nil {
 			return smokeProvenance{}, &preconditionError{
@@ -742,44 +800,85 @@ func verifySmokeTestsJob(ctx context.Context, jenkins *gojenkins.Jenkins, def jo
 // verifyMobileAppState verifies the real Jenkins state for DevTeam/Frontend/mobile-app:
 // a completed SUCCESS build (never merely queued or running), all expected wfapi
 // stages, and expected console log markers.
-// The second return value is true only when the build is still queued or executing
-// and callers waiting for completion may keep polling within their bounded timeout.
 func verifyMobileAppState(
 	ctx context.Context,
 	httpClient *http.Client,
 	job *gojenkins.Job,
 	spec smokeJobSpec,
 	opts smokeOptions,
-) (smokeMobileAppState, bool, error) {
-	lastBuild, lastErr := job.GetLastBuild(ctx)
-	if lastErr != nil {
-		if job.Raw.InQueue {
-			return smokeMobileAppState{}, true, &preconditionError{
+	preTriggerBuildNum int64,
+	awaitNewBuild bool,
+) (smokeMobileAppState, mobileAppCheckOutcome, error) {
+	var lastNum int64
+	if job.Raw != nil {
+		lastNum = job.Raw.LastBuild.Number
+	}
+
+	if lastNum == 0 {
+		if job.Raw != nil && job.Raw.InQueue {
+			return smokeMobileAppState{}, mobileAppPending, &preconditionError{
 				precondition: "mobile-app-completed-build",
 				detail:       fmt.Sprintf("%s has only a queued build; a queued build is not sufficient", spec.path),
 			}
 		}
-		return smokeMobileAppState{}, false, &preconditionError{
+		if awaitNewBuild {
+			return smokeMobileAppState{}, mobileAppPending, &preconditionError{
+				precondition: "mobile-app-completed-build",
+				detail:       fmt.Sprintf("%s has no build visible yet after trigger (waiting for build > #%d, inQueue=false)", spec.path, preTriggerBuildNum),
+			}
+		}
+		return smokeMobileAppState{}, mobileAppNeedsBuild, &preconditionError{
 			precondition: "mobile-app-completed-build",
 			detail:       fmt.Sprintf("%s has no completed build yet", spec.path),
 		}
 	}
 
+	if awaitNewBuild && lastNum <= preTriggerBuildNum {
+		stateDesc := fmt.Sprintf("last observed build #%d", lastNum)
+		if b, err := job.GetLastBuild(ctx); err == nil {
+			if b.IsRunning(ctx) {
+				stateDesc = fmt.Sprintf("last observed build #%d still in progress", lastNum)
+			} else {
+				stateDesc = fmt.Sprintf("last observed build #%d result=%q", lastNum, b.GetResult())
+			}
+		}
+		inQueue := job.Raw != nil && job.Raw.InQueue
+		if inQueue {
+			return smokeMobileAppState{}, mobileAppPending, &preconditionError{
+				precondition: "mobile-app-completed-build",
+				detail:       fmt.Sprintf("%s build is queued (waiting for build > #%d; %s); a queued build is not sufficient", spec.path, preTriggerBuildNum, stateDesc),
+			}
+		}
+		return smokeMobileAppState{}, mobileAppPending, &preconditionError{
+			precondition: "mobile-app-completed-build",
+			detail:       fmt.Sprintf("%s waiting for new build > #%d (%s, inQueue=false)", spec.path, preTriggerBuildNum, stateDesc),
+		}
+	}
+
+	lastBuild, lastErr := job.GetLastBuild(ctx)
+	if lastErr != nil {
+		return smokeMobileAppState{}, mobileAppTransientError, &preconditionError{
+			precondition: "mobile-app-completed-build",
+			detail:       fmt.Sprintf("fetching build #%d for %s", lastNum, spec.path),
+			cause:        lastErr,
+		}
+	}
+
 	buildNum := lastBuild.GetBuildNumber()
 	if lastBuild.IsRunning(ctx) {
-		return smokeMobileAppState{}, true, &preconditionError{
+		return smokeMobileAppState{}, mobileAppPending, &preconditionError{
 			precondition: "mobile-app-completed-build",
 			detail:       fmt.Sprintf("%s build #%d is still in progress", spec.path, buildNum),
 		}
 	}
-	if job.Raw.InQueue && lastBuild.GetResult() != "SUCCESS" {
-		return smokeMobileAppState{}, true, &preconditionError{
+	if job.Raw.InQueue && lastBuild.GetResult() != "SUCCESS" && !awaitNewBuild {
+		return smokeMobileAppState{}, mobileAppPending, &preconditionError{
 			precondition: "mobile-app-completed-build",
 			detail:       fmt.Sprintf("%s build is queued (previous build #%d result=%q); a queued build is not sufficient", spec.path, buildNum, lastBuild.GetResult()),
 		}
 	}
 	if result := lastBuild.GetResult(); result != "SUCCESS" {
-		return smokeMobileAppState{}, false, &preconditionError{
+		return smokeMobileAppState{}, mobileAppNeedsBuild, &preconditionError{
 			precondition: "mobile-app-completed-build",
 			detail:       fmt.Sprintf("%s build #%d completed with result %q, want SUCCESS", spec.path, buildNum, result),
 		}
@@ -788,20 +887,20 @@ func verifyMobileAppState(
 	// Verify wfapi pipeline stage data on the completed build.
 	run, err := job.GetPipelineRun(ctx, strconv.FormatInt(buildNum, 10))
 	if err != nil {
-		return smokeMobileAppState{}, false, &preconditionError{
+		return smokeMobileAppState{}, mobileAppTransientError, &preconditionError{
 			precondition: "mobile-app-stages",
 			detail:       fmt.Sprintf("fetching wfapi stage data for %s #%d", spec.path, buildNum),
 			cause:        err,
 		}
 	}
 	if run.Status == "IN_PROGRESS" {
-		return smokeMobileAppState{}, true, &preconditionError{
+		return smokeMobileAppState{}, mobileAppTransientError, &preconditionError{
 			precondition: "mobile-app-stages",
 			detail:       fmt.Sprintf("%s #%d wfapi status is still IN_PROGRESS", spec.path, buildNum),
 		}
 	}
 	if run.Status != "SUCCESS" {
-		return smokeMobileAppState{}, false, &preconditionError{
+		return smokeMobileAppState{}, mobileAppNeedsBuild, &preconditionError{
 			precondition: "mobile-app-stages",
 			detail:       fmt.Sprintf("%s #%d wfapi status is %q, want SUCCESS", spec.path, buildNum, run.Status),
 		}
@@ -816,13 +915,13 @@ func verifyMobileAppState(
 	for _, wantStage := range spec.expectedStages {
 		gotStatus, ok := stageStatusByName[wantStage]
 		if !ok {
-			return smokeMobileAppState{}, false, &preconditionError{
+			return smokeMobileAppState{}, mobileAppNeedsBuild, &preconditionError{
 				precondition: "mobile-app-stages",
 				detail:       fmt.Sprintf("%s #%d missing expected stage %q (found: %v)", spec.path, buildNum, wantStage, stageNames),
 			}
 		}
 		if gotStatus != "SUCCESS" {
-			return smokeMobileAppState{}, false, &preconditionError{
+			return smokeMobileAppState{}, mobileAppNeedsBuild, &preconditionError{
 				precondition: "mobile-app-stages",
 				detail:       fmt.Sprintf("%s #%d stage %q has status %q, want SUCCESS", spec.path, buildNum, wantStage, gotStatus),
 			}
@@ -833,14 +932,14 @@ func verifyMobileAppState(
 	consoleURL := fmt.Sprintf("%s%s/%d/consoleText", opts.baseURL, job.Base, buildNum)
 	status, logBytes, err := doAuthenticatedGET(ctx, httpClient, consoleURL, opts.user, opts.pass)
 	if err != nil {
-		return smokeMobileAppState{}, false, &preconditionError{
+		return smokeMobileAppState{}, mobileAppTransientError, &preconditionError{
 			precondition: "mobile-app-log",
 			detail:       fmt.Sprintf("fetching console log for %s #%d", spec.path, buildNum),
 			cause:        err,
 		}
 	}
 	if status != http.StatusOK {
-		return smokeMobileAppState{}, false, &preconditionError{
+		return smokeMobileAppState{}, mobileAppTransientError, &preconditionError{
 			precondition: "mobile-app-log",
 			detail:       fmt.Sprintf("console log for %s #%d returned HTTP %d", spec.path, buildNum, status),
 		}
@@ -848,7 +947,7 @@ func verifyMobileAppState(
 	logText := string(logBytes)
 	for _, marker := range spec.expectedLogs {
 		if !strings.Contains(logText, marker) {
-			return smokeMobileAppState{}, false, &preconditionError{
+			return smokeMobileAppState{}, mobileAppNeedsBuild, &preconditionError{
 				precondition: "mobile-app-log",
 				detail:       fmt.Sprintf("console log for %s #%d missing expected text %q", spec.path, buildNum, marker),
 			}
@@ -860,7 +959,7 @@ func verifyMobileAppState(
 		BuildNumber: buildNum,
 		Result:      "SUCCESS",
 		Stages:      stageNames,
-	}, false, nil
+	}, mobileAppReady, nil
 }
 
 func collectJenkinsPlugins(ctx context.Context, jenkins *gojenkins.Jenkins) ([]smokePluginInfo, error) {

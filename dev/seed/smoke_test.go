@@ -320,6 +320,14 @@ type fakeSmokeJenkins struct {
 	customLog        string
 	customResult     string
 	consoleStatus    int
+
+	// Transient error and post-trigger window simulation hooks.
+	wfapiFailCount            int
+	consoleFailCount          int
+	buildPollFailCount        int
+	triggerLeavesInQueueFalse bool
+	postTriggerDelayPolls     int
+	postTriggerPending        bool
 }
 
 func newFakeSmokeJenkins() *fakeSmokeJenkins {
@@ -466,7 +474,12 @@ func (f *fakeSmokeJenkins) handler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.triggers[jobPath]++
-		j.inQueue = true
+		if f.triggerLeavesInQueueFalse {
+			f.postTriggerPending = true
+			j.inQueue = false
+		} else {
+			j.inQueue = true
+		}
 		w.Header().Set("Location", "http://"+r.Host+"/queue/item/42/")
 		w.WriteHeader(http.StatusCreated)
 		return
@@ -482,6 +495,11 @@ func (f *fakeSmokeJenkins) handler(w http.ResponseWriter, r *http.Request) {
 		b := f.findBuild(base, num)
 		if b == nil {
 			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		if f.consoleFailCount > 0 {
+			f.consoleFailCount--
+			http.Error(w, "transient console error", http.StatusInternalServerError)
 			return
 		}
 		if b.consoleError != 0 {
@@ -506,6 +524,11 @@ func (f *fakeSmokeJenkins) handler(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "not found", http.StatusNotFound)
 			return
 		}
+		if f.wfapiFailCount > 0 {
+			f.wfapiFailCount--
+			http.Error(w, "transient wfapi error", http.StatusInternalServerError)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(gojenkins.PipelineRun{
 			ID:     strconv.FormatInt(b.number, 10),
@@ -519,6 +542,11 @@ func (f *fakeSmokeJenkins) handler(w http.ResponseWriter, r *http.Request) {
 	// Job / folder / build /api/json.
 	if p, ok := strings.CutSuffix(r.URL.Path, "/api/json"); ok {
 		if base, num, ok := splitBuildPath(p); ok {
+			if f.buildPollFailCount > 0 {
+				f.buildPollFailCount--
+				http.Error(w, "transient build poll error", http.StatusInternalServerError)
+				return
+			}
 			b := f.findBuild(base, num)
 			if b == nil {
 				http.Error(w, "not found", http.StatusNotFound)
@@ -576,7 +604,44 @@ func (f *fakeSmokeJenkins) handler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (f *fakeSmokeJenkins) advanceMobileAppLocked(path string, j *fakeJob) {
-	if path != smokeMobileAppCanonicalURL || !j.inQueue || f.stayQueued {
+	if path != smokeMobileAppCanonicalURL || f.stayQueued {
+		return
+	}
+	if f.postTriggerPending {
+		if f.postTriggerDelayPolls < 0 {
+			// Window lasts forever (for timeout test).
+			return
+		}
+		f.mobilePollCounts++
+		if f.mobilePollCounts <= f.postTriggerDelayPolls {
+			return
+		}
+		if f.mobilePollCounts == f.postTriggerDelayPolls+1 {
+			stages := f.customStages
+			if stages == nil {
+				stages = defaultMobileAppStages()
+			}
+			j.builds = append(j.builds, &fakeBuild{
+				number:       int64(len(j.builds) + 1),
+				building:     true,
+				result:       "",
+				wfapiStatus:  "IN_PROGRESS",
+				stages:       stages,
+				consoleText:  f.customLog,
+				consoleError: f.consoleStatus,
+			})
+			return
+		}
+		f.postTriggerPending = false
+		if len(j.builds) > 0 {
+			last := j.builds[len(j.builds)-1]
+			last.building = false
+			last.result = f.customResult
+			last.wfapiStatus = f.customResult
+		}
+		return
+	}
+	if !j.inQueue {
 		return
 	}
 	f.mobilePollCounts++
@@ -1061,4 +1126,247 @@ func assertPreconditionError(t *testing.T, err error, wantPrecondition, wantSubs
 	if wantSubstr != "" && !strings.Contains(err.Error(), wantSubstr) {
 		t.Fatalf("error %q missing expected substring %q", err.Error(), wantSubstr)
 	}
+}
+
+func seedReadySmokeState(fake *fakeSmokeJenkins) {
+	fake.folders["/job/DevTeam"] = true
+	fake.folders["/job/DevTeam/job/Frontend"] = true
+	fake.folders["/job/QA"] = true
+	fake.jobs[smokeMobileAppCanonicalURL] = &fakeJob{
+		buildable: true,
+		builds: []*fakeBuild{{
+			number:      1,
+			building:    false,
+			result:      "SUCCESS",
+			wfapiStatus: "SUCCESS",
+			stages:      defaultMobileAppStages(),
+			consoleText: fake.customLog,
+		}},
+	}
+	fake.jobs["/job/QA/job/smoke-tests"] = &fakeJob{buildable: true}
+}
+
+func TestPrepareSmokeFixturesTransientVerificationErrorsRetryWithoutTrigger(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(f *fakeSmokeJenkins)
+	}{
+		{
+			name: "wfapi-500-then-ok",
+			setup: func(f *fakeSmokeJenkins) {
+				f.wfapiFailCount = 2
+			},
+		},
+		{
+			name: "console-500-then-ok",
+			setup: func(f *fakeSmokeJenkins) {
+				f.consoleFailCount = 2
+			},
+		},
+		{
+			name: "get-last-build-500-then-ok",
+			setup: func(f *fakeSmokeJenkins) {
+				f.buildPollFailCount = 2
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := newFakeSmokeJenkins()
+			seedReadySmokeState(fake)
+			tc.setup(fake)
+			server := httptest.NewServer(http.HandlerFunc(fake.handler))
+			defer server.Close()
+
+			prov, err := prepareSmokeFixtures(context.Background(), server.Client(), smokeOptions{
+				baseURL:      server.URL,
+				user:         "admin",
+				pass:         "admin",
+				timeout:      2 * time.Second,
+				pollInterval: 5 * time.Millisecond,
+				out:          io.Discard,
+			})
+			if err != nil {
+				t.Fatalf("expected transient error to retry and succeed, got %v", err)
+			}
+			if prov.MobileApp.TriggeredByRun || fake.triggers[smokeMobileAppCanonicalURL] != 0 {
+				t.Fatalf("transient error triggered unneeded build: triggered=%t count=%d",
+					prov.MobileApp.TriggeredByRun, fake.triggers[smokeMobileAppCanonicalURL])
+			}
+			if prov.MobileApp.BuildNumber != 1 {
+				t.Fatalf("build number = %d, want 1", prov.MobileApp.BuildNumber)
+			}
+		})
+	}
+
+	t.Run("verify-only-retries-transient-wfapi-500-without-trigger", func(t *testing.T) {
+		fake := newFakeSmokeJenkins()
+		seedReadySmokeState(fake)
+		fake.wfapiFailCount = 2
+		server := httptest.NewServer(http.HandlerFunc(fake.handler))
+		defer server.Close()
+
+		prov, err := prepareSmokeFixtures(context.Background(), server.Client(), smokeOptions{
+			baseURL:      server.URL,
+			user:         "admin",
+			pass:         "admin",
+			timeout:      2 * time.Second,
+			pollInterval: 5 * time.Millisecond,
+			verifyOnly:   true,
+			out:          io.Discard,
+		})
+		if err != nil {
+			t.Fatalf("expected verify-only to retry transient wfapi 500 and succeed, got %v", err)
+		}
+		if prov.MobileApp.TriggeredByRun || fake.triggers[smokeMobileAppCanonicalURL] != 0 {
+			t.Fatalf("verify-only must never trigger builds: count=%d", fake.triggers[smokeMobileAppCanonicalURL])
+		}
+	})
+}
+
+func TestPrepareSmokeFixturesPostTriggerWindow(t *testing.T) {
+	t.Run("prior-failed-build-inqueue-false-then-new-build-succeeds", func(t *testing.T) {
+		fake := newFakeSmokeJenkins()
+		fake.folders["/job/DevTeam"] = true
+		fake.folders["/job/DevTeam/job/Frontend"] = true
+		fake.folders["/job/QA"] = true
+		fake.jobs[smokeMobileAppCanonicalURL] = &fakeJob{
+			buildable: true,
+			builds: []*fakeBuild{{
+				number:      1,
+				building:    false,
+				result:      "FAILURE",
+				wfapiStatus: "FAILED",
+				stages:      defaultMobileAppStages(),
+				consoleText: "failed",
+			}},
+		}
+		fake.jobs["/job/QA/job/smoke-tests"] = &fakeJob{buildable: true}
+		fake.triggerLeavesInQueueFalse = true
+		fake.postTriggerDelayPolls = 3
+		server := httptest.NewServer(http.HandlerFunc(fake.handler))
+		defer server.Close()
+
+		prov, err := prepareSmokeFixtures(context.Background(), server.Client(), smokeOptions{
+			baseURL:      server.URL,
+			user:         "admin",
+			pass:         "admin",
+			timeout:      2 * time.Second,
+			pollInterval: 5 * time.Millisecond,
+			out:          io.Discard,
+		})
+		if err != nil {
+			t.Fatalf("expected post-trigger wait to succeed on build #2, got %v", err)
+		}
+		if !prov.MobileApp.TriggeredByRun || fake.triggers[smokeMobileAppCanonicalURL] != 1 {
+			t.Fatalf("expected exactly 1 trigger, got triggered=%t count=%d",
+				prov.MobileApp.TriggeredByRun, fake.triggers[smokeMobileAppCanonicalURL])
+		}
+		if prov.MobileApp.BuildNumber != 2 {
+			t.Fatalf("build number = %d, want 2", prov.MobileApp.BuildNumber)
+		}
+	})
+
+	t.Run("no-build-visible-yet-after-trigger-inqueue-false", func(t *testing.T) {
+		fake := newFakeSmokeJenkins()
+		fake.triggerLeavesInQueueFalse = true
+		fake.postTriggerDelayPolls = 3
+		server := httptest.NewServer(http.HandlerFunc(fake.handler))
+		defer server.Close()
+
+		prov, err := prepareSmokeFixtures(context.Background(), server.Client(), smokeOptions{
+			baseURL:      server.URL,
+			user:         "admin",
+			pass:         "admin",
+			timeout:      2 * time.Second,
+			pollInterval: 5 * time.Millisecond,
+			out:          io.Discard,
+		})
+		if err != nil {
+			t.Fatalf("expected post-trigger wait with no initial build to succeed, got %v", err)
+		}
+		if !prov.MobileApp.TriggeredByRun || fake.triggers[smokeMobileAppCanonicalURL] != 1 {
+			t.Fatalf("expected exactly 1 trigger, got triggered=%t count=%d",
+				prov.MobileApp.TriggeredByRun, fake.triggers[smokeMobileAppCanonicalURL])
+		}
+		if prov.MobileApp.BuildNumber != 1 {
+			t.Fatalf("build number = %d, want 1", prov.MobileApp.BuildNumber)
+		}
+	})
+
+	t.Run("newer-build-failed-fails-at-once", func(t *testing.T) {
+		fake := newFakeSmokeJenkins()
+		fake.folders["/job/DevTeam"] = true
+		fake.folders["/job/DevTeam/job/Frontend"] = true
+		fake.folders["/job/QA"] = true
+		fake.jobs[smokeMobileAppCanonicalURL] = &fakeJob{
+			buildable: true,
+			builds: []*fakeBuild{{
+				number:      1,
+				building:    false,
+				result:      "FAILURE",
+				wfapiStatus: "FAILED",
+				stages:      defaultMobileAppStages(),
+				consoleText: "failed",
+			}},
+		}
+		fake.jobs["/job/QA/job/smoke-tests"] = &fakeJob{buildable: true}
+		fake.triggerLeavesInQueueFalse = true
+		fake.postTriggerDelayPolls = 2
+		fake.customResult = "FAILURE"
+		server := httptest.NewServer(http.HandlerFunc(fake.handler))
+		defer server.Close()
+
+		start := time.Now()
+		_, err := prepareSmokeFixtures(context.Background(), server.Client(), smokeOptions{
+			baseURL:      server.URL,
+			user:         "admin",
+			pass:         "admin",
+			timeout:      2 * time.Second,
+			pollInterval: 5 * time.Millisecond,
+			out:          io.Discard,
+		})
+		elapsed := time.Since(start)
+		assertPreconditionError(t, err, "mobile-app-completed-build", "build #2 completed with result \"FAILURE\"")
+		if elapsed > 500*time.Millisecond {
+			t.Fatalf("expected newer FAILED build to fail at once, took %s", elapsed)
+		}
+	})
+
+	t.Run("post-trigger-window-lasting-past-timeout-names-last-state", func(t *testing.T) {
+		fake := newFakeSmokeJenkins()
+		fake.folders["/job/DevTeam"] = true
+		fake.folders["/job/DevTeam/job/Frontend"] = true
+		fake.folders["/job/QA"] = true
+		fake.jobs[smokeMobileAppCanonicalURL] = &fakeJob{
+			buildable: true,
+			builds: []*fakeBuild{{
+				number:      1,
+				building:    false,
+				result:      "FAILURE",
+				wfapiStatus: "FAILED",
+				stages:      defaultMobileAppStages(),
+				consoleText: "failed",
+			}},
+		}
+		fake.jobs["/job/QA/job/smoke-tests"] = &fakeJob{buildable: true}
+		fake.triggerLeavesInQueueFalse = true
+		fake.postTriggerDelayPolls = -1 // never advances to build #2
+		server := httptest.NewServer(http.HandlerFunc(fake.handler))
+		defer server.Close()
+
+		_, err := prepareSmokeFixtures(context.Background(), server.Client(), smokeOptions{
+			baseURL:      server.URL,
+			user:         "admin",
+			pass:         "admin",
+			timeout:      80 * time.Millisecond,
+			pollInterval: 10 * time.Millisecond,
+			out:          io.Discard,
+		})
+		assertPreconditionError(t, err, "mobile-app-completed-build", "timed out")
+		if !strings.Contains(err.Error(), "#1") || !strings.Contains(err.Error(), "FAILURE") {
+			t.Fatalf("timeout error should name last observed state (#1 / FAILURE), got: %v", err)
+		}
+	})
 }
