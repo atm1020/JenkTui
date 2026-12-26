@@ -113,10 +113,9 @@ func (m *Manager) reconcileTriggers(ctx context.Context, jobURL string) error {
 		case queueWaiting:
 			continue
 		case queueExecutable:
-			if err := m.repo.finishTrigger(ctx, intent.IntentID, TriggerResolved, receipt.number, now); err != nil {
+			if err := m.resolveTrigger(ctx, intent, receipt.number, now); err != nil {
 				return err
 			}
-			m.ensureInternal(Target{Kind: TargetExactRun, JobURL: jobURL, BuildNumber: receipt.number})
 		case queueCanceled:
 			if err := m.repo.finishTrigger(ctx, intent.IntentID, TriggerCanceled, 0, now); err != nil {
 				return err
@@ -127,6 +126,11 @@ func (m *Manager) reconcileTriggers(ctx context.Context, jobURL string) error {
 			}
 		}
 	}
+	unlock, err := m.lockDemand(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	remaining, loadErr := m.repo.unresolvedTriggers(ctx)
 	if loadErr != nil {
 		return loadErr
@@ -139,5 +143,20 @@ func (m *Manager) reconcileTriggers(ctx context.Context, jobURL string) error {
 	// This releases only manager-owned trigger demand; an application watch
 	// remains an independent owner.
 	m.releaseInternal(Target{Kind: TargetJobWindow, JobURL: jobURL})
+	return nil
+}
+
+// resolveTrigger is idempotent: when another process resolved the intent first,
+// the store changes nothing and only this manager's demand is updated.
+func (m *Manager) resolveTrigger(ctx context.Context, intent TriggerIntent, number BuildNumber, at time.Time) error {
+	unlock, err := m.lockDemand(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := m.repo.finishTrigger(ctx, intent.IntentID, TriggerResolved, number, at); err != nil {
+		return err
+	}
+	m.ensureInternal(Target{Kind: TargetExactRun, JobURL: intent.JobURL, BuildNumber: number})
 	return nil
 }

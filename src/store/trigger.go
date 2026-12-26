@@ -17,6 +17,9 @@ func (s *Store) TrackTriggerIntent(ctx context.Context, intent TriggerIntentReco
 	if intent.IntentID == "" || intent.JobURL == "" {
 		return errors.New("trigger intent requires intent ID and job URL")
 	}
+	if err := intent.Actor.Validate(); err != nil {
+		return err
+	}
 	if intent.ServerID == "" {
 		intent.ServerID = s.serverID
 	}
@@ -31,8 +34,8 @@ func (s *Store) TrackTriggerIntent(ctx context.Context, intent TriggerIntentReco
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO trigger_intents (
 			intent_id, server_id, job_url, baseline_build, queue_id, build_id,
-			state, created_at, accepted_at, expires_at, resolved_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			state, created_at, accepted_at, expires_at, resolved_at, actor
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(intent_id, server_id) DO UPDATE SET
 			queue_id = excluded.queue_id,
 			state = excluded.state,
@@ -43,7 +46,7 @@ func (s *Store) TrackTriggerIntent(ctx context.Context, intent TriggerIntentReco
 		   OR (trigger_intents.state = 'accepted' AND excluded.state = 'accepted')`,
 		intent.IntentID, intent.ServerID, intent.JobURL, intent.BaselineBuild,
 		intent.QueueID, intent.BuildID, intent.State, intent.CreatedAt,
-		intent.AcceptedAt, intent.ExpiresAt, intent.ResolvedAt,
+		intent.AcceptedAt, intent.ExpiresAt, intent.ResolvedAt, intent.Actor,
 	)
 	return err
 }
@@ -53,7 +56,7 @@ func (s *Store) ActiveTriggeredRuns(ctx context.Context) ([]RunRecord, error) {
 		return nil, err
 	}
 	query := `SELECT r.id, r.server_id, r.job_name, r.job_url, r.build_id,
-		r.status, r.start_time, r.end_time, r.duration, r.created_at
+		r.status, r.start_time, r.end_time, r.duration, r.created_at, r.actor
 		FROM runs r
 		JOIN trigger_intents t
 		  ON t.server_id = r.server_id AND t.job_url = r.job_url AND t.build_id = r.build_id
@@ -79,7 +82,7 @@ func (s *Store) UnresolvedTriggerIntents(ctx context.Context) ([]TriggerIntentRe
 		return nil, err
 	}
 	query := `SELECT intent_id, server_id, job_url, baseline_build, queue_id, build_id,
-		state, created_at, accepted_at, expires_at, resolved_at
+		state, created_at, accepted_at, expires_at, resolved_at, actor
 		FROM trigger_intents WHERE state IN ('prepared', 'accepted')`
 	var args []any
 	if s.serverID != "" {
@@ -98,7 +101,7 @@ func (s *Store) UnresolvedTriggerIntents(ctx context.Context) ([]TriggerIntentRe
 		if err := rows.Scan(
 			&intent.IntentID, &intent.ServerID, &intent.JobURL, &intent.BaselineBuild,
 			&intent.QueueID, &intent.BuildID, &intent.State, &intent.CreatedAt,
-			&intent.AcceptedAt, &intent.ExpiresAt, &intent.ResolvedAt,
+			&intent.AcceptedAt, &intent.ExpiresAt, &intent.ResolvedAt, &intent.Actor,
 		); err != nil {
 			return nil, err
 		}
@@ -108,7 +111,8 @@ func (s *Store) UnresolvedTriggerIntents(ctx context.Context) ([]TriggerIntentRe
 }
 
 // FinishTriggerIntent makes an unresolved intent terminal. Resolving to a
-// build and creating its durable run target happen in one transaction.
+// build and creating its durable run target happen in one transaction. A run
+// that is already saved takes on the agent label but never loses it.
 func (s *Store) FinishTriggerIntent(ctx context.Context, intentID string, state TriggerState, buildID string, at int64) error {
 	if err := s.errIfBroken(); err != nil {
 		return err
@@ -124,7 +128,7 @@ func (s *Store) FinishTriggerIntent(ctx context.Context, intentID string, state 
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	query := `SELECT server_id, job_url FROM trigger_intents
+	query := `SELECT server_id, job_url, actor FROM trigger_intents
 		WHERE intent_id = ? AND state IN ('prepared', 'accepted')`
 	args := []any{intentID}
 	if s.serverID != "" {
@@ -132,7 +136,8 @@ func (s *Store) FinishTriggerIntent(ctx context.Context, intentID string, state 
 		args = append(args, s.serverID)
 	}
 	var serverID, jobURL string
-	if err := tx.QueryRowContext(ctx, query, args...).Scan(&serverID, &jobURL); err != nil {
+	var actor Actor
+	if err := tx.QueryRowContext(ctx, query, args...).Scan(&serverID, &jobURL, &actor); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return tx.Commit()
 		}
@@ -144,10 +149,11 @@ func (s *Store) FinishTriggerIntent(ctx context.Context, intentID string, state 
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO runs (
 			id, server_id, job_name, job_url, build_id, status,
-			start_time, end_time, duration, created_at
-		) VALUES (?, ?, ?, ?, ?, 'QUEUED', 0, 0, 0, ?)
-		ON CONFLICT(id, server_id) DO NOTHING`,
-			jobURL+"#"+buildID, serverID, "", jobURL, buildID, at)
+			start_time, end_time, duration, created_at, actor
+		) VALUES (?, ?, ?, ?, ?, 'QUEUED', 0, 0, 0, ?, ?)
+		ON CONFLICT(id, server_id) DO UPDATE SET actor = excluded.actor
+		WHERE excluded.actor = 'agent'`,
+			jobURL+"#"+buildID, serverID, "", jobURL, buildID, at, actor)
 		if err != nil {
 			return err
 		}

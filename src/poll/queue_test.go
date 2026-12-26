@@ -40,7 +40,7 @@ func TestQueueReceiptResolutionStates(t *testing.T) {
 			if expiresAt.IsZero() {
 				expiresAt = time.Now().Add(time.Hour)
 			}
-			intent := TriggerIntent{IntentID: tt.name, JobURL: server.URL + "/job/demo/", QueueID: &queueID, State: TriggerAccepted, CreatedAt: time.Now(), AcceptedAt: time.Now(), ExpiresAt: expiresAt}
+			intent := TriggerIntent{IntentID: tt.name, Actor: store.ActorAgent, JobURL: server.URL + "/job/demo/", QueueID: &queueID, State: TriggerAccepted, CreatedAt: time.Now(), AcceptedAt: time.Now(), ExpiresAt: expiresAt}
 			if err := manager.Track(context.Background(), intent); err != nil {
 				t.Fatal(err)
 			}
@@ -57,7 +57,7 @@ func TestQueueReceiptResolutionStates(t *testing.T) {
 			if len(runs) != tt.wantBuilds {
 				t.Fatalf("runs = %#v, want %d", runs, tt.wantBuilds)
 			}
-			if tt.wantBuilds == 1 && (runs[0].BuildID != "42" || runs[0].Status != "QUEUED") {
+			if tt.wantBuilds == 1 && (runs[0].BuildID != "42" || runs[0].Status != "QUEUED" || runs[0].Actor != store.ActorAgent) {
 				t.Fatalf("resolved run = %#v", runs[0])
 			}
 		})

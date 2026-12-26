@@ -82,6 +82,12 @@ func (e pollingExecutor) fetchAndApplyDemandedWindow(ctx context.Context, work j
 			e.manager.recordFailure(demand, err)
 			return Observation{}, false, err
 		}
+		// Applying the window matches new builds to replays, which have no queue
+		// receipt. A trigger may have left the queue since the first pass, so
+		// claim its build by receipt before a replay can take it.
+		if err := e.manager.reconcileTriggers(ctx, work.jobURL); err != nil {
+			return Observation{}, false, err
+		}
 		if err := e.manager.applyWindow(ctx, demand, observation, full); err != nil {
 			e.manager.recordFailure(demand, err)
 			return Observation{}, false, err
@@ -195,30 +201,16 @@ func findRun(runs []RunSnapshot, number BuildNumber) (RunSnapshot, bool) {
 }
 
 func (m *Manager) syncActiveRunDemand(ctx context.Context) error {
+	unlock, err := m.lockDemand(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	active, err := m.repo.activeRuns(ctx)
 	if err != nil {
 		return err
 	}
-	activeSet := make(map[Target]struct{}, len(active))
-	for _, target := range active {
-		activeSet[target] = struct{}{}
-		m.ensureInternal(target)
-	}
-
-	m.internalMu.Lock()
-	var ended []Target
-	for target := range m.internalWatches {
-		if target.Kind != TargetExactRun {
-			continue
-		}
-		if _, ok := activeSet[target]; !ok {
-			ended = append(ended, target)
-		}
-	}
-	m.internalMu.Unlock()
-	for _, target := range ended {
-		m.releaseInternal(target)
-	}
+	m.syncInternal(TargetExactRun, active)
 	return nil
 }
 

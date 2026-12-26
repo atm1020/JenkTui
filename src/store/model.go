@@ -1,6 +1,28 @@
 package store
 
-import "github.com/atm1020/jenktui/src/buildstatus"
+import (
+	"fmt"
+
+	"github.com/atm1020/jenktui/src/buildstatus"
+)
+
+// Actor names who started a run. A run JenkTui did not start is ActorHuman.
+type Actor string
+
+const (
+	ActorHuman Actor = "human"
+	ActorAgent Actor = "agent"
+)
+
+// Validate rejects anything but a known actor, including the zero value.
+func (a Actor) Validate() error {
+	switch a {
+	case ActorHuman, ActorAgent:
+		return nil
+	default:
+		return fmt.Errorf("invalid actor %q", string(a))
+	}
+}
 
 // RunRecord represents a single build run tracked by the user.
 // ObservedRun is the normalized Jenkins state applied by the poller.
@@ -64,6 +86,7 @@ const (
 type TriggerIntentRecord struct {
 	IntentID      string
 	ServerID      string
+	Actor         Actor // required; copied to the run the intent resolves to
 	JobURL        string
 	BaselineBuild int64
 	// QueueID is the Jenkins queue item. nil means Jenkins never returned one
@@ -88,6 +111,7 @@ type RunRecord struct {
 	EndTime   int64                      `json:"end_time"`   // 0 if still running
 	Duration  int64                      `json:"duration"`   // millis, 0 if still running
 	CreatedAt int64                      `json:"created_at"` // when JenkTui recorded this
+	Actor     Actor                      `json:"actor"`      // who started it; empty is stored as human
 }
 
 // IsTerminal returns true if the run status is a final state.
