@@ -395,5 +395,5 @@ explicit state-retaining restart via `Session.Restart`. The `search-job-build-lo
 smoke scenario uses the existing seeded `DevTeam/Frontend/mobile-app` build
 without triggering another one. See the
 [navigation recipe](features/search-and-browse.md#automated-e2e-scenario) for the
-keys and `nav-*` evidence names. Keep `dev/e2e/scenarios.go` and this skill
-updated as new scenarios are added.
+keys and `nav-*` evidence names. To author or maintain automated scenarios, use
+[jenktui-e2e-tests](../jenktui-e2e-tests/SKILL.md).

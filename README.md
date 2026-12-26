@@ -595,7 +595,7 @@ Each invocation:
 - supports explicit state-retaining restart within a scenario (`sc.Restart(ctx)`) without leaking state to other scenarios
 - verifies health (`Doctor`, failing on crashes, panics, or `router bug:` lines) before and after driving, captures before/after evidence without `server.json` or API tokens, and cleans up only its owned container, volume, tmux server, and temporary state on success, failure, or `SIGINT`
 
-See the [E2E design](docs/e2e.md) for the architecture, current coverage, and roadmap.
+See the [E2E design](docs/e2e.md) for architecture, coverage, and roadmap, or the [E2E standards](E2E_STANDARDS.md) to add or change a scenario.
 
 ### Run and debug the TUI
 
