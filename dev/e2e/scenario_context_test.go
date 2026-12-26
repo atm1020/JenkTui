@@ -1,0 +1,497 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/atm1020/jenktui/dev/driver"
+)
+
+var nextFakePID atomic.Int64
+
+type fakeDriverSession struct {
+	cfg   driver.Config
+	runID string
+	state string
+	home  string
+	evid  string
+	db    string
+	sock  string
+
+	pid           int
+	alive         bool
+	upCalls       int
+	restartCalls  int
+	downCalls     int
+	doctorCalls   int
+	snaps         []string
+	screen        string
+	upErr         error
+	restartErr    error
+	doctorFn      func(call int) (driver.DoctorReport, error)
+	leakSensitive bool
+}
+
+func newFakeDriverSession(cfg driver.Config, runID string) *fakeDriverSession {
+	state := filepath.Join(cfg.StateRoot, runID)
+	home := filepath.Join(state, "home")
+	evid := filepath.Join(cfg.EvidenceRoot, runID)
+	db := filepath.Join(home, ".local", "share", "JenkTui", "runs.db")
+	return &fakeDriverSession{
+		cfg:    cfg,
+		runID:  runID,
+		state:  state,
+		home:   home,
+		evid:   evid,
+		db:     db,
+		sock:   "jtv-" + runID,
+		screen: fmt.Sprintf("Server    %s\nJenkins   2.541.2\nadmin · Local │ home\n", cfg.JenkinsURL),
+	}
+}
+
+func (f *fakeDriverSession) Up(_ context.Context) (driver.UpResult, error) {
+	f.upCalls++
+	if f.upErr != nil {
+		return driver.UpResult{}, f.upErr
+	}
+	cfgDir := filepath.Join(f.home, ".config", "JenkTui")
+	logDir := filepath.Join(f.home, ".local", "share", "JenkTui", "logs")
+	for _, d := range []string{cfgDir, logDir, f.evid} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return driver.UpResult{}, err
+		}
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "server.json"), []byte(`{"servers":[{"api_token":"secret"}]}`), 0o600); err != nil {
+		return driver.UpResult{}, err
+	}
+	cfgContent := f.cfg.ConfigJSON
+	if cfgContent == "" {
+		cfgContent = driver.DefaultConfigJSON
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.json"), []byte(cfgContent), 0o600); err != nil {
+		return driver.UpResult{}, err
+	}
+	if err := os.WriteFile(f.db, []byte("sqlite-initial"), 0o600); err != nil {
+		return driver.UpResult{}, err
+	}
+	if err := os.WriteFile(filepath.Join(logDir, "jenktui.log"), []byte("Starting JenkTui\n"), 0o600); err != nil {
+		return driver.UpResult{}, err
+	}
+	f.pid = int(nextFakePID.Add(1) + 1000)
+	f.alive = true
+	return driver.UpResult{
+		RunID:       f.runID,
+		State:       "home",
+		EvidenceDir: f.evid,
+		BinaryPath:  f.cfg.BinaryPath,
+	}, nil
+}
+
+func (f *fakeDriverSession) Restart(_ context.Context) (driver.UpResult, error) {
+	f.restartCalls++
+	if f.restartErr != nil {
+		return driver.UpResult{}, f.restartErr
+	}
+	// Preserve HOME (config.json, server.json, runs.db, logs) and launch a fresh PID.
+	f.pid = int(nextFakePID.Add(1) + 1000)
+	f.alive = true
+	return driver.UpResult{
+		RunID:       f.runID,
+		State:       "home",
+		EvidenceDir: f.evid,
+		BinaryPath:  f.cfg.BinaryPath,
+	}, nil
+}
+
+func (f *fakeDriverSession) Down(_ context.Context) (driver.DownResult, error) {
+	f.downCalls++
+	f.alive = false
+	if err := os.MkdirAll(f.evid, 0o700); err != nil {
+		return driver.DownResult{}, err
+	}
+	_ = os.WriteFile(filepath.Join(f.evid, "final-screen.txt"), []byte(f.screen), 0o644)
+	if f.leakSensitive {
+		_ = os.WriteFile(filepath.Join(f.evid, "server.json"), []byte(`{"servers":[{"api_token":"leaked"}]}`), 0o600)
+	}
+	// Copy logs and runs.db (never server.json), then delete isolated state dir.
+	if data, err := os.ReadFile(f.db); err == nil {
+		_ = os.WriteFile(filepath.Join(f.evid, "runs.db"), data, 0o644)
+	}
+	_ = os.RemoveAll(f.state)
+	return driver.DownResult{RunID: f.runID, EvidenceDir: f.evid}, nil
+}
+
+func (f *fakeDriverSession) Doctor(_ context.Context) (driver.DoctorReport, error) {
+	f.doctorCalls++
+	if f.doctorFn != nil {
+		return f.doctorFn(f.doctorCalls)
+	}
+	return driver.DoctorReport{
+		Checks: []driver.DoctorCheck{
+			{OK: true, Description: "tmux server " + f.sock + " has session"},
+			{OK: true, Description: "app process still running (pane_dead=0)"},
+			{OK: true, Description: "no panic in jenktui.log"},
+			{OK: true, Description: "no router bug in jenktui.log"},
+		},
+	}, nil
+}
+
+func (f *fakeDriverSession) Screen(_ context.Context) (string, error)     { return f.screen, nil }
+func (f *fakeDriverSession) ScreenANSI(_ context.Context) (string, error) { return f.screen, nil }
+func (f *fakeDriverSession) Snap(_ context.Context, name string) (driver.SnapResult, error) {
+	f.snaps = append(f.snaps, name)
+	if err := os.MkdirAll(f.evid, 0o700); err != nil {
+		return driver.SnapResult{}, err
+	}
+	txt := filepath.Join(f.evid, name+".txt")
+	ansi := filepath.Join(f.evid, name+".ansi")
+	if err := os.WriteFile(txt, []byte(f.screen), 0o644); err != nil {
+		return driver.SnapResult{}, err
+	}
+	if err := os.WriteFile(ansi, []byte(f.screen), 0o644); err != nil {
+		return driver.SnapResult{}, err
+	}
+	return driver.SnapResult{TxtPath: txt, ANSIPath: ansi}, nil
+}
+
+func (f *fakeDriverSession) Wait(_ context.Context, re *regexp.Regexp, _ time.Duration) (string, error) {
+	if !re.MatchString(f.screen) {
+		return "", driver.ErrTimeout
+	}
+	return f.screen, nil
+}
+
+func (f *fakeDriverSession) WaitCrumb(_ context.Context, re *regexp.Regexp, _ time.Duration) (string, error) {
+	row := driver.FooterRow(f.screen)
+	if !re.MatchString(row) {
+		return "", driver.ErrTimeout
+	}
+	return f.screen, nil
+}
+
+func (f *fakeDriverSession) SendKeys(_ context.Context, _ ...string) error { return nil }
+func (f *fakeDriverSession) Type(_ context.Context, _ string) error        { return nil }
+func (f *fakeDriverSession) QueryDB(_ context.Context, _ string) (string, error) {
+	return "cnt\n---\n0\n", nil
+}
+
+func (f *fakeDriverSession) Jenkins(_ context.Context, _ string) ([]byte, error) {
+	return []byte("{}"), nil
+}
+
+func (f *fakeDriverSession) LogTail(_ int) (string, error)          { return "Starting JenkTui\n", nil }
+func (f *fakeDriverSession) Note(_ string) error                    { return nil }
+func (f *fakeDriverSession) PanePID(_ context.Context) (int, error) { return f.pid, nil }
+func (f *fakeDriverSession) RunID() string                          { return f.runID }
+func (f *fakeDriverSession) StateDir() string                       { return f.state }
+func (f *fakeDriverSession) HomeDir() string                        { return f.home }
+func (f *fakeDriverSession) EvidenceDir() string                    { return f.evid }
+func (f *fakeDriverSession) DBPath() string                         { return f.db }
+func (f *fakeDriverSession) SocketName() string                     { return f.sock }
+
+func TestPerScenarioIsolationAndRestartRetainingState(t *testing.T) {
+	t.Parallel()
+
+	var sessions []*fakeDriverSession
+	factory := func(cfg driver.Config, runID string) (DriverSession, error) {
+		s := newFakeDriverSession(cfg, runID)
+		sessions = append(sessions, s)
+		return s, nil
+	}
+
+	var firstHome, secondHome, firstSock, secondSock, firstEvid, secondEvid string
+	var pidBeforeRestart, pidAfterRestart int
+
+	reg := testRegistry(t,
+		Scenario{
+			ID: "restart-retains-state", Suite: "smoke", SeedProfile: SeedProfileSmoke,
+			Run: func(ctx context.Context, sc *ScenarioContext) error {
+				if err := sc.VerifyBaseline(ctx); err != nil {
+					return err
+				}
+				if _, err := sc.Start(ctx); err != nil {
+					return err
+				}
+				firstHome = sc.Session().HomeDir()
+				firstSock = sc.Session().SocketName()
+				firstEvid = sc.EvidenceDir()
+
+				var err error
+				pidBeforeRestart, err = sc.Session().PanePID(ctx)
+				if err != nil {
+					return err
+				}
+
+				// Mutate config.json and runs.db inside THIS scenario's HOME.
+				cfgPath := filepath.Join(firstHome, ".config", "JenkTui", "config.json")
+				if err := os.WriteFile(cfgPath, []byte(`{"theme":"Gruvbox"}`), 0o600); err != nil {
+					return err
+				}
+				if err := os.WriteFile(sc.Session().DBPath(), []byte("scenario-1-db-state"), 0o600); err != nil {
+					return err
+				}
+
+				// Explicit restart retains ONLY this scenario's HOME state while launching a fresh PID.
+				if _, err := sc.Restart(ctx); err != nil {
+					return err
+				}
+				pidAfterRestart, err = sc.Session().PanePID(ctx)
+				if err != nil {
+					return err
+				}
+				if pidAfterRestart == pidBeforeRestart {
+					return fmt.Errorf("expected fresh process PID after restart, still %d", pidAfterRestart)
+				}
+				gotCfg, err := os.ReadFile(cfgPath)
+				if err != nil {
+					return err
+				}
+				if string(gotCfg) != `{"theme":"Gruvbox"}` {
+					return fmt.Errorf("config.json not retained across restart: %q", string(gotCfg))
+				}
+				gotDB, err := os.ReadFile(sc.Session().DBPath())
+				if err != nil {
+					return err
+				}
+				if string(gotDB) != "scenario-1-db-state" {
+					return fmt.Errorf("runs.db not retained across restart: %q", string(gotDB))
+				}
+				return nil
+			},
+		},
+		Scenario{
+			ID: "clean-fresh-scenario", Suite: "smoke", SeedProfile: SeedProfileSmoke,
+			Run: func(ctx context.Context, sc *ScenarioContext) error {
+				if _, err := sc.Start(ctx); err != nil {
+					return err
+				}
+				secondHome = sc.Session().HomeDir()
+				secondSock = sc.Session().SocketName()
+				secondEvid = sc.EvidenceDir()
+
+				// Must NOT see scenario 1's theme or runs.db state.
+				cfgBytes, err := os.ReadFile(filepath.Join(secondHome, ".config", "JenkTui", "config.json"))
+				if err != nil {
+					return err
+				}
+				if strings.Contains(string(cfgBytes), "Gruvbox") {
+					return fmt.Errorf("leaked config.json from previous scenario: %s", string(cfgBytes))
+				}
+				dbBytes, err := os.ReadFile(sc.Session().DBPath())
+				if err != nil {
+					return err
+				}
+				if string(dbBytes) != "sqlite-initial" {
+					return fmt.Errorf("leaked runs.db from previous scenario: %q", string(dbBytes))
+				}
+				return nil
+			},
+		},
+	)
+
+	env := &fakeEnvBackend{}
+	stateRoot := t.TempDir()
+	evidRoot := t.TempDir()
+
+	report, err := NewSuiteRunner(reg, SuiteConfig{
+		RepoRoot:       t.TempDir(),
+		StateRoot:      stateRoot,
+		EvidenceRoot:   evidRoot,
+		RunID:          "e2e-iso",
+		Builder:        func(_ context.Context, _, out string) (string, error) { return out, nil },
+		Env:            env,
+		SessionFactory: factory,
+	}).Run(context.Background())
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+	if !report.Passed || len(report.Scenarios) != 2 {
+		t.Fatalf("unexpected report: %+v", report)
+	}
+	if env.verifyCalls != 1 {
+		t.Fatalf("expected 1 baseline verify call, got %d", env.verifyCalls)
+	}
+	if firstHome == secondHome || firstSock == secondSock || firstEvid == secondEvid {
+		t.Fatalf("scenarios did not get isolated paths: home=(%q,%q) sock=(%q,%q) evid=(%q,%q)",
+			firstHome, secondHome, firstSock, secondSock, firstEvid, secondEvid)
+	}
+	if sessions[0].cfg.BinaryPath != sessions[1].cfg.BinaryPath {
+		t.Fatalf("expected shared suite BinaryPath, got %q vs %q", sessions[0].cfg.BinaryPath, sessions[1].cfg.BinaryPath)
+	}
+
+	// Verify before/after snaps and doctor reports were captured for both scenarios,
+	// restart evidence for scenario 1, and NO server.json in either evidence dir.
+	for _, f := range []string{
+		"before.txt", "before.ansi", "after.txt", "after.ansi",
+		"before-restart-1.txt", "after-restart-1.txt",
+		"doctor-before.txt", "doctor-restart-1.txt", "doctor-after.txt",
+		"final-screen.txt", "runs.db",
+	} {
+		if _, err := os.Stat(filepath.Join(firstEvid, f)); err != nil {
+			t.Errorf("missing scenario 1 evidence %s: %v", f, err)
+		}
+	}
+	for _, evid := range []string{firstEvid, secondEvid} {
+		if _, err := os.Stat(filepath.Join(evid, "server.json")); !os.IsNotExist(err) {
+			t.Errorf("server.json must not exist in evidence dir %s", evid)
+		}
+	}
+	// Both isolated scenario state dirs must be cleaned up.
+	for _, s := range sessions {
+		if s.downCalls != 1 {
+			t.Errorf("session %s downCalls=%d, want 1", s.runID, s.downCalls)
+		}
+		if _, err := os.Stat(s.state); !os.IsNotExist(err) {
+			t.Errorf("session %s state dir not cleaned up: %s", s.runID, s.state)
+		}
+	}
+}
+
+func TestScenarioHealthFailsOnCrashOrRouterBugAndGuardsSensitiveEvidence(t *testing.T) {
+	t.Parallel()
+
+	t.Run("post-drive router bug fails scenario and still runs teardown", func(t *testing.T) {
+		t.Parallel()
+
+		var sess *fakeDriverSession
+		factory := func(cfg driver.Config, runID string) (DriverSession, error) {
+			sess = newFakeDriverSession(cfg, runID)
+			sess.doctorFn = func(call int) (driver.DoctorReport, error) {
+				if call == 1 {
+					return driver.DoctorReport{Checks: []driver.DoctorCheck{{OK: true, Description: "healthy before"}}}, nil
+				}
+				return driver.DoctorReport{
+					Checks: []driver.DoctorCheck{
+						{OK: true, Description: "app process still running (pane_dead=0)"},
+						{OK: false, Description: "no router bug in jenktui.log"},
+					},
+				}, driver.ErrDoctorFailed
+			}
+			return sess, nil
+		}
+
+		reg := testRegistry(t, Scenario{
+			ID: "router-bug", Suite: "smoke", SeedProfile: SeedProfileSmoke,
+			Run: func(ctx context.Context, sc *ScenarioContext) error {
+				_, err := sc.Start(ctx)
+				return err
+			},
+		})
+		report, err := NewSuiteRunner(reg, SuiteConfig{
+			RepoRoot:       t.TempDir(),
+			StateRoot:      t.TempDir(),
+			EvidenceRoot:   t.TempDir(),
+			RunID:          "e2e-rbug",
+			Builder:        func(_ context.Context, _, out string) (string, error) { return out, nil },
+			Env:            &fakeEnvBackend{},
+			SessionFactory: factory,
+		}).Run(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "no router bug in jenktui.log") {
+			t.Fatalf("expected router bug health failure, got %v", err)
+		}
+		if report.Passed || sess.downCalls != 1 {
+			t.Fatalf("expected failed report and session Down=1, got passed=%v down=%d", report.Passed, sess.downCalls)
+		}
+	})
+
+	t.Run("sensitive server.json in evidence directory is caught and rejected", func(t *testing.T) {
+		t.Parallel()
+
+		factory := func(cfg driver.Config, runID string) (DriverSession, error) {
+			s := newFakeDriverSession(cfg, runID)
+			s.leakSensitive = true
+			return s, nil
+		}
+		reg := testRegistry(t, Scenario{
+			ID: "leaks", Suite: "smoke", SeedProfile: SeedProfileSmoke,
+			Run: func(ctx context.Context, sc *ScenarioContext) error {
+				_, err := sc.Start(ctx)
+				return err
+			},
+		})
+		_, err := NewSuiteRunner(reg, SuiteConfig{
+			RepoRoot:       t.TempDir(),
+			StateRoot:      t.TempDir(),
+			EvidenceRoot:   t.TempDir(),
+			RunID:          "e2e-leak",
+			Builder:        func(_ context.Context, _, out string) (string, error) { return out, nil },
+			Env:            &fakeEnvBackend{},
+			SessionFactory: factory,
+		}).Run(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "sensitive file") {
+			t.Fatalf("expected sensitive evidence error, got %v", err)
+		}
+	})
+
+	t.Run("defer cleanup runs in LIFO order on panic and owned job names are scoped", func(t *testing.T) {
+		t.Parallel()
+
+		var cleanupOrder []string
+		var jobA, jobB string
+		var sess *fakeDriverSession
+		factory := func(cfg driver.Config, runID string) (DriverSession, error) {
+			sess = newFakeDriverSession(cfg, runID)
+			return sess, nil
+		}
+		reg := testRegistry(t, Scenario{
+			ID: "panics", Suite: "smoke", SeedProfile: SeedProfileSmoke,
+			Run: func(ctx context.Context, sc *ScenarioContext) error {
+				jobA = sc.OwnedJobName("trigger")
+				jobB = sc.OwnedJobName("replay")
+				sc.DeferCleanup(func(_ context.Context) error {
+					cleanupOrder = append(cleanupOrder, "first-registered")
+					return nil
+				})
+				sc.DeferCleanup(func(_ context.Context) error {
+					cleanupOrder = append(cleanupOrder, "second-registered")
+					return nil
+				})
+				if _, err := sc.Start(ctx); err != nil {
+					return err
+				}
+				panic("unexpected boom")
+			},
+		})
+		_, err := NewSuiteRunner(reg, SuiteConfig{
+			RepoRoot:       t.TempDir(),
+			StateRoot:      t.TempDir(),
+			EvidenceRoot:   t.TempDir(),
+			RunID:          "e2e-panic",
+			Builder:        func(_ context.Context, _, out string) (string, error) { return out, nil },
+			Env:            &fakeEnvBackend{},
+			SessionFactory: factory,
+		}).Run(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "scenario panicked: unexpected boom") {
+			t.Fatalf("expected panic converted to error, got %v", err)
+		}
+		if !slices.Equal(cleanupOrder, []string{"second-registered", "first-registered"}) {
+			t.Fatalf("expected LIFO cleanup order, got %v", cleanupOrder)
+		}
+		if sess.downCalls != 1 {
+			t.Fatalf("expected session Down=1 after panic, got %d", sess.downCalls)
+		}
+		if jobA == jobB || !strings.HasSuffix(jobA, "-trigger") || !strings.HasSuffix(jobB, "-replay") {
+			t.Fatalf("unexpected owned job names: %q, %q", jobA, jobB)
+		}
+	})
+}
+
+func TestMakeScenarioRunIDIsCompactAndValid(t *testing.T) {
+	t.Parallel()
+
+	id := makeScenarioRunID("e2e-12262045-deadbeef", 1, "home-restart-preserves-isolated-state")
+	if err := driver.ValidateRunID(id); err != nil {
+		t.Fatalf("ValidateRunID(%q) failed: %v", id, err)
+	}
+	if len(id) > 32 {
+		t.Fatalf("run ID %q length %d exceeds 32 chars", id, len(id))
+	}
+}

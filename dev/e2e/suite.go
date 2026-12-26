@@ -30,19 +30,6 @@ type BinaryBuilder func(ctx context.Context, repoRoot, outputPath string) (strin
 // ScenarioExecutor executes one selected scenario inside the started suite.
 type ScenarioExecutor func(ctx context.Context, req ScenarioExecRequest) ScenarioResult
 
-// ScenarioContext is passed to each Scenario.Run function. Full isolation,
-// restart, health verification, and evidence helpers are populated in Step b.
-type ScenarioContext struct {
-	SuiteRunID string
-	Index      int
-	Scenario   Scenario
-	Env        EnvInfo
-	BinaryPath string
-	StateDir   string
-	EvidDir    string
-	RepoRoot   string
-}
-
 // ScenarioExecRequest passes suite-owned resources into ScenarioExecutor.
 type ScenarioExecRequest struct {
 	SuiteRunID      string
@@ -75,9 +62,10 @@ type SuiteConfig struct {
 	Stderr       io.Writer
 
 	// Injectable dependencies for offline lifecycle tests.
-	Builder  BinaryBuilder
-	Env      EnvironmentBackend
-	Executor ScenarioExecutor
+	Builder        BinaryBuilder
+	Env            EnvironmentBackend
+	SessionFactory SessionFactory
+	Executor       ScenarioExecutor
 }
 
 // ScenarioResult records the outcome of one scenario execution.
@@ -203,7 +191,7 @@ func (r *SuiteRunner) Run(ctx context.Context) (report SuiteReport, retErr error
 	}
 	executor := r.cfg.Executor
 	if executor == nil {
-		executor = defaultScenarioExecutor
+		executor = newIsolatedScenarioExecutor(r.cfg.SessionFactory)
 	}
 
 	port := r.cfg.Port
@@ -350,32 +338,6 @@ func writeSummaryFile(evidDir string, report SuiteReport) {
 	if data, err := json.MarshalIndent(report, "", "  "); err == nil {
 		_ = os.WriteFile(filepath.Join(evidDir, "summary.json"), append(data, '\n'), 0o644)
 	}
-}
-
-func defaultScenarioExecutor(ctx context.Context, req ScenarioExecRequest) ScenarioResult {
-	start := time.Now()
-	sc := &ScenarioContext{
-		SuiteRunID: req.SuiteRunID,
-		Index:      req.Index,
-		Scenario:   req.Scenario,
-		Env:        req.Env,
-		BinaryPath: req.BinaryPath,
-		StateDir:   filepath.Join(req.SuiteStateDir, "scenarios", fmt.Sprintf("%02d-%s", req.Index, req.Scenario.ID)),
-		EvidDir:    filepath.Join(req.SuiteEvidDir, "scenarios", fmt.Sprintf("%02d-%s", req.Index, req.Scenario.ID)),
-		RepoRoot:   req.RepoRoot,
-	}
-	err := req.Scenario.Run(ctx, sc)
-	res := ScenarioResult{
-		ID:          req.Scenario.ID,
-		Suite:       req.Scenario.Suite,
-		Passed:      err == nil,
-		DurationMS:  time.Since(start).Milliseconds(),
-		EvidenceDir: sc.EvidDir,
-	}
-	if err != nil {
-		res.Error = err.Error()
-	}
-	return res
 }
 
 // newSuiteRunID generates a unique lowercase ID matching dev/smoke's strict
