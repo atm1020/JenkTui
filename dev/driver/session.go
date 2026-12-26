@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,7 +23,10 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const tmuxConfig = "set -g remain-on-exit on\nset -g history-limit 10000\nset -g default-terminal tmux-256color\n"
+const (
+	tmuxConfig  = "set -g remain-on-exit on\nset -g history-limit 10000\nset -g default-terminal tmux-256color\n"
+	evidDirMode = 0o700
+)
 
 // readyPattern: the home splash shows the Jenkins version only after an
 // authenticated round-trip; with several servers and no last_server_id the
@@ -193,17 +197,24 @@ func (s *Session) plainScreen(ctx context.Context) (string, error) {
 	return s.tmux(ctx, "capture-pane", "-p", "-t", "jt")
 }
 
-// transcriptf timestamps every action into the evidence folder.
-func (s *Session) transcriptf(format string, args ...any) {
-	if err := os.MkdirAll(s.evid, 0o755); err != nil {
-		return
+// appendTranscript ensures the evidence directory exists (mode 0700) and appends
+// raw content to transcript.log, surfacing any filesystem error to the caller.
+func (s *Session) appendTranscript(content string) error {
+	if err := os.MkdirAll(s.evid, evidDirMode); err != nil {
+		return fmt.Errorf("create evidence dir: %w", err)
 	}
 	f, err := os.OpenFile(filepath.Join(s.evid, "transcript.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
-		return
+		return fmt.Errorf("open transcript: %w", err)
 	}
-	defer f.Close()
-	fmt.Fprintf(f, "%s %s\n", time.Now().Format("15:04:05"), fmt.Sprintf(format, args...))
+	_, writeErr := f.WriteString(content)
+	closeErr := f.Close()
+	return errors.Join(writeErr, closeErr)
+}
+
+// transcriptf timestamps an action line into the evidence transcript.
+func (s *Session) transcriptf(format string, args ...any) error {
+	return s.appendTranscript(fmt.Sprintf("%s %s\n", time.Now().Format("15:04:05"), fmt.Sprintf(format, args...)))
 }
 
 // JenkinsGet performs an authenticated GET against the configured local Jenkins.
@@ -336,7 +347,10 @@ func (s *Session) Up(ctx context.Context) (UpResult, error) {
 			_ = os.WriteFile(filepath.Join(s.evid, "build.txt"), describe, 0o644)
 		}
 	}
-	s.transcriptf("up: %s (HOME=%s, %dx%d, jenkins=%s, ca=%s)", s.bin, s.home, s.cfg.Cols, s.cfg.Rows, s.cfg.JenkinsURL, orNone(s.cfg.CACertPath))
+	if err := s.transcriptf("up: %s (HOME=%s, %dx%d, jenkins=%s, ca=%s)", s.bin, s.home, s.cfg.Cols, s.cfg.Rows, s.cfg.JenkinsURL, orNone(s.cfg.CACertPath)); err != nil {
+		s.killServer()
+		return UpResult{}, err
+	}
 
 	screen, err := s.waitFor(ctx, readyPattern, s.cfg.ReadyTimeout, false)
 	if err != nil {
@@ -352,7 +366,9 @@ func (s *Session) Up(ctx context.Context) (UpResult, error) {
 	if strings.Contains(screen, "Select Jenkins server") {
 		state = "server-picker"
 	}
-	s.transcriptf("ready: %s", state)
+	if err := s.transcriptf("ready: %s", state); err != nil {
+		return UpResult{}, err
+	}
 	return UpResult{
 		RunID:       s.run,
 		State:       state,
@@ -424,22 +440,38 @@ func (s *Session) Doctor(ctx context.Context) (DoctorReport, error) {
 
 // Down stops this RUN's private tmux server, preserves evidence (final screen,
 // logs, runs.db backup — never server.json), and removes isolated state.
-// It is safe to call repeatedly, safe after a failed Up, and still tears down
-// cleanly even if ctx is already cancelled.
+// It is safe to call repeatedly, safe after a failed Up, does not create an
+// evidence directory for an unknown RUN, removes owned state even if log copy
+// fails, and still tears down cleanly when ctx is already cancelled.
 func (s *Session) Down(ctx context.Context) (DownResult, error) {
 	res := DownResult{
 		RunID:       s.run,
 		EvidenceDir: s.evid,
 	}
-	if err := os.MkdirAll(s.evid, 0o755); err != nil {
-		return res, err
-	}
 	teardownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 
-	if s.Alive(teardownCtx) {
-		if screen, err := s.plainScreen(teardownCtx); err == nil {
-			_ = os.WriteFile(filepath.Join(s.evid, "final-screen.txt"), []byte(screen), 0o644)
+	alive := s.Alive(teardownCtx)
+	hasState := pathExists(s.state)
+	hasEvid := pathExists(s.evid)
+	if !alive && !hasState && !hasEvid {
+		return res, nil
+	}
+
+	var errs []error
+	evidReady := true
+	if err := os.MkdirAll(s.evid, evidDirMode); err != nil {
+		evidReady = false
+		errs = append(errs, fmt.Errorf("create evidence dir: %w", err))
+	}
+
+	if alive {
+		if evidReady {
+			if screen, err := s.plainScreen(teardownCtx); err == nil {
+				if err := os.WriteFile(filepath.Join(s.evid, "final-screen.txt"), []byte(screen), 0o644); err != nil {
+					errs = append(errs, fmt.Errorf("writing final-screen.txt: %w", err))
+				}
+			}
 		}
 		if ctx.Err() == nil && !s.PaneDead(teardownCtx) {
 			_, _ = s.tmux(teardownCtx, "send-keys", "-t", "jt", "C-c")
@@ -460,29 +492,33 @@ func (s *Session) Down(ctx context.Context) (DownResult, error) {
 		_, _ = s.tmux(teardownCtx, "kill-server")
 	}
 	// Preserve proof before deleting state. Never copy server.json: it holds
-	// credentials.
-	if logs := filepath.Join(s.data, "logs"); dirExists(logs) {
-		dst := filepath.Join(s.evid, "logs")
-		if err := os.RemoveAll(dst); err != nil {
-			return res, err
+	// credentials. Evidence errors must not prevent deleting owned state.
+	if evidReady {
+		if logs := filepath.Join(s.data, "logs"); dirExists(logs) {
+			dst := filepath.Join(s.evid, "logs")
+			if err := os.RemoveAll(dst); err != nil {
+				errs = append(errs, fmt.Errorf("removing old evidence logs: %w", err))
+			} else if err := os.CopyFS(dst, os.DirFS(logs)); err != nil {
+				errs = append(errs, fmt.Errorf("copying logs: %w", err))
+			}
 		}
-		if err := os.CopyFS(dst, os.DirFS(logs)); err != nil {
-			return res, fmt.Errorf("copying logs: %w", err)
+		if _, err := os.Stat(s.DBPath()); err == nil {
+			if err := backupDB(teardownCtx, s.DBPath(), filepath.Join(s.evid, "runs.db")); err != nil {
+				res.Warnings = append(res.Warnings, fmt.Sprintf("runs.db backup failed: %v", err))
+			}
+		}
+		if err := s.transcriptf("down"); err != nil {
+			errs = append(errs, err)
 		}
 	}
-	if _, err := os.Stat(s.DBPath()); err == nil {
-		if err := backupDB(teardownCtx, s.DBPath(), filepath.Join(s.evid, "runs.db")); err != nil {
-			res.Warnings = append(res.Warnings, fmt.Sprintf("runs.db backup failed: %v", err))
+	if hasState {
+		if filepath.Dir(s.state) != filepath.Clean(s.cfg.StateRoot) {
+			errs = append(errs, fmt.Errorf("refusing to delete %s", s.state))
+		} else if err := os.RemoveAll(s.state); err != nil {
+			errs = append(errs, err)
 		}
 	}
-	s.transcriptf("down")
-	if filepath.Dir(s.state) != filepath.Clean(s.cfg.StateRoot) {
-		return res, fmt.Errorf("refusing to delete %s", s.state)
-	}
-	if err := os.RemoveAll(s.state); err != nil {
-		return res, err
-	}
-	return res, nil
+	return res, errors.Join(errs...)
 }
 
 func (s *Session) killServer() {
@@ -496,8 +532,18 @@ func dirExists(path string) bool {
 	return err == nil && st.IsDir()
 }
 
+func pathExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
 func openReadOnly(path string) (*sql.DB, error) {
-	return sql.Open("sqlite", "file:"+path+"?mode=ro")
+	uri := &url.URL{
+		Scheme:   "file",
+		Path:     filepath.ToSlash(path),
+		RawQuery: "mode=ro",
+	}
+	return sql.Open("sqlite", uri.String())
 }
 
 // backupDB writes a transactionally consistent copy, even if the app was

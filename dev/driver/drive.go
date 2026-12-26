@@ -52,8 +52,7 @@ func (s *Session) SendKeys(ctx context.Context, keys ...string) error {
 	if _, err := s.tmux(ctx, append([]string{"send-keys", "-t", "jt"}, keys...)...); err != nil {
 		return err
 	}
-	s.transcriptf("keys: %s", strings.Join(keys, " "))
-	return nil
+	return s.transcriptf("keys: %s", strings.Join(keys, " "))
 }
 
 // Type sends literal text to the live session without tmux key-name parsing.
@@ -65,8 +64,7 @@ func (s *Session) Type(ctx context.Context, text string) error {
 	if _, err := s.tmux(ctx, "send-keys", "-t", "jt", "-l", "--", text); err != nil {
 		return err
 	}
-	s.transcriptf("type: %s", text)
-	return nil
+	return s.transcriptf("type: %s", text)
 }
 
 // Wait polls the entire screen until pattern matches, returning the matched screen.
@@ -92,17 +90,20 @@ func (s *Session) waitNamed(ctx context.Context, name string, pattern *regexp.Re
 	}
 	screen, err := s.waitFor(ctx, pattern, timeout, footerOnly)
 	if err != nil {
+		var tErr error
 		switch {
 		case errors.Is(err, ErrPaneDead):
-			s.transcriptf("%s DEAD: /%s/", name, pattern.String())
+			tErr = s.transcriptf("%s DEAD: /%s/", name, pattern.String())
 		case errors.Is(err, ErrTimeout):
-			s.transcriptf("%s TIMEOUT: /%s/ after %s", name, pattern.String(), timeout)
+			tErr = s.transcriptf("%s TIMEOUT: /%s/ after %s", name, pattern.String(), timeout)
 		default:
-			s.transcriptf("%s CANCELED: /%s/", name, pattern.String())
+			tErr = s.transcriptf("%s CANCELED: /%s/", name, pattern.String())
 		}
+		return "", errors.Join(err, tErr)
+	}
+	if err := s.transcriptf("%s ok: /%s/", name, pattern.String()); err != nil {
 		return "", err
 	}
-	s.transcriptf("%s ok: /%s/", name, pattern.String())
 	return screen, nil
 }
 
@@ -195,10 +196,10 @@ func (s *Session) Snap(ctx context.Context, name string) (SnapResult, error) {
 	if err := s.needAlive(ctx); err != nil {
 		return SnapResult{}, err
 	}
-	if !snapName.MatchString(name) {
-		return SnapResult{}, fmt.Errorf("%w: snap NAME %q must match [A-Za-z0-9._-]+", ErrInvalidArg, name)
+	if name == "." || name == ".." || !snapName.MatchString(name) {
+		return SnapResult{}, fmt.Errorf("%w: snap NAME %q must match [A-Za-z0-9._-]+ (not . or ..)", ErrInvalidArg, name)
 	}
-	if err := os.MkdirAll(s.evid, 0o755); err != nil {
+	if err := os.MkdirAll(s.evid, evidDirMode); err != nil {
 		return SnapResult{}, err
 	}
 	plain, err := s.plainScreen(ctx)
@@ -217,14 +218,15 @@ func (s *Session) Snap(ctx context.Context, name string) (SnapResult, error) {
 	if err := os.WriteFile(ansi, []byte(colored), 0o644); err != nil {
 		return SnapResult{}, err
 	}
-	s.transcriptf("snap: %s", name)
+	if err := s.transcriptf("snap: %s", name); err != nil {
+		return SnapResult{}, err
+	}
 	return SnapResult{TxtPath: txt, ANSIPath: ansi}, nil
 }
 
 // Note appends a timestamped note line to the evidence transcript.
 func (s *Session) Note(text string) error {
-	s.transcriptf("note: %s", text)
-	return nil
+	return s.transcriptf("note: %s", text)
 }
 
 // QueryDB executes a read-only SQL query against the session's runs.db, appends
@@ -242,14 +244,16 @@ func (s *Session) QueryDB(ctx context.Context, query string) (string, error) {
 	if err := queryTable(ctx, db, query, &out); err != nil {
 		return "", err
 	}
-	s.transcriptf("db: %s", query)
-	var indented strings.Builder
+	var entry strings.Builder
+	fmt.Fprintf(&entry, "%s db: %s\n", time.Now().Format("15:04:05"), query)
 	for line := range strings.SplitAfterSeq(out.String(), "\n") {
 		if line != "" {
-			indented.WriteString("    " + line)
+			entry.WriteString("    " + line)
 		}
 	}
-	appendFile(filepath.Join(s.evid, "transcript.log"), indented.String())
+	if err := s.appendTranscript(entry.String()); err != nil {
+		return "", err
+	}
 	return out.String(), nil
 }
 
@@ -290,15 +294,6 @@ func queryTable(ctx context.Context, db *sql.DB, query string, w io.Writer) erro
 		return err
 	}
 	return tw.Flush()
-}
-
-func appendFile(path, content string) {
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	_, _ = f.WriteString(content)
 }
 
 // Jenkins performs an authenticated GET for path (which must start with /)

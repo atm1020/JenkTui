@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -706,6 +707,11 @@ func TestDeadPane(t *testing.T) {
 	if _, err := s.Snap(bg, "../bad"); !errors.Is(err, ErrInvalidArg) {
 		t.Errorf("Snap(../bad) = %v, want ErrInvalidArg", err)
 	}
+	for _, dot := range []string{".", ".."} {
+		if _, err := s.Snap(bg, dot); !errors.Is(err, ErrInvalidArg) {
+			t.Errorf("Snap(%q) = %v, want ErrInvalidArg", dot, err)
+		}
+	}
 
 	// Instruct the fake app to exit so the pane dies while remain-on-exit keeps tmux alive.
 	if err := s.Type(bg, "DIE"); err != nil {
@@ -941,5 +947,183 @@ func TestSessionIsolationAndDuplicateUp(t *testing.T) {
 	}
 	if _, err := b.Wait(bg, regexp.MustCompile("ECHO:still-alive"), 5*time.Second); err != nil {
 		t.Fatalf("b unresponsive after a.Down: %v", err)
+	}
+}
+
+func TestEvidenceErrorsAndDirMode(t *testing.T) {
+	root := t.TempDir()
+	stateRoot := filepath.Join(root, "state")
+
+	// Normal Note creates evidence dir with mode 0700.
+	evidRoot := filepath.Join(root, "evidence")
+	s, err := NewSession(Config{StateRoot: stateRoot, EvidenceRoot: evidRoot}, "evid-mode")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Note("hello"); err != nil {
+		t.Fatalf("Note failed: %v", err)
+	}
+	st, err := os.Stat(s.EvidenceDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := st.Mode().Perm(); got != 0o700 {
+		t.Errorf("evidence dir mode = %#o, want 0700", got)
+	}
+
+	// EvidenceRoot pointing at a file forces Note and QueryDB transcript writes to fail.
+	blockingFile := filepath.Join(root, "not-a-dir")
+	if err := os.WriteFile(blockingFile, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	broken, err := NewSession(Config{StateRoot: stateRoot, EvidenceRoot: blockingFile}, "evid-fail")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := broken.Note("cannot write"); err == nil {
+		t.Error("Note succeeded when evidence dir cannot be created")
+	}
+
+	// QueryDB must surface transcript write error even when SQLite query succeeds.
+	if err := os.MkdirAll(filepath.Dir(broken.DBPath()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", broken.DBPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(context.Background(), `create table t(v text); insert into t values ('ok')`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if _, err := broken.QueryDB(context.Background(), "select v from t"); err == nil {
+		t.Error("QueryDB succeeded when transcript append failed")
+	}
+}
+
+func TestWaitErrorPreservedWhenTranscriptFails(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not installed")
+	}
+	jenkins := startFakeJenkins(t)
+	bin := buildFakeApp(t)
+	root := t.TempDir()
+	s, err := NewSession(Config{
+		BinaryPath:   bin,
+		JenkinsURL:   jenkins.URL,
+		StateRoot:    filepath.Join(root, "state"),
+		EvidenceRoot: filepath.Join(root, "evidence"),
+		PollInterval: 50 * time.Millisecond,
+	}, "wait-join")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bg := context.Background()
+	t.Cleanup(func() {
+		_ = os.RemoveAll(filepath.Join(s.EvidenceDir(), "transcript.log"))
+		_, _ = s.Down(bg)
+	})
+	if _, err := s.Up(bg); err != nil {
+		t.Fatalf("Up failed: %v", err)
+	}
+	// Replace transcript.log with a directory so appending fails during Wait timeout.
+	tp := filepath.Join(s.EvidenceDir(), "transcript.log")
+	if err := os.Remove(tp); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(tp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = s.Wait(bg, regexp.MustCompile("NEVER"), 150*time.Millisecond)
+	if !errors.Is(err, ErrTimeout) {
+		t.Errorf("Wait error = %v, want primary ErrTimeout preserved via errors.Join", err)
+	}
+	if !strings.Contains(err.Error(), "open transcript") {
+		t.Errorf("Wait error = %v, want transcript write error joined", err)
+	}
+}
+
+func TestDownUnknownRunAndLogCopyFailure(t *testing.T) {
+	root := t.TempDir()
+	stateRoot := filepath.Join(root, "state")
+	evidRoot := filepath.Join(root, "evidence")
+	bg := context.Background()
+
+	// Unknown RUN must succeed without creating an evidence dir.
+	unknown, err := NewSession(Config{StateRoot: stateRoot, EvidenceRoot: evidRoot}, "never-known")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := unknown.Down(bg); err != nil {
+		t.Fatalf("Down(unknown) failed: %v", err)
+	}
+	if _, err := os.Stat(unknown.EvidenceDir()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Down(unknown) created evidence dir %s", unknown.EvidenceDir())
+	}
+
+	// When copying logs fails, Down must still delete owned state and return the copy error.
+	s, err := NewSession(Config{StateRoot: stateRoot, EvidenceRoot: evidRoot}, "copy-fail")
+	if err != nil {
+		t.Fatal(err)
+	}
+	logsDir := filepath.Join(s.DataDir(), "logs")
+	if err := os.MkdirAll(logsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(logsDir, "jenktui.log"), []byte("log line\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Make the evidence dir read-only so CopyFS into s.evid/logs fails.
+	if err := os.MkdirAll(s.EvidenceDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(s.EvidenceDir(), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(s.EvidenceDir(), 0o700) })
+
+	_, err = s.Down(bg)
+	if err == nil || !strings.Contains(err.Error(), "copying logs") {
+		t.Errorf("Down(log copy fail) err = %v, want copying logs error", err)
+	}
+	if _, statErr := os.Stat(s.StateDir()); !errors.Is(statErr, os.ErrNotExist) {
+		t.Errorf("Down did not remove owned state dir after log copy failure: %v", statErr)
+	}
+}
+
+func TestOpenReadOnlyEscapesSpecialURIPath(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "dir?with#special%chars name")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(dir, "runs?1#2%3.db")
+	dsn := (&url.URL{Scheme: "file", Path: filepath.ToSlash(src)}).String()
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := db.ExecContext(ctx, `create table items(v text); insert into items values ('escaped')`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	ro, err := openReadOnly(src)
+	if err != nil {
+		t.Fatalf("openReadOnly failed: %v", err)
+	}
+	defer ro.Close()
+	var out bytes.Buffer
+	if err := queryTable(ctx, ro, "select v from items", &out); err != nil {
+		t.Fatalf("queryTable on special path failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "escaped") {
+		t.Errorf("unexpected table output: %q", out.String())
+	}
+
+	dst := filepath.Join(dir, "backup.db")
+	if err := backupDB(ctx, src, dst); err != nil {
+		t.Fatalf("backupDB on special path failed: %v", err)
 	}
 }

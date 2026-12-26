@@ -175,8 +175,8 @@ func TestDownWithoutInstanceIsSafe(t *testing.T) {
 			t.Fatalf("code=%d out=%q stderr=%q", code, out, stderr)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(root, "evidence", "never-started", "transcript.log")); err != nil {
-		t.Error("down should leave a transcript")
+	if _, err := os.Stat(filepath.Join(root, "evidence", "never-started")); !os.IsNotExist(err) {
+		t.Error("down on an unknown RUN must not create an evidence directory")
 	}
 }
 
@@ -409,6 +409,11 @@ func TestSharedSessionBetweenGoAndJT(t *testing.T) {
 		}
 		if code, _, stderr := runJT(t, "snap", runID, "../escape"); code != 2 || !strings.Contains(stderr, "must match") {
 			t.Errorf("jt snap bad name: code=%d stderr=%q", code, stderr)
+		}
+		for _, dot := range []string{".", ".."} {
+			if code, _, stderr := runJT(t, "snap", runID, dot); code != 2 || !strings.Contains(stderr, "must match") {
+				t.Errorf("jt snap %q: code=%d stderr=%q", dot, code, stderr)
+			}
 		}
 
 		// Drive via Go API and verify through both Go and jt.
