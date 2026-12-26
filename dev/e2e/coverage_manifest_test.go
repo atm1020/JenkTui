@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -10,6 +13,49 @@ const testCoverageManifest = `{"features":[{"id":"favorites","routes":[
 	{"id":"direct","entry":"f","outcome":"Open Favorites"},
 	{"id":"palette","entry":"P > Favorites","outcome":"Open Favorites"}
 ]}]}`
+
+func TestDefaultCoverageMatchesRecipesAndRegistry(t *testing.T) {
+	m, err := loadCoverageManifest(strings.NewReader(defaultCoverageRoutes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := os.ReadDir("../../.agents/skills/verify-jenktui/features")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recipes []string
+	for _, file := range files {
+		if !file.IsDir() && file.Name() != "README.md" && filepath.Ext(file.Name()) == ".md" {
+			recipes = append(recipes, strings.TrimSuffix(file.Name(), ".md"))
+		}
+	}
+	features := make([]string, 0, len(m.Features))
+	for _, feature := range m.Features {
+		features = append(features, feature.ID)
+	}
+	slices.Sort(features)
+	if !slices.Equal(features, recipes) {
+		t.Fatalf("coverage features = %v, live recipes = %v", features, recipes)
+	}
+	byRoute, err := m.scenariosByRoute(defaultRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ route, scenario string }{
+		{"favorites/open-key", "favorites-lifecycle"},
+		{"favorites/open-palette", ""},
+		{"favorites/open-scope-switch", ""},
+		{"trigger-and-my-runs/trigger-from-job", "trigger-my-runs"},
+		{"trigger-and-my-runs/trigger-from-my-runs", ""},
+		{"trigger-and-my-runs/trigger-from-build", ""},
+	} {
+		got, ok := byRoute[tc.route]
+		if !ok || (tc.scenario == "" && len(got) != 0) ||
+			(tc.scenario != "" && (len(got) != 1 || got[0].ID != tc.scenario || got[0].Suite != "smoke")) {
+			t.Errorf("unexpected registration for %s: %v", tc.route, got)
+		}
+	}
+}
 
 func TestCoverageManifestValidation(t *testing.T) {
 	for _, tc := range []struct{ name, input, diagnostic string }{

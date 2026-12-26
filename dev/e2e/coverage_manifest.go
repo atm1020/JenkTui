@@ -1,6 +1,7 @@
 package main
 
 import (
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,6 +23,9 @@ type coverageRoute struct {
 type coverageManifest struct {
 	Features []coverageFeature `json:"features"`
 }
+
+//go:embed coverage_routes.json
+var defaultCoverageRoutes string
 
 func loadCoverageManifest(r io.Reader) (coverageManifest, error) {
 	var m coverageManifest
