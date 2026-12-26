@@ -74,15 +74,16 @@ type SuiteConfig struct {
 
 // ScenarioResult records the outcome of one scenario execution.
 type ScenarioResult struct {
-	ID              string   `json:"id"`
-	Suite           string   `json:"suite"`
-	Routes          []string `json:"routes,omitempty"`
-	Passed          bool     `json:"passed"`
-	Skipped         bool     `json:"skipped,omitempty"`
-	ExpectedFailure bool     `json:"expected_failure,omitempty"` // Explicit executor classification, never inferred from an error.
-	Error           string   `json:"error,omitempty"`
-	DurationMS      int64    `json:"duration_ms"`
-	EvidenceDir     string   `json:"evidence_dir,omitempty"`
+	ID              string             `json:"id"`
+	Suite           string             `json:"suite"`
+	Routes          []string           `json:"routes,omitempty"`
+	Passed          bool               `json:"passed"`
+	Skipped         bool               `json:"skipped,omitempty"`
+	ExpectedFailure bool               `json:"expected_failure,omitempty"` // An exact match, or a pass with an active expected-failure declaration.
+	Exception       *ScenarioException `json:"exception,omitempty"`
+	Error           string             `json:"error,omitempty"`
+	DurationMS      int64              `json:"duration_ms"`
+	EvidenceDir     string             `json:"evidence_dir,omitempty"`
 }
 
 // SuiteReport summarizes one suite invocation and is written to summary.json
@@ -138,6 +139,12 @@ func (r *SuiteRunner) Run(ctx context.Context) (report SuiteReport, retErr error
 	if err != nil {
 		return SuiteReport{}, err
 	}
+	for _, sc := range selected {
+		if err := sc.validateException(started); err != nil {
+			return SuiteReport{}, err
+		}
+	}
+	firstRunnable := slices.IndexFunc(selected, func(sc Scenario) bool { return !sc.skips() })
 
 	runID := r.cfg.RunID
 	if runID == "" {
@@ -201,7 +208,7 @@ func (r *SuiteRunner) Run(ctx context.Context) (report SuiteReport, retErr error
 	}
 
 	port := r.cfg.Port
-	if port == 0 {
+	if port == 0 && firstRunnable >= 0 {
 		port, err = allocateLoopbackPort(ctx)
 		if err != nil {
 			_ = os.RemoveAll(suiteStateDir)
@@ -256,6 +263,22 @@ func (r *SuiteRunner) Run(ctx context.Context) (report SuiteReport, retErr error
 		}
 	}()
 
+	recordSkip := func(sc Scenario) {
+		report.Scenarios = append(report.Scenarios, ScenarioResult{
+			ID: sc.ID, Suite: sc.Suite, Routes: slices.Clone(sc.Routes), Skipped: true, Exception: sc.Exception,
+		})
+		fmt.Fprintf(out, "e2e: skipped %s (%s): %s\n", sc.ID, sc.Exception.Issue, sc.Exception.Reason)
+	}
+	if firstRunnable < 0 {
+		for _, sc := range selected {
+			if err := ctx.Err(); err != nil {
+				return finalizeReport(report, ctx, err)
+			}
+			recordSkip(sc)
+		}
+		return finalizeReport(report, ctx, nil)
+	}
+
 	// Step 2: Build JenkTui once into suite-owned state.
 	fmt.Fprintf(out, "e2e: building JenkTui once for run %s...\n", runID)
 	binOut := filepath.Join(suiteStateDir, "bin", "jenktui")
@@ -269,7 +292,7 @@ func (r *SuiteRunner) Run(ctx context.Context) (report SuiteReport, retErr error
 	}
 
 	// Step 3: Start ONE owned disposable Jenkins and prepare the seed profile once.
-	seedProfile := selected[0].SeedProfile
+	seedProfile := selected[firstRunnable].SeedProfile
 	envOpts := EnvStartOptions{
 		InstanceID:    runID,
 		Port:          port,
@@ -302,6 +325,10 @@ func (r *SuiteRunner) Run(ctx context.Context) (report SuiteReport, retErr error
 			runErrs = append(runErrs, err)
 			break
 		}
+		if sc.skips() {
+			recordSkip(sc)
+			continue
+		}
 		fmt.Fprintf(out, "e2e: [%d/%d] running scenario %s...\n", i+1, len(selected), sc.ID)
 		res := executor(ctx, ScenarioExecRequest{
 			SuiteRunID:      runID,
@@ -320,10 +347,19 @@ func (r *SuiteRunner) Run(ctx context.Context) (report SuiteReport, retErr error
 			Stderr:          errOut,
 		})
 		res.Routes = slices.Clone(sc.Routes)
+		res.Exception = sc.Exception
+		res.Skipped = false
+		hasExpectation := sc.Exception != nil && sc.Exception.Failure != nil
+		res.ExpectedFailure = hasExpectation && (res.Passed || res.ExpectedFailure)
+		if res.Passed && hasExpectation {
+			res.Error = fmt.Sprintf("expected check %q to fail (%s); remove or update the stale exception", sc.Exception.Failure.Check, sc.Exception.Issue)
+		}
 		report.Scenarios = append(report.Scenarios, res)
 		status := res.status()
 		switch status {
-		case coveragePassed, coverageSkipped, coverageExpectedFailure:
+		case coverageExpectedFailure:
+			fmt.Fprintf(out, "e2e: %s %s (%dms, %s; expires %s)\n", status, sc.ID, res.DurationMS, sc.Exception.Issue, sc.Exception.Expires)
+		case coveragePassed:
 			fmt.Fprintf(out, "e2e: %s %s (%dms)\n", status, sc.ID, res.DurationMS)
 		default:
 			fmt.Fprintf(errOut, "e2e: %s %s (%dms): %s\n", status, sc.ID, res.DurationMS, res.Error)

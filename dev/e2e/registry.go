@@ -40,6 +40,7 @@ type Scenario struct {
 	Suite       string
 	SeedProfile SeedProfile
 	Description string
+	Exception   *ScenarioException
 	Run         func(ctx context.Context, sc *ScenarioContext) error
 }
 

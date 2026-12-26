@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"slices"
 	"strings"
+	"time"
 )
 
 const recipeDir = ".agents/skills/verify-jenktui/features"
@@ -35,6 +36,12 @@ func validateDefaultRegistrations(repo fs.FS, reg *Registry) error {
 	baseline, err := loadCoverageBaseline(strings.NewReader(defaultCoverageBaseline))
 	if err != nil {
 		return err
+	}
+	now := time.Now()
+	for _, sc := range reg.List() {
+		if err := sc.validateException(now); err != nil {
+			return err
+		}
 	}
 	return baseline.validate(repo, m, reg)
 }
