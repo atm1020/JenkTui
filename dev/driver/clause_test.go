@@ -403,3 +403,73 @@ func TestRegionGoneStrictProof(t *testing.T) {
 		}
 	})
 }
+
+func TestNegativeClausesRejectPartlyCoveredRegion(t *testing.T) {
+	t.Parallel()
+
+	// My Runs pane with a selected row whose highlighted span and "hidden-job"
+	// text sit inside columns 14..77, plus an uncovered visible row at the bottom.
+	myRunsCovered := makeBox("My Runs", "6 runs", 90, testDimFG, []string{
+		"  job-a        #10  SUCCESS",
+		"  job-b        #11  SUCCESS",
+		"             " + makeSelectedLine(64, " ▸ hidden-job  #12  SUCCESS") + "           ",
+		"  job-d        #13  SUCCESS",
+		"  job-e        #14  SUCCESS",
+		"  job-visible  #15  SUCCESS",
+	}) + "\n" + makeFooterLine(90, " admin · Local │ My Runs   ? help ")
+
+	fav := makeBox("Favorites", "1 item", 64, testAccentFG, []string{
+		"   ⚙  other-fav                                        Job",
+		"      DevTeam » Frontend",
+	})
+	// Overlay Favorites at x=13..76, y=1..4, completely hiding "hidden-job" and
+	// its highlighted row inside My Runs.
+	coveredFrame := ParseFrame(overlayAt(myRunsCovered, fav, 13, 1))
+
+	for name, clause := range map[string]Clause{
+		"Absent":      Absent("hidden-job"),
+		"AbsentRegex": AbsentRegex(regexp.MustCompile(`hidden-.*`)),
+		"NoSelection": NoSelection(),
+	} {
+		t.Run("covered_"+name, func(t *testing.T) {
+			t.Parallel()
+			res := Evaluate(coveredFrame, CheckSpec{
+				Region:  PaneRegion("My Runs"),
+				Clauses: []Clause{clause},
+			})
+			if res.OK {
+				t.Fatalf("%s falsely passed on My Runs pane partly covered by Favorites", name)
+			}
+			if len(res.Failures) == 0 ||
+				!strings.Contains(res.Failures[0].Reason, "partly covered") ||
+				!strings.Contains(res.Failures[0].Reason, "Favorites") {
+				t.Errorf("%s failure should say partly covered and name Favorites: %+v", name, res.Failures)
+			}
+		})
+	}
+
+	// Positive clause on uncovered visible cells of My Runs still passes.
+	if res := Evaluate(coveredFrame, CheckSpec{
+		Region:  PaneRegion("My Runs"),
+		Clauses: []Clause{Present("job-visible")},
+	}); !res.OK {
+		t.Fatalf("positive Present on visible row of covered pane failed: %+v", res.Failures)
+	}
+
+	// Same My Runs pane uncovered without hidden-job or selection passes all three negative clauses.
+	myRunsUncovered := makeBox("My Runs", "2 runs", 90, testDimFG, []string{
+		"  job-a        #10  SUCCESS",
+		"  job-visible  #15  SUCCESS",
+	}) + "\n" + makeFooterLine(90, " admin · Local │ My Runs   ? help ")
+	uncoveredFrame := ParseFrame(myRunsUncovered)
+	if res := Evaluate(uncoveredFrame, CheckSpec{
+		Region: PaneRegion("My Runs"),
+		Clauses: []Clause{
+			Absent("hidden-job"),
+			AbsentRegex(regexp.MustCompile(`hidden-.*`)),
+			NoSelection(),
+		},
+	}); !res.OK {
+		t.Fatalf("uncovered My Runs pane failed negative clauses: %+v", res.Failures)
+	}
+}

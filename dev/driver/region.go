@@ -106,6 +106,11 @@ func (r RegionSpec) String() string {
 	}
 }
 
+type regionOcclusion struct {
+	title string
+	rect  Rect
+}
+
 // FramedBox is an intact framed dialog or pane parsed from border geometry.
 type FramedBox struct {
 	Title       string
@@ -117,6 +122,7 @@ type FramedBox struct {
 	BorderStyle Style
 	Parent      int
 	OccludedBy  []Rect
+	occlusions  []regionOcclusion
 	IsDialog    bool
 	IsPane      bool
 }
@@ -141,6 +147,7 @@ type ResolvedRegion struct {
 	BottomRight string
 	SurfaceBG   Color
 	OccludedBy  []Rect
+	occlusions  []regionOcclusion
 	IsFramed    bool
 }
 
@@ -612,6 +619,10 @@ func classifyBoxes(f *Frame, boxes []FramedBox) {
 		boxes[i].Parent = parent
 		if parent >= 0 {
 			boxes[parent].OccludedBy = append(boxes[parent].OccludedBy, boxes[i].Rect)
+			boxes[parent].occlusions = append(boxes[parent].occlusions, regionOcclusion{
+				title: boxes[i].Title,
+				rect:  boxes[i].Rect,
+			})
 		}
 	}
 
@@ -775,6 +786,7 @@ func LocateRegion(f *Frame, spec RegionSpec) (ResolvedRegion, error) {
 			BottomRight: m.BottomRight,
 			SurfaceBG:   m.BorderStyle.BG,
 			OccludedBy:  m.OccludedBy,
+			occlusions:  m.occlusions,
 			IsFramed:    true,
 		}, nil
 

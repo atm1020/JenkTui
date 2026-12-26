@@ -370,7 +370,41 @@ func findMatchesInRegion(f *Frame, r ResolvedRegion, literal string, re *regexp.
 	return out
 }
 
+func (r ResolvedRegion) describeOcclusions() string {
+	parts := r.observeOcclusions()
+	if len(parts) == 0 {
+		return "an overlay"
+	}
+	return strings.Join(parts, ", ")
+}
+
+func (r ResolvedRegion) observeOcclusions() []string {
+	if len(r.occlusions) > 0 {
+		out := make([]string, len(r.occlusions))
+		for i, occ := range r.occlusions {
+			if occ.title != "" {
+				out[i] = fmt.Sprintf("%q at %s", occ.title, occ.rect)
+			} else {
+				out[i] = occ.rect.String()
+			}
+		}
+		return out
+	}
+	out := make([]string, len(r.OccludedBy))
+	for i, rect := range r.OccludedBy {
+		out[i] = rect.String()
+	}
+	return out
+}
+
 func (c textClause) evaluate(f *Frame, region ResolvedRegion) *ClauseFailure {
+	if c.absent && len(region.OccludedBy) > 0 {
+		return &ClauseFailure{
+			Clause:   c.Description(),
+			Reason:   fmt.Sprintf("region is partly covered by %s", region.describeOcclusions()),
+			Observed: region.observeOcclusions(),
+		}
+	}
 	matches := findMatchesInRegion(f, region, c.text, c.re)
 	if !c.absent {
 		if len(matches) > 0 {
@@ -440,6 +474,13 @@ func (c selectedClause) Description() string {
 }
 
 func (c selectedClause) evaluate(f *Frame, region ResolvedRegion) *ClauseFailure {
+	if c.none && len(region.OccludedBy) > 0 {
+		return &ClauseFailure{
+			Clause:   c.Description(),
+			Reason:   fmt.Sprintf("region is partly covered by %s", region.describeOcclusions()),
+			Observed: region.observeOcclusions(),
+		}
+	}
 	bands := region.SelectedItems(f)
 	if c.none {
 		if len(bands) == 0 {
