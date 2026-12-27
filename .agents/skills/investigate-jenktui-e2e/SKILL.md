@@ -13,16 +13,26 @@ Diagnose failures from evidence to a verified fix or a concrete blocker without 
 
 Follow the [E2E standards](../../../E2E_STANDARDS.md#evidence-and-intentional-changes) and the [failure bundle contract](../../../dev/e2e/FAILURE_BUNDLE.md).
 
-## 1. Establish the first failure offline
+## 1. Resolve, validate, and read the first failure
 
-When given only a failed GitHub Actions run URL (or local `.zip` archive), resolve and validate it offline before touching Docker or Jenkins. Build `jt` once per session (`go build -o dist/bin/jt ./dev/jt && J=dist/bin/jt`) or invoke `go run ./dev/jt`:
+Build `jt` once per session (`go build -o dist/bin/jt ./dev/jt && J=dist/bin/jt`), or set `J="go run ./dev/jt"`.
+
+When given only a failed GitHub Actions run URL (`https://github.com/OWNER/REPO/actions/runs/RUN_ID` or `.../attempts/ATTEMPT`), derive the required `jt repro` flags before running it (`--attempt` defaults to `1` when absent from the URL; `--rev` is mandatory and must be the full 40-character lowercase SHA):
 
 ```bash
-$J repro --repo OWNER/REPO --run RUN_ID --attempt ATTEMPT --rev <40-hex-sha> \
-  [--archive ./failure.zip] --dry-run --format json
+REPO=OWNER/REPO
+RUN_ID=RUN_ID
+ATTEMPT=1 # or the /attempts/N segment from the URL
+REV=$(gh api --method GET "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT" --jq .head_sha)
+
+# Network read (requires gh auth): fetches terminal-e2e-failure via read-only GET
+$J repro --repo "$REPO" --run "$RUN_ID" --attempt "$ATTEMPT" --rev "$REV" \
+  [--artifact ID] --dry-run --format json
 ```
 
-`--dry-run` validates archive paths, sizes, and manifest integrity, and checks recorded revision, image, Jenkins version, fixture digest, and terminal identity without running PR code. Record any `exact: false` reason from `repro-report.json`. For a local bundle already on disk, point directly at `failure-bundle/`.
+To work **offline** from a saved artifact, pass `--archive ./failure.zip` instead of fetching from GitHub (to download it once: list IDs with `gh api --method GET "repos/$REPO/actions/runs/$RUN_ID/artifacts?per_page=100"` and run `gh api --method GET "repos/$REPO/actions/artifacts/ARTIFACT_ID/zip" > ./failure.zip`).
+
+`--dry-run` validates archive paths, sizes, and manifest integrity, checks recorded revision, image, Jenkins version, fixture digest, and terminal identity without running PR code, and extracts the bundle files directly into `<output>/ci-bundle/` (default `dist/ci-repro/run-<run>-a<attempt>-<sha8>/ci-bundle/`, also printed as `ci_bundle_dir` in `repro-report.json`). Record any `exact: false` reason from `repro-report.json`. For a local bundle already on disk, skip `jt repro` and set `B` to that `failure-bundle/` directory.
 
 Read these files first, in order:
 
@@ -38,7 +48,7 @@ Done when you have recorded the original failing assertion/error, the first dive
 Run `jt inspect` against the `failure-bundle/` directory before starting Jenkins. It requires no Docker, Jenkins, tmux, or live config, quotes untrusted text, and accepts only SGR styling:
 
 ```bash
-B='<path-to>/failure-bundle'
+B='<output>/ci-bundle' # or '<path-to>/failure-bundle' for a local bundle
 $J inspect "$B"                                               # failure frame, text, and regions
 $J inspect "$B" --frame before --dialog Favorites --cell 12,40 # saved region, highlight, and cell style
 $J inspect "$B" --assertions                                  # discover recorded assertion sequence numbers
