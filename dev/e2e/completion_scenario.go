@@ -176,7 +176,7 @@ func runCompletionFooterRetry(ctx context.Context, sc *ScenarioContext) error {
 }
 
 func verifyCompletionToastANSI(ansiScreen, toastText string) error {
-	for _, line := range strings.Split(ansiScreen, "\n") {
+	for line := range strings.SplitSeq(ansiScreen, "\n") {
 		if !strings.Contains(line, toastText) {
 			continue
 		}
