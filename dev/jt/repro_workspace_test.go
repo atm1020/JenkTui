@@ -108,6 +108,26 @@ func TestCheckIdentity(t *testing.T) {
 			t.Fatalf("missing mismatch field %q in %+v", want, rep.Mismatches)
 		}
 	}
+
+	// Abbreviated (>=7-char) manifest revision matches full local and requested SHA.
+	shortM := m
+	shortM.Revision.GitCommit = ref.Revision[:7]
+	shortRep := CheckIdentity(shortM, ref, exactLocal)
+	if len(shortRep.Mismatches) != 1 || shortRep.Mismatches[0].Field != "plugins" {
+		t.Fatalf("expected 7-char manifest revision to match, got %+v", shortRep.Mismatches)
+	}
+
+	// Too-short (<7-char) manifest revision must be flagged as a mismatch.
+	tooShortM := m
+	tooShortM.Revision.GitCommit = ref.Revision[:6]
+	tooShortRep := CheckIdentity(tooShortM, ref, exactLocal)
+	tooShortFields := make(map[string]string)
+	for _, mm := range tooShortRep.Mismatches {
+		tooShortFields[mm.Field] = mm.Severity
+	}
+	if tooShortFields["revision"] != "mismatch" {
+		t.Fatalf("expected 6-char manifest revision to mismatch, got %+v", tooShortRep.Mismatches)
+	}
 }
 
 func TestIsolatedWorkspacePreservesUserRepoAndCleansUp(t *testing.T) {

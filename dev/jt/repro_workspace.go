@@ -92,9 +92,9 @@ func CheckIdentity(m ReproManifest, ref ReproRef, local LocalIdentity) IdentityR
 		add("revision", "", local.Revision, "unrecorded", "manifest does not record git_commit")
 	} else if local.Revision == "" {
 		add("revision", recRev, "", "unverified", "local checkout commit not verified")
-	} else if recRev != local.Revision {
+	} else if !revisionMatches(recRev, local.Revision) {
 		add("revision", recRev, local.Revision, "mismatch", "local checkout commit differs from recorded CI commit")
-	} else if ref.Revision != "" && recRev != ref.Revision {
+	} else if ref.Revision != "" && !revisionMatches(recRev, ref.Revision) {
 		add("revision", recRev, ref.Revision, "mismatch", "manifest commit differs from requested revision")
 	}
 

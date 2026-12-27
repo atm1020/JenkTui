@@ -15,22 +15,31 @@ Follow the [E2E standards](../../../E2E_STANDARDS.md#evidence-and-intentional-ch
 
 ## 1. Resolve, validate, and read the first failure
 
-Build `jt` once per session (`go build -o dist/bin/jt ./dev/jt && J=dist/bin/jt`), or set `J="go run ./dev/jt"`.
+Build `jt` once per session (`go build -o dist/bin/jt ./dev/jt && J=dist/bin/jt`), use a temp dir for read-only checkouts (`go build -o /tmp/jt ./dev/jt && J=/tmp/jt`), or set `J="go run ./dev/jt"`.
 
-When given only a failed GitHub Actions run URL (`https://github.com/OWNER/REPO/actions/runs/RUN_ID` or `.../attempts/ATTEMPT`), derive the required `jt repro` flags before running it (`--attempt` defaults to `1` when absent from the URL; `--rev` is mandatory and must be the full 40-character lowercase SHA):
+When given only a failed GitHub Actions run URL (`https://github.com/OWNER/REPO/actions/runs/RUN_ID` or `.../attempts/ATTEMPT`), derive the required `jt repro` flags before running it (`--attempt` defaults to `1` when absent from the URL; `--rev` is mandatory and must be the full 40-character lowercase SHA; `jt repro` accepts abbreviated `>=7`-hex manifest revisions whose lowercase prefix matches `--rev`):
 
 ```bash
 REPO=OWNER/REPO
 RUN_ID=RUN_ID
 ATTEMPT=1 # or the /attempts/N segment from the URL
 REV=$(gh api --method GET "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT" --jq .head_sha)
+gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts" --jq '.artifacts[] | "\(.id)\t\(.name)"'
 
-# Network read (requires gh auth): fetches terminal-e2e-failure via read-only GET
+# Network read (requires gh auth): defaults to terminal-e2e-failure (pr.yaml).
+# Regression runs upload terminal-e2e-regression-failure-<suite> (pass --artifact ID).
 $J repro --repo "$REPO" --run "$RUN_ID" --attempt "$ATTEMPT" --rev "$REV" \
   [--artifact ID] --dry-run --format json
 ```
 
-To work **offline** from a saved artifact, pass `--archive ./failure.zip` instead of fetching from GitHub (to download it once: list IDs with `gh api --method GET "repos/$REPO/actions/runs/$RUN_ID/artifacts?per_page=100"` and run `gh api --method GET "repos/$REPO/actions/artifacts/ARTIFACT_ID/zip" > ./failure.zip`).
+Artifact names by workflow:
+
+- `pr.yaml`: `terminal-e2e-failure`
+- `e2e-regression.yml`: `terminal-e2e-regression-failure-<suite>` and companion `terminal-e2e-regression-summary-<suite>`
+
+For regression runs, also fetch the companion `terminal-e2e-regression-summary-<suite>` artifact (`gh api --method GET "repos/$REPO/actions/artifacts/SUMMARY_ID/zip" > /tmp/summary.zip`) to see expected failures and skips alongside the failure bundle.
+
+To work **offline** from a saved failure artifact, pass `--archive ./failure.zip` instead of fetching from GitHub (download once with `gh api --method GET "repos/$REPO/actions/artifacts/ARTIFACT_ID/zip" > ./failure.zip`).
 
 `--dry-run` validates archive paths, sizes, and manifest integrity, checks recorded revision, image, Jenkins version, fixture digest, and terminal identity without running PR code, and extracts the bundle files directly into `<output>/ci-bundle/` (default `dist/ci-repro/run-<run>-a<attempt>-<sha8>/ci-bundle/`, also printed as `ci_bundle_dir` in `repro-report.json`). Record any `exact: false` reason from `repro-report.json`. For a local bundle already on disk, skip `jt repro` and set `B` to that `failure-bundle/` directory.
 

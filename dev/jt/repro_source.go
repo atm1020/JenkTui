@@ -34,10 +34,20 @@ const (
 )
 
 var (
-	reproRepoPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
-	reproSHAPattern  = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	reproIDPattern   = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+	reproRepoPattern     = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+	reproSHAPattern      = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	reproShortSHAPattern = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+	reproIDPattern       = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 )
+
+// revisionMatches reports whether a recorded manifest commit (full 40-hex or
+// abbreviated >=7-hex lowercase SHA) matches the lowercase prefix of full.
+func revisionMatches(recorded, full string) bool {
+	if !reproShortSHAPattern.MatchString(recorded) {
+		return false
+	}
+	return strings.HasPrefix(strings.ToLower(full), recorded)
+}
 
 // allowlistedExportFiles mirrors dev/e2e/failure_export.go exportBundleFiles.
 var allowlistedExportFiles = map[string]bool{
@@ -464,7 +474,7 @@ func validateReproManifest(raw []byte, files map[string][]byte, expectedSHA stri
 	if strings.TrimSpace(m.BundleID) == "" || strings.TrimSpace(m.Scenario.ID) == "" || m.Status != "failed" {
 		return ReproManifest{}, errors.New("manifest must identify a failed bundle and scenario")
 	}
-	if expectedSHA != "" && m.Revision.GitCommit != "" && m.Revision.GitCommit != expectedSHA {
+	if expectedSHA != "" && m.Revision.GitCommit != "" && !revisionMatches(m.Revision.GitCommit, expectedSHA) {
 		return ReproManifest{}, fmt.Errorf("manifest revision %s does not match requested %s", m.Revision.GitCommit, expectedSHA)
 	}
 	seen := make(map[string]bool, len(m.Artifacts))
