@@ -118,6 +118,49 @@
       ]
     },
     {
+      "scenario": "log-heavy-nav-search-wrap",
+      "suite": "full",
+      "routes": [
+        "log-viewer/scroll",
+        "log-viewer/search",
+        "log-viewer/search-next-prev",
+        "log-viewer/wrap"
+      ]
+    },
+    {
+      "scenario": "log-live-follow-and-my-runs",
+      "suite": "full",
+      "routes": [
+        "log-viewer/live-follow",
+        "log-viewer/open-from-my-runs"
+      ]
+    },
+    {
+      "scenario": "log-scope-focus-controls",
+      "suite": "full",
+      "routes": [
+        "log-viewer/focus-inline",
+        "log-viewer/open-from-job",
+        "log-viewer/scopes",
+        "log-viewer/search-bridge",
+        "log-viewer/sidebar"
+      ]
+    },
+    {
+      "scenario": "log-timestamp-custom-config",
+      "suite": "full",
+      "routes": [
+        "log-viewer/timestamp-default"
+      ]
+    },
+    {
+      "scenario": "log-timestamps-and-visual",
+      "suite": "full",
+      "routes": [
+        "log-viewer/timestamps"
+      ]
+    },
+    {
       "scenario": "my-runs-actors-second-process",
       "suite": "full",
       "routes": [
@@ -320,17 +363,7 @@
     "error-details/trigger-error",
     "error-details/replay-error",
     "job-and-build/open-in-browser",
-    "log-viewer/open-from-job",
-    "log-viewer/open-from-my-runs",
-    "log-viewer/sidebar",
-    "log-viewer/scroll",
-    "log-viewer/search-bridge",
-    "log-viewer/search-next-prev",
-    "log-viewer/wrap",
-    "log-viewer/timestamps",
-    "log-viewer/timestamp-default",
     "log-viewer/visual-yank",
-    "log-viewer/live-follow",
     "log-viewer/retry",
     "server-selector/startup-setup",
     "server-selector/private-ca",

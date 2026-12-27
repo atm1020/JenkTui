@@ -14,14 +14,17 @@ with `J=dist/bin/jt` (build it once per session with
   `task jenkins:smoke:up` (provisions only `DevTeam/Frontend/mobile-app` with
   1 build, `DevTeam/Frontend/webapp-build` with 2 builds,
   `DevTeam/Backend/api-service` with 0 builds, `QA/smoke-tests` with 0 builds,
-  `quick-health-check` with 0 builds, `DevTeam/Backend/artifact-generator` with
-  1 build and 5 archived artifacts, and `Ops/Monitoring/long-running-scan` with
-  0 initial builds on `127.0.0.1:18080`) and `task jenkins:smoke:down`. Once
-  `QA/smoke-tests` or `quick-health-check` has a build, `up` and `verify` fail
-  on purpose until you reset disposable storage with `down` then `up` (or
-  `up -fresh`); `Ops/Monitoring/long-running-scan` allows completed historical
-  builds (such as `ABORTED` from `build-actions-cancel`) as long as nothing is
-  queued or running.
+  `quick-health-check` with 0 builds, `DevTeam/Backend/log-heavy-job` with 1
+  build, `DevTeam/Backend/timestamp-formats-log` with 1 build,
+  `QA/all-param-types` with 0 builds, `Dynamic/dynamic-reference-summary` with
+  0 builds, `DevTeam/Backend/artifact-generator` with 1 build and 5 archived
+  artifacts, and `Ops/Monitoring/long-running-scan` with 0 initial builds on
+  `127.0.0.1:18080`) and `task jenkins:smoke:down`. Once `QA/smoke-tests` or
+  `quick-health-check` has a build, `up` and `verify` fail on purpose until you
+  reset disposable storage with `down` then `up` (or `up -fresh`);
+  `Ops/Monitoring/long-running-scan` allows completed historical builds (such as
+  `ABORTED` from `build-actions-cancel`) as long as nothing is queued or
+  running.
 - `$J up <RUN>` printed `ready`, and `$J doctor <RUN>` exits 0.
 - Each RUN starts with an empty `runs.db`: no favorites, no My Runs history.
   Recipes that need prior state create it themselves through the UI.

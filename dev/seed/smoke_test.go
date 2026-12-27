@@ -35,8 +35,8 @@ func TestSelectSmokeFixturesExactSelection(t *testing.T) {
 		t.Fatalf("smoke folders = %v, want %v", gotFolders, wantFolders)
 	}
 
-	if len(sel.jobs) != 9 {
-		t.Fatalf("smoke jobs count = %d, want 9", len(sel.jobs))
+	if len(sel.jobs) != 11 {
+		t.Fatalf("smoke jobs count = %d, want 11", len(sel.jobs))
 	}
 
 	mobile := sel.jobs[0]
@@ -79,33 +79,49 @@ func TestSelectSmokeFixturesExactSelection(t *testing.T) {
 		t.Fatalf("quick-health-check smoke builds = %d, want 0", len(health.def.builds))
 	}
 
-	allParam := sel.jobs[5]
+	logHeavy := sel.jobs[5]
+	if got := jobPath(logHeavy.def); got != smokeLogHeavyPath {
+		t.Fatalf("sixth smoke job = %q, want %s", got, smokeLogHeavyPath)
+	}
+	if len(logHeavy.def.builds) != 1 {
+		t.Fatalf("log-heavy-job smoke builds = %d, want 1", len(logHeavy.def.builds))
+	}
+
+	tsFormats := sel.jobs[6]
+	if got := jobPath(tsFormats.def); got != smokeTimestampFormatsLogPath {
+		t.Fatalf("seventh smoke job = %q, want %s", got, smokeTimestampFormatsLogPath)
+	}
+	if len(tsFormats.def.builds) != 1 {
+		t.Fatalf("timestamp-formats-log smoke builds = %d, want 1", len(tsFormats.def.builds))
+	}
+
+	allParam := sel.jobs[7]
 	if got := jobPath(allParam.def); got != smokeAllParamTypesPath {
-		t.Fatalf("sixth smoke job = %q, want %s", got, smokeAllParamTypesPath)
+		t.Fatalf("eighth smoke job = %q, want %s", got, smokeAllParamTypesPath)
 	}
 	if len(allParam.def.builds) != 0 {
 		t.Fatalf("all-param-types smoke builds = %d, want 0", len(allParam.def.builds))
 	}
 
-	dynRef := sel.jobs[6]
+	dynRef := sel.jobs[8]
 	if got := jobPath(dynRef.def); got != smokeDynamicRefSummaryPath {
-		t.Fatalf("seventh smoke job = %q, want %s", got, smokeDynamicRefSummaryPath)
+		t.Fatalf("ninth smoke job = %q, want %s", got, smokeDynamicRefSummaryPath)
 	}
 	if len(dynRef.def.builds) != 0 {
 		t.Fatalf("dynamic-reference-summary smoke builds = %d, want 0", len(dynRef.def.builds))
 	}
 
-	artifact := sel.jobs[7]
+	artifact := sel.jobs[9]
 	if got := jobPath(artifact.def); got != smokeArtifactGeneratorPath {
-		t.Fatalf("eighth smoke job = %q, want %s", got, smokeArtifactGeneratorPath)
+		t.Fatalf("tenth smoke job = %q, want %s", got, smokeArtifactGeneratorPath)
 	}
 	if len(artifact.def.builds) != 1 {
 		t.Fatalf("artifact-generator smoke builds = %d, want 1", len(artifact.def.builds))
 	}
 
-	longScan := sel.jobs[8]
+	longScan := sel.jobs[10]
 	if got := jobPath(longScan.def); got != smokeLongRunningScanPath {
-		t.Fatalf("ninth smoke job = %q, want %s", got, smokeLongRunningScanPath)
+		t.Fatalf("eleventh smoke job = %q, want %s", got, smokeLongRunningScanPath)
 	}
 	if len(longScan.def.builds) != 0 {
 		t.Fatalf("long-running-scan smoke builds = %d, want 0", len(longScan.def.builds))
@@ -192,8 +208,8 @@ func TestSelectSmokeFixturesIgnoresUnrelatedMobileApp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("selectSmokeFixtures failed with unrelated mobile-app jobs: %v", err)
 	}
-	if len(sel.jobs) != 9 {
-		t.Fatalf("selected %d jobs, want 9", len(sel.jobs))
+	if len(sel.jobs) != 11 {
+		t.Fatalf("selected %d jobs, want 11", len(sel.jobs))
 	}
 	if got := jobPath(sel.jobs[0].def); got != smokeMobileAppPath {
 		t.Fatalf("selected %q, want %s", got, smokeMobileAppPath)
@@ -674,6 +690,48 @@ func (f *fakeSmokeJenkins) handler(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "not found", http.StatusNotFound)
 }
 
+func defaultSmokeStages(path string) []gojenkins.PipelineNode {
+	var names []string
+	switch path {
+	case "/job/DevTeam/job/Backend/job/log-heavy-job":
+		names = []string{"Generate Logs"}
+	case "/job/DevTeam/job/Backend/job/timestamp-formats-log":
+		names = []string{
+			"ISO-8601 & RFC 3339",
+			"Java, Python & Go Logs",
+			"Short, Bracketed & Elapsed",
+			"Syslog, CLF & Structured JSON",
+			"Double-Timestamped (Timestamper + Tool)",
+		}
+	case "/job/DevTeam/job/Frontend/job/webapp-build":
+		return defaultWebappBuildStages()
+	default:
+		return defaultMobileAppStages()
+	}
+	stages := make([]gojenkins.PipelineNode, 0, len(names))
+	for i, name := range names {
+		stages = append(stages, gojenkins.PipelineNode{
+			ID:     strconv.Itoa(i + 1),
+			Name:   name,
+			Status: "SUCCESS",
+		})
+	}
+	return stages
+}
+
+func defaultSmokeLog(path string) string {
+	switch path {
+	case "/job/DevTeam/job/Backend/job/log-heavy-job":
+		return "[INFO] Processing batch 0: Initializing data pipeline workers...\n"
+	case "/job/DevTeam/job/Backend/job/timestamp-formats-log":
+		return "2026-12-05T09:13:47Z INFO  [ci-runner] Starting build job #412\nTomcat started on port 8080\n"
+	case "/job/DevTeam/job/Frontend/job/webapp-build":
+		return defaultWebappBuildLog
+	default:
+		return ""
+	}
+}
+
 func defaultWebappBuildStages() []gojenkins.PipelineNode {
 	names := []string{"Install", "Parallel Tests", "Unit", "Integration", "Lint", "Bundle"}
 	out := make([]gojenkins.PipelineNode, len(names))
@@ -719,21 +777,27 @@ func (f *fakeSmokeJenkins) advanceMobileAppLocked(path string, j *fakeJob) {
 		}
 		return
 	}
-	if path == "/job/DevTeam/job/Frontend/job/webapp-build" {
-		if j.inQueue && !f.stayQueued {
+	if path != smokeMobileAppCanonicalURL {
+		if f.stayQueued {
+			return
+		}
+		if (path == "/job/DevTeam/job/Frontend/job/webapp-build" ||
+			path == "/job/DevTeam/job/Backend/job/log-heavy-job" ||
+			path == "/job/DevTeam/job/Backend/job/timestamp-formats-log") &&
+			(j.inQueue || (f.triggers[path] > 0 && len(j.builds) == 0)) {
 			j.inQueue = false
 			j.builds = append(j.builds, &fakeBuild{
 				number:      int64(len(j.builds) + 1),
 				building:    false,
 				result:      "SUCCESS",
 				wfapiStatus: "SUCCESS",
-				stages:      defaultWebappBuildStages(),
-				consoleText: defaultWebappBuildLog,
+				stages:      defaultSmokeStages(path),
+				consoleText: defaultSmokeLog(path),
 			})
 		}
 		return
 	}
-	if path != smokeMobileAppCanonicalURL || f.stayQueued {
+	if f.stayQueued {
 		return
 	}
 	if f.postTriggerPending {
@@ -877,6 +941,8 @@ func TestPrepareSmokeFixturesColdAndIdempotentRepeat(t *testing.T) {
 		"/job/DevTeam/job/Backend/job/api-service",
 		"/job/DevTeam/job/Frontend/job/webapp-build",
 		"/job/quick-health-check",
+		"/job/DevTeam/job/Backend/job/log-heavy-job",
+		"/job/DevTeam/job/Backend/job/timestamp-formats-log",
 		"/job/QA/job/all-param-types",
 		"/job/Dynamic/job/dynamic-reference-summary",
 		"/job/DevTeam/job/Backend/job/artifact-generator",
@@ -1184,6 +1250,7 @@ func TestPrepareSmokeFixturesFailureReporting(t *testing.T) {
 		fake := newFakeSmokeJenkins()
 		fake.folders["/job/DevTeam"] = true
 		fake.folders["/job/DevTeam/job/Frontend"] = true
+		fake.folders["/job/DevTeam/job/Backend"] = true
 		fake.folders["/job/QA"] = true
 		fake.folders["/job/Dynamic"] = true
 		fake.folders["/job/DevTeam/job/Backend"] = true
@@ -1218,6 +1285,7 @@ func TestPrepareSmokeFixturesFailureReporting(t *testing.T) {
 		fake := newFakeSmokeJenkins()
 		fake.folders["/job/DevTeam"] = true
 		fake.folders["/job/DevTeam/job/Frontend"] = true
+		fake.folders["/job/DevTeam/job/Backend"] = true
 		fake.folders["/job/QA"] = true
 		fake.folders["/job/Dynamic"] = true
 		fake.folders["/job/DevTeam/job/Backend"] = true
@@ -1253,6 +1321,7 @@ func TestPrepareSmokeFixturesFailureReporting(t *testing.T) {
 		fake := newFakeSmokeJenkins()
 		fake.folders["/job/DevTeam"] = true
 		fake.folders["/job/DevTeam/job/Frontend"] = true
+		fake.folders["/job/DevTeam/job/Backend"] = true
 		fake.folders["/job/QA"] = true
 		fake.folders["/job/Dynamic"] = true
 		fake.folders["/job/DevTeam/job/Backend"] = true
@@ -1311,6 +1380,7 @@ func assertPreconditionError(t *testing.T, err error, wantPrecondition, wantSubs
 func seedReadySmokeState(fake *fakeSmokeJenkins) {
 	fake.folders["/job/DevTeam"] = true
 	fake.folders["/job/DevTeam/job/Frontend"] = true
+	fake.folders["/job/DevTeam/job/Backend"] = true
 	fake.folders["/job/QA"] = true
 	fake.folders["/job/Dynamic"] = true
 	fake.folders["/job/DevTeam/job/Backend"] = true
@@ -1351,6 +1421,19 @@ func seedReadySmokeState(fake *fakeSmokeJenkins) {
 		},
 	}
 	fake.jobs["/job/quick-health-check"] = &fakeJob{buildable: true}
+	for _, p := range []string{"/job/DevTeam/job/Backend/job/log-heavy-job", "/job/DevTeam/job/Backend/job/timestamp-formats-log"} {
+		fake.jobs[p] = &fakeJob{
+			buildable: true,
+			builds: []*fakeBuild{{
+				number:      1,
+				building:    false,
+				result:      "SUCCESS",
+				wfapiStatus: "SUCCESS",
+				stages:      defaultSmokeStages(p),
+				consoleText: defaultSmokeLog(p),
+			}},
+		}
+	}
 	fake.jobs["/job/QA/job/all-param-types"] = &fakeJob{buildable: true}
 	fake.jobs["/job/Dynamic/job/dynamic-reference-summary"] = &fakeJob{buildable: true}
 	fake.jobs["/job/DevTeam/job/Backend/job/artifact-generator"] = &fakeJob{

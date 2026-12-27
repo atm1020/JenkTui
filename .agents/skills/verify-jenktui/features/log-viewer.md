@@ -206,22 +206,71 @@ Steps:
   still cycles modes). Keep the default 160 columns and stay zoomed with the
   sidebar closed when waiting on `\[t\] ts:`.
 
-## Automated E2E scenario
+## Automated E2E scenarios
 
-`search-job-build-log` in `dev/e2e/navigation_scenario.go` (suite `smoke`)
-focuses and zooms the full console log (`L` → `z`) for the correlated
-`DevTeam/Frontend/mobile-app` build, verifies a known line against Jenkins'
-read-only `consoleText` endpoint via log search (`/`) inside the `[3] log` pane.
-The match counter must be non-zero and the expected log row must carry the
-cursor marker (`›`) in its line-number gutter. It checks the `Full Console (#N)` border note
-and waits for the pane's loading text and braille spinner to clear, including
-while search applies its results. It unzooms (`z`), gives focus back to stages
-(`1`), then uses Back (`b`) twice to verify the job and home destinations.
+- `search-job-build-log` in `dev/e2e/navigation_scenario.go` (suite `smoke`)
+  focuses and zooms the full console log (`L` → `z`) for the correlated
+  `DevTeam/Frontend/mobile-app` build, verifies a known line against Jenkins'
+  read-only `consoleText` endpoint via log search (`/`) inside the `[3] log` pane,
+  checks `Full Console (#N)` and cursor marker (`›`), unzooms (`z`), focuses
+  stages (`1`), and returns via Back (`b`). Snaps: `nav-06-log-viewer`,
+  `nav-07-back-build`, `nav-08-back-job`, `nav-09-back-home`.
+- `log-scope-focus-controls` in `dev/e2e/log_scope_scenario.go` (suite `full`)
+  exercises `Job → L` (`log-viewer/open-from-job`), zoomed sidebar toggle/nav/
+  `Enter` focus return/`Esc` (`log-viewer/sidebar`), `z`/`1`/`2` unzoom, inline
+  focus via `1`/`3`/`Tab`/`Shift+Tab` (`log-viewer/focus-inline`), search bridge
+  `/` from `[1] stages` (`log-viewer/search-bridge`), and `s`/`S` cycling across
+  `full`, `stage`, `step`, and `outside` verifying border notes, strictly
+  narrowed/distinct `Loaded: a-b/N` totals, and scope-specific content markers
+  derived from Jenkins `consoleText` (`log-viewer/scopes`). Wraps `step → outside → full`
+  as an expected failure tracked under `ATM-72` (buffer and `Loaded:` total
+  stay stuck on `outside` `1-30/30` after rapid `s, s`). Snaps:
+  `log-scope-01-job-open` through `log-scope-07-scope-outside`.
+- `log-heavy-nav-search-wrap` in `dev/e2e/log_nav_scenario.go` (suite `full`)
+  uses `DevTeam/Backend/log-heavy-job` to compare `Loaded: a-b/N` and a stage
+  boundary line against Jenkins `consoleText`/`wfapi`, test `G`, `gg`, `{`, `}`
+  chunked navigation (`log-viewer/scroll`), `/Processing batch` search with
+  derived match total, cursor-row check, and `nnn`/`p` movement
+  (`log-viewer/search`, `log-viewer/search-next-prev`), and `w` wrap toggle
+  (`log-viewer/wrap`). Snaps: `log-nav-01-tail`, `log-nav-02-search-1`,
+  `log-nav-03-search-4`, `log-nav-04-wrap-on`.
+- `log-timestamps-and-visual` in `dev/e2e/log_modes_scenario.go` (suite `full`)
+  uses `DevTeam/Backend/timestamp-formats-log` to cycle `t` across `compact`,
+  `hide`, `full`, and back with mode-aware search checks in `hide` and `full`
+  (`log-viewer/timestamps`), and enters/extends/exits visual selection (`v`,
+  `j`, `j`, `Esc`) verifying ANSI background highlighting stays on the anchor
+  row and extends across every row `anchor..cursor` without pressing `y` (no
+  host clipboard writes). Snaps: `log-ts-01-compact`,
+  `log-ts-02-hide`, `log-ts-03-full`, `log-visual-00-before`,
+  `log-visual-01-selected`.
+- `log-timestamp-custom-config` in `dev/e2e/log_modes_scenario.go` (suite
+  `full`) starts with `log_timestamp_mode: "hide"` and custom
+  `cycle_timestamps: ["T"]`, confirms startup mode, verifies default `t` does
+  not cycle, and cycles `hide → full → compact` with `T`
+  (`log-viewer/timestamp-default`). Snap: `log-ts-custom-01-hide`.
+- `log-live-follow-and-my-runs` in `dev/e2e/log_modes_scenario.go` (suite
+  `full`) triggers `DevTeam/Frontend/mobile-app`, opens the running build via
+  `My Runs → L` (`log-viewer/open-from-my-runs`), verifies `● LIVE` auto-follow,
+  auto-pause on `k` (`○ PAUSED`, proving the cursor line stays frozen while
+  output grows), resume on `F` (`● LIVE`, proving the cursor returns to the live
+  tail), badge clearing, and positive final Jenkins content (`Finished: SUCCESS`
+  at the tail without pressing `G`, and total vs `consoleText`) when the build
+  finishes (`log-viewer/live-follow`). The final tail-tracking assertion
+  (`Line: 73` without pressing `G`) is declared as an expected failure tracked
+  under `ATM-76` (the final drained chunk is appended with `follow=false` in
+  `src/ui/components/build/log_pane.go`, leaving the cursor off the tail when
+  the build finishes). Snaps:
+  `log-live-01-following`, `log-live-02-paused` (and `log-live-03-drained`
+  when `ATM-76` is fixed).
 
-- Named evidence snaps: `nav-06-log-viewer`, `nav-07-back-build`,
-  `nav-08-back-job`, `nav-09-back-home`.
+Remaining recipe-only gaps: `log-viewer/visual-yank` (pressing `y` writes the
+host clipboard, so automated runs intentionally stop at visual selection exit),
+`log-viewer/retry` (requires a failed log fetch), and **narrow-width / runtime
+resize** (`dev/driver` exposes `WithTerminalSize` only at session start and has
+no live resize API, so responsive log-toolbar checks across widths are not yet
+automated; existing log scenarios run at 160×45).
 
 ```bash
 task test:e2e -- -scenario search-job-build-log
-task test:e2e -- -scenario search-job-build-log,home-authenticated
+task test:e2e -- -scenario log-scope-focus-controls,log-heavy-nav-search-wrap,log-timestamps-and-visual,log-timestamp-custom-config,log-live-follow-and-my-runs
 ```
