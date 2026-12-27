@@ -5,10 +5,21 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 )
+
+func configureAttachCancel(cmd *exec.Cmd) {
+	// Send SIGTERM so the read-only tmux attach client detaches and restores
+	// the viewer's terminal instead of being SIGKILLed when switching sessions.
+	cmd.Cancel = func() error {
+		return cmd.Process.Signal(syscall.SIGTERM)
+	}
+	cmd.WaitDelay = 500 * time.Millisecond
+}
 
 func defaultTmuxSocketDir() (string, error) {
 	base := strings.TrimSpace(os.Getenv("TMUX_TMPDIR"))

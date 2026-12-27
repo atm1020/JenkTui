@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -189,17 +190,42 @@ func TestWatchNoActiveRun(t *testing.T) {
 	}
 }
 
+func TestIsE2ESocket(t *testing.T) {
+	cases := []struct {
+		name string
+		want bool
+	}{
+		{"jtv-331-1037332f-25-param-builds-d", true},
+		{"jtv-354-8f66e559-20-log-heavy-nav-", true},
+		{"jtv-001-deadbeef-01-x", true},
+		{"jtv-999-0123abcd-100-some_case", true},
+		{"jtv-demo", false},
+		{"jtv-live1", false},
+		{"jtv-decoy", false},
+		{"jtv-scen-1", false},
+		{"jtv-331-1037332f-1-short", false},    // index is always %02d
+		{"jtv-331-DEADBEEF-01-upper", false},   // newSuiteRunID uses lowercase hex
+		{"jtv-331-1037332f-01--leading", false}, // sanitizeSlug trims leading '-'
+		{"default", false},
+	}
+	for _, tc := range cases {
+		if got := isE2ESocket(tc.name); got != tc.want {
+			t.Errorf("isE2ESocket(%q) = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestWatchReattachesAcrossScenarios(t *testing.T) {
 	dir := t.TempDir()
 	base := time.Unix(1700000000, 0)
-	s1 := writeFakeSocket(t, dir, "jtv-scen-1", base)
+	s1 := writeFakeSocket(t, dir, "jtv-331-1037332f-01-scen-a", base)
 
 	runner := &fakeTmuxRunner{live: map[string]bool{s1: true}}
 	var s2 string
 	runner.onAttach = func(sockPath string, f *fakeTmuxRunner) error {
 		f.live[sockPath] = false
 		if sockPath == s1 {
-			s2 = writeFakeSocket(t, dir, "jtv-scen-2", base.Add(10*time.Second))
+			s2 = writeFakeSocket(t, dir, "jtv-331-1037332f-02-scen-b", base.Add(10*time.Second))
 			f.live[s2] = true
 		}
 		return errors.New("server exited")
@@ -221,7 +247,7 @@ func TestWatchReattachesAcrossScenarios(t *testing.T) {
 
 func TestWatchManualDetachStopsCleanly(t *testing.T) {
 	dir := t.TempDir()
-	s1 := writeFakeSocket(t, dir, "jtv-scen-1", time.Unix(1700000000, 0))
+	s1 := writeFakeSocket(t, dir, "jtv-331-1037332f-01-scen-a", time.Unix(1700000000, 0))
 	runner := &fakeTmuxRunner{live: map[string]bool{s1: true}}
 	// Attach returns nil while session stays live => user pressed Ctrl+b d.
 	env, stderr := newTestWatchEnv(t, dir, runner)
@@ -231,14 +257,14 @@ func TestWatchManualDetachStopsCleanly(t *testing.T) {
 	if len(runner.attached) != 1 {
 		t.Fatalf("attached %d times, want 1", len(runner.attached))
 	}
-	if !strings.Contains(stderr.String(), "detached from jtv-scen-1") {
+	if !strings.Contains(stderr.String(), "detached from jtv-331-1037332f-01-scen-a") {
 		t.Errorf("stderr = %q, want detach notice", stderr.String())
 	}
 }
 
 func TestWatchAttachErrorWhileSessionLive(t *testing.T) {
 	dir := t.TempDir()
-	s1 := writeFakeSocket(t, dir, "jtv-scen-1", time.Unix(1700000000, 0))
+	s1 := writeFakeSocket(t, dir, "jtv-331-1037332f-01-scen-a", time.Unix(1700000000, 0))
 	attachErr := errors.New("open terminal failed: not a terminal")
 	runner := &fakeTmuxRunner{
 		live: map[string]bool{s1: true},
@@ -251,11 +277,170 @@ func TestWatchAttachErrorWhileSessionLive(t *testing.T) {
 	if !errors.Is(err, attachErr) {
 		t.Fatalf("err = %v, want wrapped %v", err, attachErr)
 	}
-	if !strings.Contains(err.Error(), "jtv-scen-1") {
+	if !strings.Contains(err.Error(), "jtv-331-1037332f-01-scen-a") {
 		t.Errorf("err = %q, want socket name", err.Error())
 	}
 	if len(runner.attached) != 1 {
 		t.Fatalf("attached %d times, want 1 (must not spin on attach error)", len(runner.attached))
+	}
+}
+
+func TestWatchPrefersE2EOverManualDecoy(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Unix(1700000000, 0)
+	// Exact failing case: live manual decoy newer than live E2E, plus a dead newer E2E socket.
+	liveE2E := writeFakeSocket(t, dir, "jtv-331-1037332f-25-param-builds-d", base)
+	decoy := writeFakeSocket(t, dir, "jtv-demo", base.Add(10*time.Second))
+	deadE2E := writeFakeSocket(t, dir, "jtv-354-8f66e559-20-log-heavy-nav-", base.Add(20*time.Second))
+
+	runner := &fakeTmuxRunner{
+		live: map[string]bool{
+			liveE2E: true,
+			decoy:   true,
+			deadE2E: false,
+		},
+		onAttach: func(sockPath string, f *fakeTmuxRunner) error {
+			f.live[sockPath] = false
+			return errors.New("server exited")
+		},
+	}
+	env, stderr := newTestWatchEnv(t, dir, runner)
+	if err := env.watch(context.Background(), watchOptions{poll: 50 * time.Millisecond, gap: 200 * time.Millisecond}); err != nil {
+		t.Fatalf("watch: %v", err)
+	}
+	want := []string{liveE2E}
+	if !reflect.DeepEqual(runner.attached, want) {
+		t.Fatalf("attached = %v, want %v (must ignore jtv-demo and dead E2E)", runner.attached, want)
+	}
+	if count := strings.Count(stderr.String(), "ignoring manual session jtv-demo"); count != 1 {
+		t.Errorf("expected ignored notice exactly once while waiting for next scenario, got %d in %q", count, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "jt attach demo") {
+		t.Errorf("expected jt attach hint in %q", stderr.String())
+	}
+}
+
+func TestWatchIgnoresManualSessionsWithoutAll(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Unix(1700000000, 0)
+	decoy := writeFakeSocket(t, dir, "jtv-demo", base)
+	deadE2E := writeFakeSocket(t, dir, "jtv-331-1037332f-01-dead-scen", base.Add(5*time.Second))
+	runner := &fakeTmuxRunner{
+		live: map[string]bool{
+			decoy:   true,
+			deadE2E: false,
+		},
+	}
+	env, stderr := newTestWatchEnv(t, dir, runner)
+
+	err := env.watch(context.Background(), watchOptions{wait: 0})
+	if err == nil || !strings.Contains(err.Error(), "no active E2E run found") || !strings.Contains(err.Error(), "jtv-demo") || !strings.Contains(err.Error(), "jt attach demo") || !strings.Contains(err.Error(), "--all") {
+		t.Fatalf("wait=0 err = %v", err)
+	}
+	if len(runner.attached) != 0 {
+		t.Fatalf("must not attach to decoy, attached=%v", runner.attached)
+	}
+
+	stderr.Reset()
+	err = env.watch(context.Background(), watchOptions{wait: 300 * time.Millisecond, poll: 50 * time.Millisecond})
+	if err == nil || !strings.Contains(err.Error(), "within 300ms") || !strings.Contains(err.Error(), "jt attach demo") {
+		t.Fatalf("wait timeout err = %v", err)
+	}
+	if count := strings.Count(stderr.String(), "ignoring manual session jtv-demo"); count != 1 {
+		t.Errorf("expected single ignored notice during wait, got %d in %q", count, stderr.String())
+	}
+}
+
+func TestWatchAllFallsBackAndPrefersE2E(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Unix(1700000000, 0)
+	oldManual := writeFakeSocket(t, dir, "jtv-demo", base)
+	newManual := writeFakeSocket(t, dir, "jtv-live1", base.Add(10*time.Second))
+
+	runner := &fakeTmuxRunner{
+		live: map[string]bool{
+			oldManual: true,
+			newManual: true,
+		},
+	}
+	env, _ := newTestWatchEnv(t, dir, runner)
+	sock, ok, _, err := env.findLiveSocket(context.Background(), true)
+	if err != nil || !ok || sock.Path != newManual {
+		t.Fatalf("fallback: sock=%v ok=%v err=%v, want %s", sock, ok, err, newManual)
+	}
+
+	// Even with --all, a live E2E socket beats a newer live manual session.
+	olderE2E := writeFakeSocket(t, dir, "jtv-331-1037332f-01-scen-a", base.Add(-10*time.Second))
+	runner.live[olderE2E] = true
+	sock, ok, _, err = env.findLiveSocket(context.Background(), true)
+	if err != nil || !ok || sock.Path != olderE2E {
+		t.Fatalf("prefer E2E with --all: sock=%v ok=%v err=%v, want %s", sock, ok, err, olderE2E)
+	}
+}
+
+type blockingTmuxRunner struct {
+	mu       sync.Mutex
+	live     map[string]bool
+	attached []string
+	onAttach func(ctx context.Context, sockPath string, r *blockingTmuxRunner) error
+}
+
+func (r *blockingTmuxRunner) HasSession(_ context.Context, sockPath string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.live[sockPath]
+}
+
+func (r *blockingTmuxRunner) Attach(ctx context.Context, sockPath string) error {
+	r.mu.Lock()
+	r.attached = append(r.attached, sockPath)
+	fn := r.onAttach
+	r.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, sockPath, r)
+	}
+	return nil
+}
+
+func TestWatchAllSwitchesFromManualToE2E(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Unix(1700000000, 0)
+	decoy := writeFakeSocket(t, dir, "jtv-demo", base)
+	var e2eSock string
+
+	runner := &blockingTmuxRunner{
+		live: map[string]bool{decoy: true},
+	}
+	runner.onAttach = func(ctx context.Context, sockPath string, r *blockingTmuxRunner) error {
+		if sockPath == decoy {
+			// Simulate an E2E scenario appearing while attached to jtv-demo.
+			e2eSock = writeFakeSocket(t, dir, "jtv-331-1037332f-01-scen-a", base.Add(5*time.Second))
+			r.mu.Lock()
+			r.live[e2eSock] = true
+			r.mu.Unlock()
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		// User detaches cleanly from the E2E session (it remains live).
+		return nil
+	}
+
+	env, stderr := newTestWatchEnv(t, dir, runner)
+	env.sleep = sleepContext
+	env.now = time.Now
+
+	if err := env.watch(context.Background(), watchOptions{all: true, poll: 10 * time.Millisecond, gap: 200 * time.Millisecond}); err != nil {
+		t.Fatalf("watch --all: %v", err)
+	}
+	want := []string{decoy, e2eSock}
+	if !reflect.DeepEqual(runner.attached, want) {
+		t.Fatalf("attached = %v, want %v", runner.attached, want)
+	}
+	if !runner.HasSession(context.Background(), decoy) {
+		t.Errorf("manual session jtv-demo must remain live after switching")
+	}
+	if !strings.Contains(stderr.String(), "switching from jtv-demo to E2E session jtv-331-1037332f-01-scen-a") {
+		t.Errorf("stderr = %q, want switch message", stderr.String())
 	}
 }
 
@@ -278,7 +463,7 @@ func TestAttachDispatch(t *testing.T) {
 
 func TestWatchDispatch(t *testing.T) {
 	isolate(t)
-	if code, out, _ := runJT(t, "watch", "--help"); code != 0 || !strings.HasPrefix(out, "jt watch ") || !strings.Contains(out, "--gap") {
+	if code, out, _ := runJT(t, "watch", "--help"); code != 0 || !strings.HasPrefix(out, "jt watch ") || !strings.Contains(out, "--gap") || !strings.Contains(out, "--all") {
 		t.Errorf("watch --help: code=%d out=%q", code, out)
 	}
 	if code, _, stderr := runJT(t, "watch", "extra"); code != 2 || !strings.Contains(stderr, "no positional arguments") {

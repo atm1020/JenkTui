@@ -46,7 +46,7 @@ one isolated $HOME (config, runs.db, logs, cache) + one private tmux socket.
   jt log     RUN [N]        tail the instance's jenktui.log (default 40 lines)
   jt down    RUN            stop instance, copy logs+db into evidence, delete state
   jt attach  RUN            attach read-only to a live RUN's tmux session (no resize)
-  jt watch   [FLAGS]        follow the E2E runner across jtv-* tmux sessions (read-only)
+  jt watch   [FLAGS]        follow E2E runner tmux sessions (read-only)
   jt list                   list RUNs that still have state (candidates for down)
   jt inspect BUNDLE FLAGS   inspect a saved v1 failure bundle without a live RUN
   jt repro FLAGS            validate and replay a CI failure bundle in isolation
@@ -406,6 +406,7 @@ func cmdWatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	fs.DurationVar(&opts.wait, "wait", 0, "how long to wait for an initial E2E run before exiting 1")
 	fs.DurationVar(&opts.poll, "poll", defaultWatchPoll, "poll interval while waiting for a jtv-* socket")
 	fs.DurationVar(&opts.gap, "gap", defaultWatchGap, "how long to wait for the next scenario after one ends")
+	fs.BoolVar(&opts.all, "all", false, "also attach to non-E2E manual jtv-* sessions when no E2E session is live")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(stdout, helpWatch)

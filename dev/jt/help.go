@@ -196,28 +196,38 @@ Examples:
   jt attach demo
 `
 
-const helpWatch = `jt watch [--wait DUR] [--poll DUR] [--gap DUR]
+const helpWatch = `jt watch [--wait DUR] [--poll DUR] [--gap DUR] [--all]
 
-Follow the E2E runner by attaching read-only to the newest live jtv-* tmux
-socket owned by the current user under ${TMUX_TMPDIR:-/tmp}/tmux-<uid>/.
+Follow the E2E runner by attaching read-only to the newest live E2E jtv-* tmux
+socket (jtv-<digits>-<8hex>-NN-<scenario>) owned by the current user under
+${TMUX_TMPDIR:-/tmp}/tmux-<uid>/. Non-E2E manual sessions (such as jtv-demo) are
+ignored by default so watch waits for real E2E scenarios; attach to one directly
+with "jt attach RUN" or pass --all.
+
+With --all, watch still prefers live E2E sessions over manual ones. If it is
+attached to a manual session and a live E2E session appears, watch switches to
+that E2E session automatically (leaving the manual session running).
+
 When a scenario ends and the next one starts, watch reattaches automatically
 until no next scenario appears within --gap (Ctrl+C stops while waiting).
 
 Detaching manually with Ctrl+b d while the same session is still alive stops
 watch cleanly. The driver's window-size manual setting keeps the session size
 pinned; -f ignore-size alone does not prevent resizing a lone client on all
-tmux versions. If no E2E run is active (and --wait expires or is 0), watch
+tmux versions. If no matching run is active (and --wait expires or is 0), watch
 prints a clear message and exits 1. Never sends keys, creates, or kills servers.
 
 Flags:
-  --wait DUR   wait up to DUR for an initial E2E run (default 0 = exit immediately)
+  --wait DUR   wait up to DUR for an initial run (default 0 = exit immediately)
   --poll DUR   poll interval while waiting for a jtv-* socket (default 250ms)
   --gap DUR    wait up to DUR for the next scenario after one ends (default 15s)
+  --all        fall back to non-E2E manual jtv-* sessions when no E2E run is live
 
 Examples:
   jt watch
   jt watch --wait 60s
   jt watch --gap 30s
+  jt watch --all
 `
 
 const helpDown = `jt down RUN

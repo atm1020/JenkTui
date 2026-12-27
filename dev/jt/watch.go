@@ -8,8 +8,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -20,6 +22,22 @@ const (
 	defaultWatchPoll = 250 * time.Millisecond
 	defaultWatchGap  = 15 * time.Second
 )
+
+// e2eSocketPattern matches tmux socket names created by the E2E runner.
+// newSuiteRunID (dev/e2e/suite.go) produces e2e-MMDDHHMM-<8hex>;
+// makeScenarioRunID (dev/e2e/scenario_context.go) takes its last 12 chars
+// (<3digits>-<8hex>), appends -%02d-<sanitized-scenario-prefix>, and
+// Session (dev/driver/session.go) prepends "jtv-".
+// Truncation to 14 chars after sanitizeSlug may leave a trailing '-' or '_'.
+var e2eSocketPattern = regexp.MustCompile(`^jtv-[0-9]{3}-[0-9a-f]{8}-[0-9]{2,}-[a-z0-9][a-z0-9_-]*$`)
+
+func isE2ESocket(name string) bool {
+	return e2eSocketPattern.MatchString(name)
+}
+
+func manualRunID(sockName string) string {
+	return strings.TrimPrefix(sockName, tmuxSocketPrefix)
+}
 
 // socketInfo describes a validated jtv-* tmux socket owned by the current user.
 type socketInfo struct {
@@ -89,6 +107,7 @@ func (execTmuxRunner) HasSession(ctx context.Context, sockPath string) bool {
 
 func (execTmuxRunner) Attach(ctx context.Context, sockPath string) error {
 	cmd := exec.CommandContext(ctx, "tmux", attachArgs(sockPath)...)
+	configureAttachCancel(cmd)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -161,42 +180,104 @@ func (env watchEnv) discoverSockets() ([]socketInfo, error) {
 	return sockets, nil
 }
 
-// findLiveSocket returns the newest owned jtv-* socket with a live jt session.
-func (env watchEnv) findLiveSocket(ctx context.Context) (socketInfo, bool, error) {
+// findLiveSocket returns the newest owned live jtv-* socket, always preferring
+// E2E runner sockets over manual ones. When allowAll is false and no E2E socket
+// is live, any live manual sockets encountered are returned in ignoredManual so
+// the caller can report them. Dead sockets (no live jt session) are skipped.
+func (env watchEnv) findLiveSocket(ctx context.Context, allowAll bool) (socketInfo, bool, []socketInfo, error) {
 	sockets, err := env.discoverSockets()
 	if err != nil {
-		return socketInfo{}, false, err
+		return socketInfo{}, false, nil, err
 	}
+	var fallback socketInfo
+	hasFallback := false
+	var ignoredManual []socketInfo
 	for _, sock := range sockets {
 		if ctx.Err() != nil {
-			return socketInfo{}, false, ctx.Err()
+			return socketInfo{}, false, nil, ctx.Err()
 		}
-		if env.runner.HasSession(ctx, sock.Path) {
-			return sock, true, nil
+		if !env.runner.HasSession(ctx, sock.Path) {
+			continue
+		}
+		if isE2ESocket(sock.Name) {
+			return sock, true, nil, nil
+		}
+		if allowAll {
+			if !hasFallback {
+				fallback = sock
+				hasFallback = true
+			}
+		} else {
+			ignoredManual = append(ignoredManual, sock)
 		}
 	}
-	return socketInfo{}, false, nil
+	if hasFallback {
+		return fallback, true, nil, nil
+	}
+	return socketInfo{}, false, ignoredManual, nil
 }
 
-func (env watchEnv) waitForLiveSocket(ctx context.Context, timeout, poll time.Duration) (socketInfo, bool, error) {
+func formatIgnoredHint(ignored []socketInfo) string {
+	names := make([]string, len(ignored))
+	for i, s := range ignored {
+		names[i] = s.Name
+	}
+	if len(ignored) == 1 {
+		run := manualRunID(ignored[0].Name)
+		return fmt.Sprintf("ignoring manual session %s (attach with: jt attach %s; or pass --all)", names[0], run)
+	}
+	return fmt.Sprintf("ignoring manual sessions %s (attach with: jt attach RUN; or pass --all)", strings.Join(names, ", "))
+}
+
+func (env watchEnv) logIgnoredOnce(ignored []socketInfo, last *string) {
+	if len(ignored) == 0 {
+		*last = ""
+		return
+	}
+	msg := formatIgnoredHint(ignored)
+	if msg != *last {
+		*last = msg
+		env.logf("jt: %s\n", msg)
+	}
+}
+
+func (env watchEnv) waitForLiveSocket(ctx context.Context, timeout, poll time.Duration, allowAll bool) (socketInfo, bool, []socketInfo, error) {
 	deadline := env.now().Add(timeout)
+	var lastIgnored string
 	for {
-		sock, ok, err := env.findLiveSocket(ctx)
+		sock, ok, ignored, err := env.findLiveSocket(ctx, allowAll)
 		if err != nil || ok {
-			return sock, ok, err
+			return sock, ok, nil, err
 		}
+		env.logIgnoredOnce(ignored, &lastIgnored)
 		remaining := deadline.Sub(env.now())
 		if remaining <= 0 {
-			return socketInfo{}, false, nil
+			return socketInfo{}, false, ignored, nil
 		}
 		wait := poll
 		if wait <= 0 || wait > remaining {
 			wait = remaining
 		}
 		if err := env.sleep(ctx, wait); err != nil {
-			return socketInfo{}, false, err
+			return socketInfo{}, false, ignored, err
 		}
 	}
+}
+
+func (env watchEnv) noActiveRunError(wait time.Duration, ignored []socketInfo) error {
+	scope := "no live E2E jtv-* tmux socket"
+	if wait <= 0 {
+		msg := fmt.Sprintf("no active E2E run found (%s in %s)", scope, env.sockDir)
+		if len(ignored) > 0 {
+			msg += "; " + formatIgnoredHint(ignored)
+		}
+		return errors.New(msg)
+	}
+	msg := fmt.Sprintf("no active E2E run found within %s (%s in %s)", wait, scope, env.sockDir)
+	if len(ignored) > 0 {
+		msg += "; " + formatIgnoredHint(ignored)
+	}
+	return errors.New(msg)
 }
 
 func (env watchEnv) attachToSocket(ctx context.Context, sockName string) error {
@@ -218,6 +299,7 @@ type watchOptions struct {
 	wait time.Duration
 	poll time.Duration
 	gap  time.Duration
+	all  bool
 }
 
 func (env watchEnv) watch(ctx context.Context, opts watchOptions) error {
@@ -228,7 +310,7 @@ func (env watchEnv) watch(ctx context.Context, opts watchOptions) error {
 		opts.gap = defaultWatchGap
 	}
 
-	sock, ok, err := env.findLiveSocket(ctx)
+	sock, ok, ignored, err := env.findLiveSocket(ctx, opts.all)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			return nil
@@ -237,10 +319,10 @@ func (env watchEnv) watch(ctx context.Context, opts watchOptions) error {
 	}
 	if !ok {
 		if opts.wait <= 0 {
-			return fmt.Errorf("no active E2E run found (no live %s* tmux socket in %s)", tmuxSocketPrefix, env.sockDir)
+			return env.noActiveRunError(0, ignored)
 		}
 		env.logf("jt: waiting up to %s for an active E2E run in %s...\n", opts.wait, env.sockDir)
-		sock, ok, err = env.waitForLiveSocket(ctx, opts.wait, opts.poll)
+		sock, ok, ignored, err = env.waitForLiveSocket(ctx, opts.wait, opts.poll, opts.all)
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
 				return nil
@@ -248,14 +330,53 @@ func (env watchEnv) watch(ctx context.Context, opts watchOptions) error {
 			return err
 		}
 		if !ok {
-			return fmt.Errorf("no active E2E run found within %s (no live %s* tmux socket in %s)", opts.wait, tmuxSocketPrefix, env.sockDir)
+			return env.noActiveRunError(opts.wait, ignored)
 		}
 	}
 
 	for {
 		env.logf("jt: watching %s (read-only; Ctrl+b d detaches, Ctrl+C stops while waiting)\n", sock.Name)
-		attachErr := env.runner.Attach(ctx, sock.Path)
-		if ctx.Err() != nil || errors.Is(attachErr, context.Canceled) {
+		attachCtx, cancelAttach := context.WithCancel(ctx)
+		pollCtx, cancelPoll := context.WithCancel(ctx)
+		switchCh := make(chan socketInfo, 1)
+		var wg sync.WaitGroup
+		if opts.all && !isE2ESocket(sock.Name) {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for {
+					if err := env.sleep(pollCtx, opts.poll); err != nil {
+						return
+					}
+					next, found, _, err := env.findLiveSocket(pollCtx, false)
+					if err != nil {
+						return
+					}
+					if found {
+						switchCh <- next
+						cancelAttach()
+						return
+					}
+				}
+			}()
+		}
+
+		attachErr := env.runner.Attach(attachCtx, sock.Path)
+		cancelPoll()
+		wg.Wait()
+		cancelAttach()
+
+		if ctx.Err() != nil {
+			return nil
+		}
+		select {
+		case next := <-switchCh:
+			env.logf("jt: switching from %s to E2E session %s\n", sock.Name, next.Name)
+			sock = next
+			continue
+		default:
+		}
+		if errors.Is(attachErr, context.Canceled) {
 			return nil
 		}
 		// If the session is still live after Attach returns: a nil error means
@@ -269,7 +390,7 @@ func (env watchEnv) watch(ctx context.Context, opts watchOptions) error {
 			return nil
 		}
 		env.logf("jt: %s ended; waiting up to %s for next scenario...\n", sock.Name, opts.gap)
-		next, found, err := env.waitForLiveSocket(ctx, opts.gap, opts.poll)
+		next, found, _, err := env.waitForLiveSocket(ctx, opts.gap, opts.poll, opts.all)
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
 				return nil
