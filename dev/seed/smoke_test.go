@@ -30,13 +30,13 @@ func TestSelectSmokeFixturesExactSelection(t *testing.T) {
 	for _, f := range sel.folders {
 		gotFolders = append(gotFolders, folderPath(f))
 	}
-	wantFolders := []string{"DevTeam", "DevTeam/Frontend", "QA"}
+	wantFolders := []string{"DevTeam", "DevTeam/Frontend", "QA", "Dynamic"}
 	if !slices.Equal(gotFolders, wantFolders) {
 		t.Fatalf("smoke folders = %v, want %v", gotFolders, wantFolders)
 	}
 
-	if len(sel.jobs) != 4 {
-		t.Fatalf("smoke jobs count = %d, want 4", len(sel.jobs))
+	if len(sel.jobs) != 6 {
+		t.Fatalf("smoke jobs count = %d, want 6", len(sel.jobs))
 	}
 
 	mobile := sel.jobs[0]
@@ -69,6 +69,22 @@ func TestSelectSmokeFixturesExactSelection(t *testing.T) {
 	}
 	if len(health.def.builds) != 0 {
 		t.Fatalf("quick-health-check smoke builds = %d, want 0", len(health.def.builds))
+	}
+
+	allParam := sel.jobs[4]
+	if got := jobPath(allParam.def); got != smokeAllParamTypesPath {
+		t.Fatalf("fifth smoke job = %q, want %s", got, smokeAllParamTypesPath)
+	}
+	if len(allParam.def.builds) != 0 {
+		t.Fatalf("all-param-types smoke builds = %d, want 0", len(allParam.def.builds))
+	}
+
+	dynRef := sel.jobs[5]
+	if got := jobPath(dynRef.def); got != smokeDynamicRefSummaryPath {
+		t.Fatalf("sixth smoke job = %q, want %s", got, smokeDynamicRefSummaryPath)
+	}
+	if len(dynRef.def.builds) != 0 {
+		t.Fatalf("dynamic-reference-summary smoke builds = %d, want 0", len(dynRef.def.builds))
 	}
 }
 
@@ -152,8 +168,8 @@ func TestSelectSmokeFixturesIgnoresUnrelatedMobileApp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("selectSmokeFixtures failed with unrelated mobile-app jobs: %v", err)
 	}
-	if len(sel.jobs) != 4 {
-		t.Fatalf("selected %d jobs, want 4", len(sel.jobs))
+	if len(sel.jobs) != 6 {
+		t.Fatalf("selected %d jobs, want 6", len(sel.jobs))
 	}
 	if got := jobPath(sel.jobs[0].def); got != smokeMobileAppPath {
 		t.Fatalf("selected %q, want %s", got, smokeMobileAppPath)
@@ -297,6 +313,7 @@ func TestSeedSmokeFoldersOnlyCreatesRequiredFolders(t *testing.T) {
 		"/job/DevTeam",
 		"/job/DevTeam/job/Frontend",
 		"/job/QA",
+		"/job/Dynamic",
 	}
 	if !slices.Equal(created, want) {
 		t.Fatalf("created folders = %v, want %v", created, want)
@@ -794,7 +811,7 @@ func TestPrepareSmokeFixturesColdAndIdempotentRepeat(t *testing.T) {
 	if fake.triggers["/job/QA/job/smoke-tests"] != 0 {
 		t.Fatalf("cold smoke-tests triggers = %d, want 0", fake.triggers["/job/QA/job/smoke-tests"])
 	}
-	wantFolders := []string{"/job/DevTeam", "/job/DevTeam/job/Frontend", "/job/QA"}
+	wantFolders := []string{"/job/DevTeam", "/job/DevTeam/job/Frontend", "/job/QA", "/job/Dynamic"}
 	if !slices.Equal(fake.createdFolders, wantFolders) {
 		t.Fatalf("created folders = %v, want %v", fake.createdFolders, wantFolders)
 	}
@@ -803,6 +820,8 @@ func TestPrepareSmokeFixturesColdAndIdempotentRepeat(t *testing.T) {
 		"/job/QA/job/smoke-tests",
 		"/job/DevTeam/job/Frontend/job/webapp-build",
 		"/job/quick-health-check",
+		"/job/QA/job/all-param-types",
+		"/job/Dynamic/job/dynamic-reference-summary",
 	}
 	if !slices.Equal(fake.createdJobs, wantJobs) {
 		t.Fatalf("created jobs = %v, want %v", fake.createdJobs, wantJobs)
@@ -841,6 +860,7 @@ func TestPrepareSmokeFixturesDoesNotDuplicateInFlightBuild(t *testing.T) {
 	fake.folders["/job/DevTeam"] = true
 	fake.folders["/job/DevTeam/job/Frontend"] = true
 	fake.folders["/job/QA"] = true
+	fake.folders["/job/Dynamic"] = true
 	fake.jobs[smokeMobileAppCanonicalURL] = &fakeJob{
 		buildable: true,
 		inQueue:   true,
@@ -939,6 +959,7 @@ func TestPrepareSmokeFixturesFailureReporting(t *testing.T) {
 		fake.folders["/job/DevTeam"] = true
 		fake.folders["/job/DevTeam/job/Frontend"] = true
 		fake.folders["/job/QA"] = true
+		fake.folders["/job/Dynamic"] = true
 		fake.folders["/job/frontend"] = true
 		fake.jobs[smokeMobileAppCanonicalURL] = &fakeJob{
 			buildable: true,
@@ -974,6 +995,7 @@ func TestPrepareSmokeFixturesFailureReporting(t *testing.T) {
 		fake.folders["/job/DevTeam"] = true
 		fake.folders["/job/DevTeam/job/Frontend"] = true
 		fake.folders["/job/QA"] = true
+		fake.folders["/job/Dynamic"] = true
 		fake.folders["/job/Other"] = true
 		fake.jobs[smokeMobileAppCanonicalURL] = &fakeJob{
 			buildable: true,
@@ -1093,6 +1115,7 @@ func TestPrepareSmokeFixturesFailureReporting(t *testing.T) {
 		fake.folders["/job/DevTeam"] = true
 		fake.folders["/job/DevTeam/job/Frontend"] = true
 		fake.folders["/job/QA"] = true
+		fake.folders["/job/Dynamic"] = true
 		fake.jobs[smokeMobileAppCanonicalURL] = &fakeJob{
 			buildable: true,
 			builds: []*fakeBuild{{
@@ -1123,6 +1146,7 @@ func TestPrepareSmokeFixturesFailureReporting(t *testing.T) {
 		fake.folders["/job/DevTeam"] = true
 		fake.folders["/job/DevTeam/job/Frontend"] = true
 		fake.folders["/job/QA"] = true
+		fake.folders["/job/Dynamic"] = true
 		fake.jobs[smokeMobileAppCanonicalURL] = &fakeJob{
 			buildable: true,
 			builds: []*fakeBuild{{
@@ -1154,6 +1178,7 @@ func TestPrepareSmokeFixturesFailureReporting(t *testing.T) {
 		fake.folders["/job/DevTeam"] = true
 		fake.folders["/job/DevTeam/job/Frontend"] = true
 		fake.folders["/job/QA"] = true
+		fake.folders["/job/Dynamic"] = true
 		fake.jobs[smokeMobileAppCanonicalURL] = &fakeJob{
 			buildable: true,
 			builds: []*fakeBuild{{
@@ -1208,6 +1233,7 @@ func seedReadySmokeState(fake *fakeSmokeJenkins) {
 	fake.folders["/job/DevTeam"] = true
 	fake.folders["/job/DevTeam/job/Frontend"] = true
 	fake.folders["/job/QA"] = true
+	fake.folders["/job/Dynamic"] = true
 	fake.jobs[smokeMobileAppCanonicalURL] = &fakeJob{
 		buildable: true,
 		builds: []*fakeBuild{{
@@ -1242,6 +1268,8 @@ func seedReadySmokeState(fake *fakeSmokeJenkins) {
 		},
 	}
 	fake.jobs["/job/quick-health-check"] = &fakeJob{buildable: true}
+	fake.jobs["/job/QA/job/all-param-types"] = &fakeJob{buildable: true}
+	fake.jobs["/job/Dynamic/job/dynamic-reference-summary"] = &fakeJob{buildable: true}
 }
 
 func TestPrepareSmokeFixturesTransientVerificationErrorsRetryWithoutTrigger(t *testing.T) {
@@ -1329,6 +1357,7 @@ func TestPrepareSmokeFixturesPostTriggerWindow(t *testing.T) {
 		fake.folders["/job/DevTeam"] = true
 		fake.folders["/job/DevTeam/job/Frontend"] = true
 		fake.folders["/job/QA"] = true
+		fake.folders["/job/Dynamic"] = true
 		fake.jobs[smokeMobileAppCanonicalURL] = &fakeJob{
 			buildable: true,
 			builds: []*fakeBuild{{
@@ -1398,6 +1427,7 @@ func TestPrepareSmokeFixturesPostTriggerWindow(t *testing.T) {
 		fake.folders["/job/DevTeam"] = true
 		fake.folders["/job/DevTeam/job/Frontend"] = true
 		fake.folders["/job/QA"] = true
+		fake.folders["/job/Dynamic"] = true
 		fake.jobs[smokeMobileAppCanonicalURL] = &fakeJob{
 			buildable: true,
 			builds: []*fakeBuild{{
@@ -1437,6 +1467,7 @@ func TestPrepareSmokeFixturesPostTriggerWindow(t *testing.T) {
 		fake.folders["/job/DevTeam"] = true
 		fake.folders["/job/DevTeam/job/Frontend"] = true
 		fake.folders["/job/QA"] = true
+		fake.folders["/job/Dynamic"] = true
 		fake.jobs[smokeMobileAppCanonicalURL] = &fakeJob{
 			buildable: true,
 			builds: []*fakeBuild{{
