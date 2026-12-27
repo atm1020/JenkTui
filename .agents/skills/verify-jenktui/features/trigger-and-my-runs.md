@@ -118,7 +118,7 @@ job, immediate `d` delete and reload persistence; currently **skipped** via
 `src/ui/router/router.go:58` — post-restart `doctor` reports
 `router bug: evicting view that is still in backStack evicted=myruns`),
 `my-runs-actors-second-process` (`core.ActorAgent` second-process trigger via
-`dev/agenttrigger`, live reload without user refresh, and `56x24` narrow-width
+`dev/agenttrigger`, live reload without user refresh, and `80x24` narrow-width
 truncation keeping `agent` visible), `store-upgrade-v1` (synthetic v1→v3 upgrade
 retaining rows and favorites), and `store-refuse-beta-v2` (synthetic beta v2
 refusal leaving `runs.db` unchanged).

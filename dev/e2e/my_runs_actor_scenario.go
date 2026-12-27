@@ -91,8 +91,8 @@ func runMyRunsActorsSecondProcess(ctx context.Context, sc *ScenarioContext) erro
 		return err
 	}
 
-	// Narrow terminal width: job name truncates first while the agent badge stays visible.
-	if err := sc.ResizePane(ctx, 56, 24); err != nil {
+	// Narrowest supported terminal size (80x24): job name truncates first while the agent badge stays visible.
+	if err := sc.ResizePane(ctx, minTerminalWidth, minTerminalHeight); err != nil {
 		return err
 	}
 	narrowAgentRe := regexp.MustCompile(`…\s+agent\b`)
