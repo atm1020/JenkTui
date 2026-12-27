@@ -38,4 +38,5 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 
 - [Trigger a build](./trigger.md) covers plain trigger, parameterized trigger, `trigger --wait` (pass/fail/abort/timeout), no-database mode (`--no-db`, `JENKTUI_NO_DB`, `no_db`), missing-job lookup error, usage error, `runs.db` `trigger_intents`/`completion_outbox`, and Jenkins build state.
 - [Abort a build](./abort.md) covers aborting a running build (exit `0`, Jenkins `ABORTED`), already-finished build (exit `6`), unknown build (exit `7`), and usage error (exit `2`).
+- [Find failures in logs](./log.md) covers log search with context, failed-stage naming and log fetch, named stage fetch, outside-stage fetch, and failing-build error paths.
 - [Version and help](./version-and-help.md) covers `version`/`--version`/`-v`, `help`/`--help`/`-h`, and unknown/missing subcommand errors.

@@ -176,6 +176,59 @@ curl -fsS -b "${STATE_DIR}/cookies.txt" -u "${JENKINS_USER}:${JENKINS_TOKEN}" \
   "${JENKINS_URL}/job/QA/createItem?name=abort-sleep" >/dev/null
 rm -f "${STATE_DIR}/cookies.txt"
 
+echo "verify-cli: creating private failing pipeline job QA/cli-failing-build"
+fail_job_xml="$(cat <<'XML'
+<?xml version='1.1' encoding='UTF-8'?>
+<flow-definition plugin="workflow-job">
+  <description>Private failing pipeline for jenktui-cli log verification</description>
+  <keepDependencies>false</keepDependencies>
+  <properties/>
+  <definition class="org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition" plugin="workflow-cps">
+    <script>pipeline {
+    agent any
+    stages {
+        stage('Prepare') {
+            steps {
+                echo 'prepare ok'
+            }
+        }
+        stage('Test') {
+            steps {
+                echo 'Running test suite...'
+                echo 'FAILURE: TestUserAuth - expected 200, got 503'
+                echo 'FAILURE: TestPaymentFlow - timeout after 30s'
+                sh 'exit 1'
+            }
+        }
+        stage('Deploy') {
+            steps {
+                echo 'This stage should not run.'
+            }
+        }
+    }
+}</script>
+    <sandbox>true</sandbox>
+  </definition>
+  <triggers/>
+  <disabled>false</disabled>
+</flow-definition>
+XML
+)"
+crumb_jar="${STATE_DIR}/jenkins-cookies.txt"
+crumb_json="$(curl -fsS -c "$crumb_jar" -u "${JENKINS_USER}:${JENKINS_TOKEN}" "${JENKINS_URL}/crumbIssuer/api/json" || true)"
+crumb_field="$(printf '%s' "$crumb_json" | jq -r '.crumbRequestField // empty')"
+crumb_value="$(printf '%s' "$crumb_json" | jq -r '.crumb // empty')"
+crumb_args=()
+if [ -n "$crumb_field" ] && [ -n "$crumb_value" ]; then
+  crumb_args=(-b "$crumb_jar" -H "${crumb_field}: ${crumb_value}")
+fi
+curl -fsS -u "${JENKINS_USER}:${JENKINS_TOKEN}" \
+  "${crumb_args[@]}" \
+  -H "Content-Type: application/xml" \
+  --data-binary "$fail_job_xml" \
+  "${JENKINS_URL}/job/QA/createItem?name=cli-failing-build" >/dev/null
+rm -f "$crumb_jar"
+
 run_cli_capture() {
   local label="$1"
   local expected_exit="$2"
@@ -516,6 +569,66 @@ wait_for_jenkins_build "nodb-config" "/job/QA/job/smoke-tests" "$nodb_cfg_queue"
 } >"${EVID_DIR}/nodb-check.txt"
 rm -rf "$NODB_HOME"
 
+wait_for_build_result() {
+  local label="$1"
+  local job_path="$2"
+  local build_num="$3"
+  local expected_result="$4"
+  local out_file="$5"
+  local deadline=$((SECONDS + BUILD_TIMEOUT))
+
+  while true; do
+    if "$JT_BIN" jenkins "$RUN_ID" "${job_path}/${build_num}/api/json?tree=number,building,result" \
+      >"$out_file" 2>/dev/null; then
+      if jq -e --arg r "$expected_result" '.building == false and .result == $r' "$out_file" >/dev/null; then
+        echo "verify-cli: ok   [jenkins:$label] build #${build_num} finished with ${expected_result}"
+        return 0
+      fi
+    fi
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "verify-cli: FAIL [jenkins:$label] timed out waiting for build #${build_num} result=${expected_result}" >&2
+      cat "$out_file" >&2 || true
+      exit 1
+    fi
+    sleep 2
+  done
+}
+
+echo "verify-cli: triggering and verifying failing build log commands"
+fail_baseline="$("$JT_BIN" jenkins "$RUN_ID" '/job/QA/job/cli-failing-build/api/json?tree=nextBuildNumber' | jq -r '.nextBuildNumber')"
+run_cli_capture "trigger-failing" 0 trigger QA/cli-failing-build
+assert_jq "trigger-failing" "${EVID_DIR}/trigger-failing.json" \
+  '.ok == true and .status == "triggered" and .server_id == "local" and .actor == "agent" and (.queue_id > 0) and (.intent_id | length > 0)'
+fail_queue="$(jq -r '.queue_id' "${EVID_DIR}/trigger-failing.json")"
+fail_intent="$(jq -r '.intent_id' "${EVID_DIR}/trigger-failing.json")"
+wait_for_jenkins_build "failing" "/job/QA/job/cli-failing-build" "$fail_queue" "$fail_baseline" "${EVID_DIR}/jenkins-failing.json"
+fail_build="$(jq -r ".builds[] | select(.queueId == ${fail_queue}) | .number" "${EVID_DIR}/jenkins-failing.json")"
+wait_for_build_result "failing" "/job/QA/job/cli-failing-build" "$fail_build" "FAILURE" "${EVID_DIR}/jenkins-failing-result.json"
+wait_for_build_result "plain" "/job/QA/job/smoke-tests" "$plain_build" "SUCCESS" "${EVID_DIR}/jenkins-plain-result.json"
+
+run_cli_capture "log-usage-error" 2 log QA/cli-failing-build "$fail_build"
+assert_jq "log-usage-error" "${EVID_DIR}/log-usage-error.json" '.ok == false and .status == "usage_error" and .error.code == "usage_error"'
+
+run_cli_capture "log-search" 0 log --search "FAILURE:" -C 1 QA/cli-failing-build "$fail_build"
+assert_jq "log-search" "${EVID_DIR}/log-search.json" \
+  '.ok == true and .mode == "search" and .match_count >= 2 and (.matches[0].stage_name == "Test") and ((.matches[0].before | length) == 1) and ((.matches[0].after | length) == 1)'
+
+run_cli_capture "log-failed-stage" 0 log --failed-stage QA/cli-failing-build "$fail_build"
+assert_jq "log-failed-stage" "${EVID_DIR}/log-failed-stage.json" \
+  '.ok == true and .mode == "failed_stage" and .stage.name == "Test" and (.failed_stages | length >= 1) and (.lines | any(.text | contains("FAILURE: TestUserAuth"))) and (.lines | all(.text | contains("prepare ok") | not))'
+
+run_cli_capture "log-stage" 0 log --stage Prepare QA/cli-failing-build "$fail_build"
+assert_jq "log-stage" "${EVID_DIR}/log-stage.json" \
+  '.ok == true and .mode == "stage" and .stage.name == "Prepare" and (.lines | any(.text | contains("prepare ok")))'
+
+run_cli_capture "log-outside" 0 log --outside QA/cli-failing-build "$fail_build"
+assert_jq "log-outside" "${EVID_DIR}/log-outside.json" \
+  '.ok == true and .mode == "outside" and .outside_lines > 0 and (.regions | any(.region == "pre_stage")) and (.regions | any(.region == "post_stage" and (.lines | any(.text | contains("Finished: FAILURE")))))'
+
+run_cli_capture "log-no-failed-stage" 1 log --failed-stage QA/smoke-tests "$plain_build"
+assert_jq "log-no-failed-stage" "${EVID_DIR}/log-no-failed-stage.json" \
+  '.ok == false and .status == "error" and .error.code == "no_failed_stage"'
+
 {
   echo "run_id=${RUN_ID}"
   echo "commit=$(head -n 1 "${EVID_DIR}/commit.txt")"
@@ -527,6 +640,7 @@ rm -rf "$NODB_HOME"
   echo "wait_pass_job=QA/smoke-tests baseline=${wait_pass_baseline} queue_id=${wait_pass_queue} build=${wait_pass_build} result=SUCCESS intent_id=${wait_pass_intent}"
   echo "wait_fail_job=DevTeam/Backend/flaky-tests baseline=${wait_fail_baseline} queue_id=${wait_fail_queue} build=${wait_fail_build} result=FAILURE intent_id=${wait_fail_intent}"
   echo "nodb_queues=flag:${nodb_flag_queue},env:${nodb_env_queue},config:${nodb_cfg_queue}"
+  echo "failing_job=QA/cli-failing-build baseline=${fail_baseline} queue_id=${fail_queue} build=${fail_build} intent_id=${fail_intent}"
   echo "completion_outbox_rows=0"
   echo "status=PASS"
 } >"${EVID_DIR}/summary.txt"
@@ -534,7 +648,7 @@ rm -rf "$NODB_HOME"
 cleanup
 
 # Confirm retained evidence survives cleanup and never contains credentials.
-for req in commit.txt build.txt transcript.log runs.db version.json usage-error.json missing-job.json trigger-plain.json trigger-params.json trigger-wait-pass.json trigger-wait-fail.json abort-usage-error.json trigger-abort-target.json abort-running.json abort-finished.json abort-unknown.json db-trigger-intents.txt db-completion-outbox.txt jenkins-plain.json jenkins-params.json jenkins-wait-pass.json jenkins-wait-fail.json jenkins-abort-running.json jenkins-abort-stopped.json trigger-nodb-flag.json trigger-nodb-env.json trigger-nodb-config.json jenkins-nodb.json nodb-check.txt summary.txt; do
+for req in commit.txt build.txt transcript.log runs.db version.json usage-error.json missing-job.json trigger-plain.json trigger-params.json trigger-wait-pass.json trigger-wait-fail.json abort-usage-error.json trigger-abort-target.json abort-running.json abort-finished.json abort-unknown.json db-trigger-intents.txt db-completion-outbox.txt jenkins-plain.json jenkins-params.json jenkins-wait-pass.json jenkins-wait-fail.json jenkins-abort-running.json jenkins-abort-stopped.json trigger-nodb-flag.json trigger-nodb-env.json trigger-nodb-config.json jenkins-nodb.json nodb-check.txt trigger-failing.json jenkins-failing.json jenkins-failing-result.json jenkins-plain-result.json log-usage-error.json log-search.json log-failed-stage.json log-stage.json log-outside.json log-no-failed-stage.json summary.txt; do
   if [ ! -s "${EVID_DIR}/${req}" ]; then
     echo "verify-cli: FAIL missing or empty retained evidence file: ${EVID_DIR}/${req}" >&2
     exit 1
