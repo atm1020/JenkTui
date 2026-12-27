@@ -32,6 +32,17 @@ jobs:
     with:
       ref: ${{ inputs.tag_name }}
 
+  e2e-regression:
+    # Advisory until the agreed promotion decision: do not add this job to
+    # build-artifacts.needs yet. Runs with read-only permissions even inside
+    # the release workflow.
+    uses: ./.github/workflows/e2e-regression.yml
+    with:
+      ref: ${{ inputs.tag_name }}
+      suite: full
+    permissions:
+      contents: read
+
   build-artifacts:
     name: build artifacts (${{ matrix.goos }}/${{ matrix.goarch }})
     needs: [lint, tests]
