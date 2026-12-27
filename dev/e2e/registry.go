@@ -44,11 +44,11 @@ var scenarioIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,47}$`)
 // To add a new scenario in a follow-up ticket, register it in registerDefaultScenarios
 // with a stable ID, suite name, seed profile, description, and Run function.
 type Scenario struct {
-	ID          string
-	RecipeID    string   // Optional primary recipe label for failure bundles.
-	Routes      []string // Exact feature/entry IDs proved by this scenario.
-	Suite       string   // smoke also runs in full; full is regression-only.
-	SeedProfile SeedProfile
+	ID            string
+	RecipeID      string   // Optional primary recipe label for failure bundles.
+	Routes        []string // Exact feature/entry IDs proved by this scenario.
+	Suite         string   // smoke also runs in full; full is regression-only.
+	SeedProfile   SeedProfile
 	Description   string
 	Exception     *ScenarioException
 	SkippedChecks []SkippedCheck
