@@ -592,33 +592,43 @@ func runLogLiveFollowMyRuns(ctx context.Context, sc *ScenarioContext) error {
 	if !withinLineTolerance(finalDisplayedTotal, finalJenkinsLines, 2) {
 		return fmt.Errorf("final log total %d does not match Jenkins consoleText line count %d (±2)", finalDisplayedTotal, finalJenkinsLines)
 	}
-	// Skipped until ATM-76 is fixed: nondeterministic product race where the
-	// final drained chunk is appended with follow=false
-	// (src/ui/components/build/log_pane.go ~1130/1166-1194). Keep the check code
-	// in place and remove the SkippedChecks declaration in the same change as
-	// the fix.
-	if sc.SkipCheck(logLiveTailTrackCheckID) {
-		return sess.Note(fmt.Sprintf("live-follow partial (check %s skipped for ATM-76): initial=%d paused=%d/%d->%d/%d resumed=%d/%d finalTotal=%d (jenkins=%d) marker=%q",
-			logLiveTailTrackCheckID, initialTotal, pausedLine, pausedTotal, pausedLineAfterGrowth, grewWhilePausedTotal,
-			resumedLine, resumedTotal, finalDisplayedTotal, finalJenkinsLines, finalMarker))
+	partialNote := fmt.Sprintf("live-follow partial (check %s skipped for ATM-76): initial=%d paused=%d/%d->%d/%d resumed=%d/%d finalTotal=%d (jenkins=%d) marker=%q",
+		logLiveTailTrackCheckID, initialTotal, pausedLine, pausedTotal, pausedLineAfterGrowth, grewWhilePausedTotal,
+		resumedLine, resumedTotal, finalDisplayedTotal, finalJenkinsLines, finalMarker)
+	verifiedNote := fmt.Sprintf("live-follow verified: initial=%d paused=%d/%d->%d/%d resumed=%d/%d final=%d/%d (jenkins=%d) marker=%q",
+		initialTotal, pausedLine, pausedTotal, pausedLineAfterGrowth, grewWhilePausedTotal,
+		resumedLine, resumedTotal, finalDisplayedTotal, finalDisplayedTotal, finalJenkinsLines, finalMarker)
+	return verifyLiveLogFinalTail(waitCtx, sc, sess, logPane, finalDisplayedTotal, finalMarker, partialNote, verifiedNote)
+}
+
+func verifyLiveLogFinalTail(ctx context.Context, sc *ScenarioContext, sess DriverSession, logPane driver.RegionSpec, finalDisplayedTotal int, finalMarker, partialNote, verifiedNote string) error {
+	// Only the Line: <final> tail-tracking assertion is skipped until ATM-76
+	// is fixed: nondeterministic product race where the final drained chunk is
+	// appended with follow=false (src/ui/components/build/log_pane.go
+	// ~1130/1166-1194). Keep the check code in place and remove the
+	// SkippedChecks declaration in the same change as the fix.
+	tailSkipped := sc.SkipCheck(logLiveTailTrackCheckID)
+	if !tailSkipped {
+		finalLineRe := regexp.MustCompile(fmt.Sprintf(`Line:\s*%d\b`, finalDisplayedTotal))
+		if _, err := sess.WaitAssert(ctx, driver.CheckSpec{
+			Region:  driver.PaneRegion("[3] log"),
+			Clauses: []driver.Clause{driver.PresentRegex(finalLineRe)},
+		}, driver.DefaultWaitTimeout); err != nil {
+			return atScenarioCheck(logLiveTailTrackCheckID, err)
+		}
 	}
-	finalLineRe := regexp.MustCompile(fmt.Sprintf(`Line:\s*%d\b`, finalDisplayedTotal))
-	if _, err := sess.WaitAssert(waitCtx, driver.CheckSpec{
-		Region:  driver.PaneRegion("[3] log"),
-		Clauses: []driver.Clause{driver.PresentRegex(finalLineRe)},
-	}, driver.DefaultWaitTimeout); err != nil {
-		return atScenarioCheck(logLiveTailTrackCheckID, err)
-	}
-	if err := mustWait(waitCtx, sess, "verifying final Jenkins completion marker on screen without G",
+	if err := mustWait(ctx, sess, "verifying final Jenkins completion marker on screen without G",
 		logPane,
 		driver.Present(finalMarker),
 	); err != nil {
 		return err
 	}
-	if err := sess.Note(fmt.Sprintf("live-follow verified: initial=%d paused=%d/%d->%d/%d resumed=%d/%d final=%d/%d (jenkins=%d) marker=%q",
-		initialTotal, pausedLine, pausedTotal, pausedLineAfterGrowth, grewWhilePausedTotal,
-		resumedLine, resumedTotal, finalDisplayedTotal, finalDisplayedTotal, finalJenkinsLines, finalMarker)); err != nil {
+	note := verifiedNote
+	if tailSkipped {
+		note = partialNote
+	}
+	if err := sess.Note(note); err != nil {
 		return err
 	}
-	return snap(waitCtx, sess, "log-live-03-drained")
+	return snap(ctx, sess, "log-live-03-drained")
 }

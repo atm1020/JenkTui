@@ -256,17 +256,17 @@ Steps:
   tail), badge clearing, and positive final Jenkins content (`Finished: SUCCESS`
   at the tail without pressing `G`, and total vs `consoleText`) when the build
   finishes (`log-viewer/live-follow`). The final tail-tracking assertion
-  (`log-live-tail-track`: `Line: <final>` and `Finished: SUCCESS` without
-  pressing `G`) and its `log-viewer/live-follow` route are **skipped until
-  `ATM-76` is fixed** (nondeterministic product race: the final drained chunk
-  is appended with `follow=false` when `!msg.MoreData && !buildActive` in
-  `src/ui/components/build/log_pane.go`, failing locally and passing on hosted
-  CI; expires `2027-01-31` UTC). Remove the skip in the same change as the fix.
-  All other assertions in `log-live-follow-and-my-runs` (pause freeze, `F`
-  resume, badge clearing, line totals, and Jenkins `consoleText` content) remain
-  mandatory. Snaps:
-  `log-live-01-following`, `log-live-02-paused` (and `log-live-03-drained`
-  when `ATM-76` is fixed).
+  (`log-live-tail-track`: the `Line: <final>` tail-tracking assertion without
+  pressing `G`) is **skipped until `ATM-76` is fixed** (nondeterministic product
+  race: the final drained chunk is appended with `follow=false` when
+  `!msg.MoreData && !buildActive` in `src/ui/components/build/log_pane.go`,
+  failing locally and passing on hosted CI; expires `2027-01-31` UTC). Its
+  `log-viewer/live-follow` route reports `skipped` in coverage while the check
+  is skipped. Remove the skip in the same change as the fix. All other
+  assertions in `log-live-follow-and-my-runs` (pause freeze, `F` resume, badge
+  clearing, line totals, Jenkins `consoleText` content, the `Finished: SUCCESS`
+  on-screen marker wait, and the `log-live-03-drained` snap) remain mandatory.
+  Snaps: `log-live-01-following`, `log-live-02-paused`, `log-live-03-drained`.
 
 Remaining recipe-only gaps: `log-viewer/visual-yank` (pressing `y` writes the
 host clipboard, so automated runs intentionally stop at visual selection exit),
