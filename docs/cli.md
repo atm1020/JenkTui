@@ -80,7 +80,33 @@ Flags (must precede `<job>`):
 | --- | --- |
 | `--server <id>` | Server ID from `server.json` |
 | `--timeout <duration>` | Request timeout (e.g. `15s`, `500ms`; defaults to `jenkins_request_timeout_seconds` or `15s`) |
+| `--no-db` | Run without opening or writing `runs.db` (use `--no-db=false` to force DB on; overrides `JENKTUI_NO_DB` and `config.json` `no_db`) |
 | `--json` | Emit JSON output (enabled by default) |
+
+### `jenktui-cli log [flags] <job> <build>`
+
+Inspects a build's console log without modifying Jenkins or `runs.db`. Exactly
+one mode flag must be supplied; flags must precede `<job> <build>`. `<build>`
+accepts a positive build number (with an optional leading `#`).
+
+| Flag | Description |
+| --- | --- |
+| `--server <id>` | Server ID from `server.json` |
+| `--timeout <duration>` | Request timeout (defaults to `jenkins_request_timeout_seconds` or `15s`) |
+| `--no-db` | Accepted for consistency with other commands; `log` never opens `runs.db` in either mode |
+| `--json` | Emit JSON output (enabled by default) |
+| `--search <pattern>` | Search the full build log (literal substring by default) |
+| `--regex` | Treat `--search` as a Go regular expression |
+| `--ignore-case`, `-i` | Case-insensitive matching for `--search` |
+| `--context <n>`, `-C <n>` | Context lines before and after each match (default `2`, range `0..20`) |
+| `--max-matches <n>` | Maximum matches to return (default `100`, range `1..1000`) |
+| `--failed-stage` | Name the failed stage(s) and return the failed stage's log |
+| `--stage <name-or-id>` | Fetch log lines for a specific stage by ID or name |
+| `--outside` | Fetch log lines outside any pipeline stage (`pre_stage`, `between_stages`, `post_stage`) |
+
+Log fetching prefers Jenkins' node-annotated `/logText/progressiveHtml` endpoint
+(`"source": "progressive_html"`) and falls back to plain `/consoleText` marker
+scanning (`"source": "console_text"`) when HTML annotations are unavailable.
 
 ### `jenktui-cli version`
 

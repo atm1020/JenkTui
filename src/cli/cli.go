@@ -12,18 +12,26 @@ import (
 
 // Runner wires injectable dependencies for testing without global state.
 type Runner struct {
-	LoadSettings   func(opts SettingsOptions) (Settings, error)
-	TriggerJob     func(ctx context.Context, settings Settings, job string, params map[string]string) (core.TriggerOutcome, error)
-	TriggerAndWait func(ctx context.Context, triggerTimeout time.Duration, settings Settings, job string, params map[string]string) (core.TriggerOutcome, core.WaitOutcome, error)
-	AbortBuild     func(ctx context.Context, settings Settings, job, buildID string) (AbortOutcome, error)
+	LoadSettings       func(opts SettingsOptions) (Settings, error)
+	TriggerJob         func(ctx context.Context, settings Settings, job string, params map[string]string) (core.TriggerOutcome, error)
+	TriggerAndWait     func(ctx context.Context, triggerTimeout time.Duration, settings Settings, job string, params map[string]string) (core.TriggerOutcome, core.WaitOutcome, error)
+	AbortBuild         func(ctx context.Context, settings Settings, job, buildID string) (AbortOutcome, error)
+	SearchBuildLog     func(ctx context.Context, settings Settings, job, buildID string, opts core.LogSearchOptions) (core.LogSearchResult, error)
+	GetFailedStageLog  func(ctx context.Context, settings Settings, job, buildID string) (core.StageLogResult, error)
+	GetStageLog        func(ctx context.Context, settings Settings, job, buildID, stage string) (core.StageLogResult, error)
+	GetOutsideStageLog func(ctx context.Context, settings Settings, job, buildID string) (core.OutsideLogResult, error)
 }
 
 func defaultRunner() Runner {
 	return Runner{
-		LoadSettings:   defaultResolveSettings,
-		TriggerJob:     defaultTriggerJob,
-		TriggerAndWait: defaultTriggerAndWait,
-		AbortBuild:     defaultAbortBuild,
+		LoadSettings:       defaultResolveSettings,
+		TriggerJob:         defaultTriggerJob,
+		TriggerAndWait:     defaultTriggerAndWait,
+		AbortBuild:         defaultAbortBuild,
+		SearchBuildLog:     defaultSearchBuildLog,
+		GetFailedStageLog:  defaultGetFailedStageLog,
+		GetStageLog:        defaultGetStageLog,
+		GetOutsideStageLog: defaultGetOutsideStageLog,
 	}
 }
 
@@ -36,7 +44,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 func (r Runner) Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		printUsage(stderr)
-		return writeUsageError(stdout, "missing subcommand (expected: trigger, abort, version, help)")
+		return writeUsageError(stdout, "missing subcommand (expected: trigger, abort, log, version, help)")
 	}
 
 	switch args[0] {
@@ -44,6 +52,8 @@ func (r Runner) Run(ctx context.Context, args []string, stdout, stderr io.Writer
 		return r.runTrigger(ctx, args[1:], stdout, stderr)
 	case "abort":
 		return r.runAbort(ctx, args[1:], stdout, stderr)
+	case "log":
+		return r.runLog(ctx, args[1:], stdout, stderr)
 	case "version", "--version", "-v":
 		if len(args) > 1 {
 			return writeUsageError(stdout, fmt.Sprintf("unexpected argument %q for version command", args[1]))
@@ -59,6 +69,6 @@ func (r Runner) Run(ctx context.Context, args []string, stdout, stderr io.Writer
 		printUsage(stderr)
 		return ExitOK
 	default:
-		return writeUsageError(stdout, fmt.Sprintf("unknown subcommand %q (expected: trigger, abort, version, help)", args[0]))
+		return writeUsageError(stdout, fmt.Sprintf("unknown subcommand %q (expected: trigger, abort, log, version, help)", args[0]))
 	}
 }

@@ -68,12 +68,14 @@ func printUsage(w io.Writer) {
 Usage:
   jenktui-cli trigger [flags] <job>
   jenktui-cli abort [flags] <job> <build>
+  jenktui-cli log [flags] <job> <build>
   jenktui-cli version
   jenktui-cli help
 
 Subcommands:
   trigger    Trigger a Jenkins build labelled as actor "agent"
   abort      Stop a running Jenkins build
+  log        Search a build log, fetch a failed/named stage log, or fetch outside-stage lines
   version    Print shared build version information as JSON
   help       Show this help text
 

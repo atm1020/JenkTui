@@ -53,10 +53,27 @@ func OpenWithoutStore(server serverconfig.ServerConfig, actor Actor) (*Session, 
 	}, nil
 }
 
+// OpenClient connects a read-only Service to server without opening runs.db.
+// Use it for commands that only inspect Jenkins state (such as log queries).
+func OpenClient(server serverconfig.ServerConfig) (*Session, error) {
+	jenkins, httpClient, err := newJenkinsClient(server)
+	if err != nil {
+		return nil, err
+	}
+	return &Session{
+		Service:    New(jenkins, nil, ActorAgent),
+		httpClient: httpClient,
+	}, nil
+}
+
 func openJenkins(server serverconfig.ServerConfig, actor Actor) (*gojenkins.Jenkins, *http.Client, error) {
 	if err := actor.Validate(); err != nil {
 		return nil, nil, err
 	}
+	return newJenkinsClient(server)
+}
+
+func newJenkinsClient(server serverconfig.ServerConfig) (*gojenkins.Jenkins, *http.Client, error) {
 	httpClient, err := jenkinshttp.New(jenkinshttp.Options{CACertPath: server.CACertPath})
 	if err != nil {
 		return nil, nil, err

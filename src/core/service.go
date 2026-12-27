@@ -27,6 +27,8 @@ var (
 	ErrBuildNotFound = errors.New("build was not found")
 	ErrStopRefused   = errors.New("build was not stopped")
 	ErrNoRun         = errors.New("build is not available")
+	ErrNoFailedStage = errors.New("build has no failed stage")
+	ErrStageNotFound = errors.New("stage not found")
 )
 
 // Actor says who a front end acts for. It labels every run the service starts.
@@ -50,6 +52,9 @@ const (
 	StepParseBuildID
 	StepGetBuild
 	StepStopBuild
+	StepGetStages
+	StepGetLog
+	StepSearchLog
 )
 
 // StepError reports the failure of one step. Its message is the cause's own.
