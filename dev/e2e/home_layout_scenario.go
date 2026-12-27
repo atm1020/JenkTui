@@ -24,12 +24,16 @@ type homeLayoutSpec struct {
 	wantFullHlp bool
 }
 
-var homeLayoutSpecs = []homeLayoutSpec{
-	{id: scenarioHomeLayout120x35, cols: 120, rows: 35, wantLocal: true, wantFullHlp: true},
-	{id: scenarioHomeLayout80x24, cols: 80, rows: 24, wantLocal: true, wantFullHlp: true},
-	{id: scenarioHomeLayout48x20, cols: 48, rows: 20, wantLocal: true, wantFullHlp: true},
-	{id: scenarioHomeLayout20x20, cols: 20, rows: 20, wantLocal: false, wantFullHlp: false},
-}
+var (
+	homeLayoutSpecs = []homeLayoutSpec{
+		{id: scenarioHomeLayout120x35, cols: 120, rows: 35, wantLocal: true, wantFullHlp: true},
+		{id: scenarioHomeLayout80x24, cols: 80, rows: 24, wantLocal: true, wantFullHlp: true},
+		{id: scenarioHomeLayout48x20, cols: 48, rows: 20, wantLocal: true, wantFullHlp: true},
+		{id: scenarioHomeLayout20x20, cols: 20, rows: 20, wantLocal: false, wantFullHlp: false},
+	}
+
+	sgrSeqPattern = regexp.MustCompile("\x1b\\[([0-9;:]*)m")
+)
 
 func registerHomeLayoutScenarios(reg *Registry) error {
 	for _, spec := range homeLayoutSpecs {
@@ -181,28 +185,10 @@ func countBackgroundLinesAboveFooter(ansiScreen string) int {
 // Extended foreground (38) and underline (58) parameter lists are skipped so
 // RGB/256-color values equal to 48 (e.g. 38;2;10;48;200) are not misclassified.
 func lineHasSGRBackground(line string) bool {
-	for i := 0; i < len(line); {
-		esc := strings.Index(line[i:], "\x1b[")
-		if esc < 0 {
-			return false
-		}
-		start := i + esc + 2
-		end := start
-		for end < len(line) {
-			b := line[end]
-			if (b >= '0' && b <= '9') || b == ';' || b == ':' {
-				end++
-				continue
-			}
-			break
-		}
-		if end >= len(line) {
-			return false
-		}
-		if line[end] == 'm' && sgrParamsHaveBackground(line[start:end]) {
+	for _, match := range sgrSeqPattern.FindAllStringSubmatch(line, -1) {
+		if sgrParamsHaveBackground(match[1]) {
 			return true
 		}
-		i = end + 1
 	}
 	return false
 }
@@ -211,27 +197,30 @@ func sgrParamsHaveBackground(paramStr string) bool {
 	if paramStr == "" {
 		return false
 	}
-	params := strings.Split(paramStr, ";")
-	for i := 0; i < len(params); i++ {
-		p := params[i]
-		base := p
-		hasSub := false
-		if colon := strings.IndexByte(p, ':'); colon >= 0 {
-			base = p[:colon]
-			hasSub = true
+	awaitMode := false
+	skip := 0
+	for p := range strings.SplitSeq(paramStr, ";") {
+		if skip > 0 {
+			skip--
+			continue
 		}
+		if awaitMode {
+			awaitMode = false
+			switch p {
+			case "5":
+				skip = 1
+			case "2":
+				skip = 3
+			}
+			continue
+		}
+		base, _, hasSub := strings.Cut(p, ":")
 		switch base {
 		case "48":
 			return true
 		case "38", "58":
-			if hasSub || i+1 >= len(params) {
-				continue
-			}
-			switch params[i+1] {
-			case "5":
-				i += 2
-			case "2":
-				i += 4
+			if !hasSub {
+				awaitMode = true
 			}
 		}
 	}
