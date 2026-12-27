@@ -362,7 +362,7 @@ fault).
 - Named evidence snaps: `states-01-empty-job`, `states-02-unsupported-job`,
   `states-03-poll-failure`, `states-04-poll-recovered`.
 
-Smoke seed fixtures (`dev/seed/smoke.go`) provision all 9 jobs:
+Smoke seed fixtures (`dev/seed/smoke.go`) provision all 11 jobs:
 - `DevTeam/Frontend/mobile-app` (1 completed `SUCCESS` build, unchanged)
 - `DevTeam/Frontend/webapp-build` (2 completed `SUCCESS` builds, parallel branches + history)
 - `DevTeam/Backend/api-service` (0 builds, trigger-ready job)
@@ -370,6 +370,8 @@ Smoke seed fixtures (`dev/seed/smoke.go`) provision all 9 jobs:
 - `quick-health-check` (0 builds, root freestyle unsupported kind)
 - `DevTeam/Backend/log-heavy-job` (1 completed `SUCCESS` build, 1,500+ log lines)
 - `DevTeam/Backend/timestamp-formats-log` (1 completed `SUCCESS` build, timestamp format varieties)
+- `QA/all-param-types` (0 builds, ordinary parameterized pipeline: string, text, bool, choice, password)
+- `Dynamic/dynamic-reference-summary` (0 builds, Active Choices cascading checkboxes and `DynamicReferenceParameter` read-only/degraded fields)
 - `DevTeam/Backend/artifact-generator` (1 completed `SUCCESS` build, 5 archived artifacts)
 - `Ops/Monitoring/long-running-scan` (0 initial builds, idle cancellable pipeline; completed historical builds permitted)
 
