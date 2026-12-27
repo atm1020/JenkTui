@@ -26,7 +26,6 @@ const (
 
 var (
 	artifactJobCrumb    = regexp.MustCompile(`DevTeam.*Backend.*artifact-generator`)
-	replayHeaderLineRe  = regexp.MustCompile(`╭─ replay ─ .*artifact-generator #[0-9]+ · mainScript\.groovy`)
 	replayLinesCountRe  = regexp.MustCompile(`[0-9]+ lines?`)
 	replayEditedBadgeRe = regexp.MustCompile(`edited · [0-9]+ lines?`)
 	replayScriptCrumbRe = regexp.MustCompile(`mainScript\.groovy`)
@@ -63,7 +62,9 @@ func runBuildActionsReplay(ctx context.Context, sc *ScenarioContext) error {
 	if err := sc.VerifyBaseline(ctx); err != nil {
 		return fmt.Errorf("verifying Jenkins smoke baseline: %w", err)
 	}
-	editorScript := "#!/bin/sh\nawk '/Build complete\\./ { print; print \"                echo \\047" + replayEditMarker + "\\047\"; next } { print }' \"$1\" > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"\n"
+	editorScript := `#!/bin/sh
+awk '/Build complete\./ { print; print "                echo '"'"'` + replayEditMarker + `'"'"'"; next } { print }' "$1" > "$1.tmp" && mv "$1.tmp" "$1"
+`
 	editorPath, err := sc.PrepareEditorScript(editorScript)
 	if err != nil {
 		return err
@@ -334,7 +335,8 @@ func waitForReplayedBuild(ctx context.Context, sess DriverSession, apiPath strin
 }
 
 func verifyReplayPersistence(ctx context.Context, sess DriverSession, jobURL string, build triggerBuild, expectedCount int) error {
-	return driver.PollObservation(ctx, driver.DefaultWaitTimeout, 500*time.Millisecond, func(ctx context.Context) (bool, error) {
+	var lastErr error
+	err := driver.PollObservation(ctx, driver.DefaultWaitTimeout, 500*time.Millisecond, func(ctx context.Context) (bool, error) {
 		runs, err := queryTriggerRows[observedTriggerRun](ctx, sess, triggerRunsQuery)
 		if err != nil {
 			return false, err
@@ -343,20 +345,14 @@ func verifyReplayPersistence(ctx context.Context, sess DriverSession, jobURL str
 		if err != nil {
 			return false, err
 		}
-		// Replay intents store queue_id=NULL (0), so match the resolved build ID.
-		id := strconv.FormatInt(build.Number, 10)
-		var normIntents []observedTriggerIntent
-		for _, it := range intents {
-			if it.Build == id && it.QueueID == 0 {
-				it.QueueID = build.QueueID
-			}
-			normIntents = append(normIntents, it)
-		}
-		if validateErr := validateTriggerPersistenceForJob(runs, normIntents, jobURL, artifactJobDisplay, build, expectedCount); validateErr != nil {
-			return false, nil
-		}
-		return true, nil
+		// Jenkins replay does not return a Location queue header, so replay intents persist queue_id=NULL (0).
+		lastErr = validateTriggerPersistenceForJob(runs, intents, jobURL, artifactJobDisplay, build, expectedCount, true)
+		return lastErr == nil, nil
 	})
+	if err != nil && lastErr != nil {
+		return lastErr
+	}
+	return err
 }
 
 func readLatestTriggerReceipt(ctx context.Context, sess DriverSession, jobURL string, wantCount int) (int64, error) {
@@ -380,22 +376,6 @@ func readLatestTriggerReceipt(ctx context.Context, sess DriverSession, jobURL st
 		return 0, fmt.Errorf("missing Jenkins queue ID in trigger receipt: %v", last)
 	}
 	return id, nil
-}
-
-func waitForJobBuildByQueueID(ctx context.Context, sess DriverSession, apiPath string, baseline triggerJob, queueID int64, label string) (triggerBuild, error) {
-	var last triggerBuild
-	err := driver.PollObservation(ctx, triggerRunTimeout, time.Second, func(ctx context.Context) (bool, error) {
-		job, err := observeJobState(ctx, sess, apiPath, label)
-		if err != nil {
-			return false, err
-		}
-		last, err = correlateTriggerBuild(baseline, job, queueID)
-		return last.Number > 0 && !last.Building && last.Result != "", err
-	})
-	if err != nil {
-		return triggerBuild{}, fmt.Errorf("waiting for Jenkins build from queue %d (last build: %+v): %w", queueID, last, err)
-	}
-	return last, nil
 }
 
 func verifyReplayCause(ctx context.Context, sess DriverSession, jobURLPath string, newBuild, sourceBuild int64) error {

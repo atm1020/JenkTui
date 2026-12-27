@@ -168,7 +168,7 @@ func verifyTriggerPersistenceForJob(ctx context.Context, sess DriverSession, job
 	if err != nil {
 		return err
 	}
-	return validateTriggerPersistenceForJob(runs, intents, jobURL, jobDisplay, build, expectedCount)
+	return validateTriggerPersistenceForJob(runs, intents, jobURL, jobDisplay, build, expectedCount, false)
 }
 
 func queryTriggerRows[T any](ctx context.Context, sess DriverSession, query string) ([]T, error) {
@@ -189,40 +189,39 @@ func queryTriggerRows[T any](ctx context.Context, sess DriverSession, query stri
 }
 
 func validateTriggerPersistence(runs []observedTriggerRun, intents []observedTriggerIntent, jobURL string, build triggerBuild) error {
-	return validateTriggerPersistenceForJob(runs, intents, jobURL, triggerJobDisplay, build, 1)
+	return validateTriggerPersistenceForJob(runs, intents, jobURL, triggerJobDisplay, build, 1, false)
 }
 
-func validateTriggerPersistenceForJob(runs []observedTriggerRun, intents []observedTriggerIntent, jobURL, jobDisplay string, build triggerBuild, expectedCount int) error {
+func validateTriggerPersistenceForJob(runs []observedTriggerRun, intents []observedTriggerIntent, jobURL, jobDisplay string, build triggerBuild, expectedCount int, allowZeroQueueID bool) error {
 	id := strconv.FormatInt(build.Number, 10)
 	if len(runs) != expectedCount {
 		return fmt.Errorf("expected exactly %d persisted My Runs row(s), got %d: %+v", expectedCount, len(runs), runs)
 	}
+	if len(intents) != expectedCount {
+		return fmt.Errorf("expected exactly %d trigger intent(s), got %d: %+v", expectedCount, len(intents), intents)
+	}
 	var run observedTriggerRun
-	matchedRun := false
+	matchedRuns := 0
 	for _, r := range runs {
 		if r.URL == jobURL && r.Server == favoritesServerID && r.Job == jobDisplay &&
 			r.Build == id && r.Status == build.Result && r.EndTime > 0 {
 			run = r
-			matchedRun = true
-			break
+			matchedRuns++
 		}
 	}
-	if !matchedRun {
-		return fmt.Errorf("persisted My Runs rows disagree with terminal Jenkins build %+v on local/%s (%s): %+v", build, jobURL, jobDisplay, runs)
+	if matchedRuns != 1 {
+		return fmt.Errorf("expected exactly 1 persisted My Runs row matching terminal Jenkins build %+v on local/%s (%s), got %d: %+v", build, jobURL, jobDisplay, matchedRuns, runs)
 	}
-	if len(intents) != expectedCount {
-		return fmt.Errorf("expected exactly %d trigger intent(s), got %d: %+v", expectedCount, len(intents), intents)
-	}
-	matchedIntent := false
+	matchedIntents := 0
 	for _, it := range intents {
-		if it.URL == jobURL && it.Server == favoritesServerID && it.QueueID == build.QueueID &&
+		queueMatches := it.QueueID == build.QueueID || (allowZeroQueueID && it.QueueID == 0)
+		if it.URL == jobURL && it.Server == favoritesServerID && queueMatches &&
 			it.Build == id && it.State == "resolved" && it.ResolvedAt > 0 {
-			matchedIntent = true
-			break
+			matchedIntents++
 		}
 	}
-	if !matchedIntent {
-		return fmt.Errorf("trigger intents did not resolve to Jenkins build #%d, queue %d on local/%s: %+v (last matched run: %+v)", build.Number, build.QueueID, jobURL, intents, run)
+	if matchedIntents != 1 {
+		return fmt.Errorf("expected exactly 1 trigger intent resolving to Jenkins build #%d, queue %d (allowZeroQueueID=%t) on local/%s, got %d: %+v (matched run: %+v)", build.Number, build.QueueID, allowZeroQueueID, jobURL, matchedIntents, intents, run)
 	}
 	return nil
 }
