@@ -235,3 +235,20 @@ func TestWatchManualDetachStopsCleanly(t *testing.T) {
 		t.Errorf("stderr = %q, want detach notice", stderr.String())
 	}
 }
+
+func TestAttachDispatch(t *testing.T) {
+	isolate(t)
+	if code, out, _ := runJT(t, "attach", "--help"); code != 0 || !strings.HasPrefix(out, "jt attach RUN") || !strings.Contains(out, "ignore-size") {
+		t.Errorf("attach --help: code=%d out=%q", code, out)
+	}
+	if code, _, stderr := runJT(t, "attach"); code != 2 || !strings.Contains(stderr, "attach needs a RUN id") {
+		t.Errorf("attach missing RUN: code=%d stderr=%q", code, stderr)
+	}
+	if code, _, stderr := runJT(t, "attach", "../bad"); code != 2 || !strings.Contains(stderr, "must match") {
+		t.Errorf("attach bad RUN: code=%d stderr=%q", code, stderr)
+	}
+	t.Setenv("TMUX_TMPDIR", t.TempDir())
+	if code, _, stderr := runJT(t, "attach", "missing-run"); code != 1 || !strings.Contains(stderr, "no live tmux socket for jtv-missing-run") {
+		t.Errorf("attach missing socket: code=%d stderr=%q", code, stderr)
+	}
+}

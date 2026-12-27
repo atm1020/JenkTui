@@ -182,6 +182,19 @@ Examples:
   jt log demo 200
 `
 
+const helpAttach = `jt attach RUN
+
+Attach read-only to the live private tmux session (jtv-RUN, session jt)
+without resizing the app (tmux attach -r -f ignore-size -t jt). Prints a short
+usage note to stderr before attaching. Detach with Ctrl+b d.
+
+Only touches sockets named jtv-* owned by the current user under
+${TMUX_TMPDIR:-/tmp}/tmux-<uid>/. Never sends keys, creates, or kills servers.
+
+Examples:
+  jt attach demo
+`
+
 const helpDown = `jt down RUN
 
 Save the last screen, send ctrl+c, kill only the private tmux server, copy

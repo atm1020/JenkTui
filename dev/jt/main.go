@@ -44,6 +44,7 @@ one isolated $HOME (config, runs.db, logs, cache) + one private tmux socket.
   jt jenkins RUN PATH       GET PATH from the local Jenkins (e.g. /job/QA/api/json)
   jt log     RUN [N]        tail the instance's jenktui.log (default 40 lines)
   jt down    RUN            stop instance, copy logs+db into evidence, delete state
+  jt attach  RUN            attach read-only to a live RUN's tmux session (no resize)
   jt list                   list RUNs that still have state (candidates for down)
   jt inspect BUNDLE FLAGS   inspect a saved v1 failure bundle without a live RUN
   jt repro FLAGS            validate and replay a CI failure bundle in isolation
@@ -105,6 +106,7 @@ var commands = map[string]command{
 	"db":       {helpDB, 1, 1, cmdDB},
 	"jenkins":  {helpJenkins, 1, 1, cmdJenkins},
 	"log":      {helpLog, 0, 1, cmdLog},
+	"attach":   {helpAttach, 0, 0, cmdAttach},
 	"down":     {helpDown, 0, 0, cmdDown},
 }
 
@@ -378,6 +380,14 @@ func cmdLog(_ context.Context, s *driver.Session, args []string, stdout, _ io.Wr
 	}
 	fmt.Fprint(stdout, out)
 	return nil
+}
+
+func cmdAttach(ctx context.Context, s *driver.Session, _ []string, _, stderr io.Writer) error {
+	env, err := defaultWatchEnv(stderr)
+	if err != nil {
+		return err
+	}
+	return env.attachToSocket(ctx, s.SocketName())
 }
 
 func cmdDown(ctx context.Context, s *driver.Session, _ []string, stdout, stderr io.Writer) error {
