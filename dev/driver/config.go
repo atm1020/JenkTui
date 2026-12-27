@@ -74,6 +74,10 @@ type Config struct {
 	Development  bool
 	ReadyTimeout time.Duration
 	PollInterval time.Duration
+
+	// IsolateNotifications strips DISPLAY/WAYLAND_DISPLAY and points
+	// DBUS_SESSION_BUS_ADDRESS at a nonexistent per-scenario socket.
+	IsolateNotifications bool
 }
 
 type redactedConfig Config
@@ -95,10 +99,10 @@ func (c Config) String() string {
 func (c Config) GoString() string {
 	rc := c.redacted()
 	return fmt.Sprintf(
-		"driver.Config{Repo:%q, BinaryPath:%q, JenkinsURL:%q, CACertPath:%q, User:%q, Token:%q, StateRoot:%q, EvidenceRoot:%q, Cols:%d, Rows:%d, ConfigJSON:%q, Editor:%q, SecondServer:%t, Development:%t, ReadyTimeout:%d, PollInterval:%d}",
+		"driver.Config{Repo:%q, BinaryPath:%q, JenkinsURL:%q, CACertPath:%q, User:%q, Token:%q, StateRoot:%q, EvidenceRoot:%q, Cols:%d, Rows:%d, ConfigJSON:%q, Editor:%q, SecondServer:%t, Development:%t, IsolateNotifications:%t, ReadyTimeout:%d, PollInterval:%d}",
 		rc.Repo, rc.BinaryPath, rc.JenkinsURL, rc.CACertPath, rc.User, rc.Token,
 		rc.StateRoot, rc.EvidenceRoot, rc.Cols, rc.Rows, rc.ConfigJSON, rc.Editor,
-		rc.SecondServer, rc.Development, rc.ReadyTimeout, rc.PollInterval,
+		rc.SecondServer, rc.Development, rc.IsolateNotifications, rc.ReadyTimeout, rc.PollInterval,
 	)
 }
 

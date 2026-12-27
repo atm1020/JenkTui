@@ -203,20 +203,21 @@ Flags:
 	report, err := runner.Run(ctx)
 	if err != nil {
 		if report.Canceled || errors.Is(err, context.Canceled) {
-			fmt.Fprintf(stderr, "e2e: cancelled (evidence: %s)\n", report.EvidenceDir)
+			fmt.Fprintf(stderr, "e2e: cancelled (%s; evidence: %s)\n", formatSuiteCounts(report.Counts), report.EvidenceDir)
 			return 130
 		}
-		fmt.Fprintf(stderr, "e2e: FAILED: %v (evidence: %s)\n", err, report.EvidenceDir)
+		fmt.Fprintf(stderr, "e2e: FAILED: %v (%s; evidence: %s)\n", err, formatSuiteCounts(report.Counts), report.EvidenceDir)
 		return 1
 	}
 
-	counts := make(map[coverageStatus]int)
-	for _, result := range report.Scenarios {
-		counts[result.status()]++
-	}
-	fmt.Fprintf(stdout, "e2e: completed in %s (passed=%d, skipped=%d, expected-failure=%d; evidence: %s)\n",
-		time.Duration(report.DurationMS)*time.Millisecond, counts[coveragePassed], counts[coverageSkipped], counts[coverageExpectedFailure], report.EvidenceDir)
+	fmt.Fprintf(stdout, "e2e: completed in %s (%s; evidence: %s)\n",
+		time.Duration(report.DurationMS)*time.Millisecond, formatSuiteCounts(report.Counts), report.EvidenceDir)
 	return 0
+}
+
+func formatSuiteCounts(c SuiteCounts) string {
+	return fmt.Sprintf("selected=%d, executed=%d, missing=%d, passed=%d, skipped=%d, failed=%d, expected-failure=%d, unexpected-pass=%d",
+		c.Selected, c.Executed, c.Missing, c.Passed, c.Skipped, c.Failed, c.ExpectedFailure, c.UnexpectedPass)
 }
 
 func validateCLIRegistrations(ctx context.Context, repoRoot string, reg *Registry) error {

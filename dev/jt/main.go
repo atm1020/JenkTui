@@ -36,6 +36,7 @@ one isolated $HOME (config, runs.db, logs, cache) + one private tmux socket.
   jt crumb   RUN REGEX [S]  like wait, but only the footer row (breadcrumb + toast);
                             use it to prove WHICH page is active (dialogs overlay old text)
   jt assert  RUN FLAGS...   assert region/selection/alignment/clipping/style on one frame
+  jt snapshot RUN NAME ...  compare (or explicitly --update) a cell-aware visual baseline
   jt screen  RUN            print the current screen (plain text)
   jt snap    RUN NAME       save screen to evidence as NAME.txt (+ NAME.ansi)
   jt note    RUN TEXT       append a line to the evidence transcript
@@ -45,6 +46,7 @@ one isolated $HOME (config, runs.db, logs, cache) + one private tmux socket.
   jt down    RUN            stop instance, copy logs+db into evidence, delete state
   jt list                   list RUNs that still have state (candidates for down)
   jt inspect BUNDLE FLAGS   inspect a saved v1 failure bundle without a live RUN
+  jt repro FLAGS            validate and replay a CI failure bundle in isolation
 
 Run "jt COMMAND --help" for details and examples.
 
@@ -89,20 +91,21 @@ type command struct {
 }
 
 var commands = map[string]command{
-	"up":      {helpUp, 0, 0, cmdUp},
-	"doctor":  {helpDoctor, 0, 0, cmdDoctor},
-	"keys":    {helpKeys, 1, -1, cmdKeys},
-	"type":    {helpType, 1, 1, cmdType},
-	"wait":    {helpWait, 1, 2, cmdWait},
-	"crumb":   {helpCrumb, 1, 2, cmdCrumb},
-	"assert":  {helpAssert, 1, -1, cmdAssert},
-	"screen":  {helpScreen, 0, 0, cmdScreen},
-	"snap":    {helpSnap, 1, 1, cmdSnap},
-	"note":    {helpNote, 1, -1, cmdNote},
-	"db":      {helpDB, 1, 1, cmdDB},
-	"jenkins": {helpJenkins, 1, 1, cmdJenkins},
-	"log":     {helpLog, 0, 1, cmdLog},
-	"down":    {helpDown, 0, 0, cmdDown},
+	"up":       {helpUp, 0, 0, cmdUp},
+	"doctor":   {helpDoctor, 0, 0, cmdDoctor},
+	"keys":     {helpKeys, 1, -1, cmdKeys},
+	"type":     {helpType, 1, 1, cmdType},
+	"wait":     {helpWait, 1, 2, cmdWait},
+	"crumb":    {helpCrumb, 1, 2, cmdCrumb},
+	"assert":   {helpAssert, 1, -1, cmdAssert},
+	"snapshot": {helpSnapshot, 1, -1, cmdSnapshot},
+	"screen":   {helpScreen, 0, 0, cmdScreen},
+	"snap":     {helpSnap, 1, 1, cmdSnap},
+	"note":     {helpNote, 1, -1, cmdNote},
+	"db":       {helpDB, 1, 1, cmdDB},
+	"jenkins":  {helpJenkins, 1, 1, cmdJenkins},
+	"log":      {helpLog, 0, 1, cmdLog},
+	"down":     {helpDown, 0, 0, cmdDown},
 }
 
 func main() {
@@ -138,6 +141,9 @@ func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	name, rest := args[0], args[1:]
 	if name == "inspect" {
 		return cmdInspect(rest, stdout)
+	}
+	if name == "repro" {
+		return cmdRepro(ctx, rest, stdout, stderr)
 	}
 	if name == "list" {
 		if len(rest) > 0 && isHelp(rest[0]) {

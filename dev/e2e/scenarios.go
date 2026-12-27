@@ -124,6 +124,45 @@ func registerDefaultScenarios(reg *Registry) error {
 	if err := registerHelpPaletteScenarios(reg); err != nil {
 		return err
 	}
+	if err := registerJobBuildNavScenarios(reg); err != nil {
+		return err
+	}
+	if err := registerParallelBuildScenarios(reg); err != nil {
+		return err
+	}
+	if err := registerJobStatesScenarios(reg); err != nil {
+		return err
+	}
+	if err := registerBuildReplayScenarios(reg); err != nil {
+		return err
+	}
+	if err := registerBuildCancelScenarios(reg); err != nil {
+		return err
+	}
+	if err := registerBuildArtifactsScenarios(reg); err != nil {
+		return err
+	}
+	if err := registerServerIdentityScenarios(reg); err != nil {
+		return err
+	}
+	if err := registerMyRunsScenarios(reg); err != nil {
+		return err
+	}
+	if err := registerMyRunsActorScenarios(reg); err != nil {
+		return err
+	}
+	if err := registerStoreSchemaScenarios(reg); err != nil {
+		return err
+	}
+	if err := registerCompletionScenarios(reg); err != nil {
+		return err
+	}
+	if err := registerErrorDetailsScenarios(reg); err != nil {
+		return err
+	}
+	if err := registerCrumbPreflightScenarios(reg); err != nil {
+		return err
+	}
 	return nil
 }
 

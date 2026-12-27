@@ -97,6 +97,58 @@
       ]
     },
     {
+      "scenario": "job-build-master-detail",
+      "suite": "full",
+      "routes": [
+        "job-and-build/build-from-job-stage",
+        "job-and-build/build-params",
+        "job-and-build/build-zoom-stages",
+        "job-and-build/job-filter-builds",
+        "job-and-build/job-from-build",
+        "job-and-build/job-stage-preview",
+        "search-and-browse/forward"
+      ]
+    },
+    {
+      "scenario": "job-states-recovery",
+      "suite": "full",
+      "routes": [
+        "job-and-build/job-poll-failure",
+        "job-and-build/job-unsupported"
+      ]
+    },
+    {
+      "scenario": "my-runs-actors-second-process",
+      "suite": "full",
+      "routes": [
+        "trigger-and-my-runs/agent-trigger"
+      ]
+    },
+    {
+      "scenario": "my-runs-controls",
+      "suite": "full",
+      "routes": [
+        "job-and-build/build-from-my-runs",
+        "job-and-build/job-from-my-runs",
+        "trigger-and-my-runs/my-runs-delete",
+        "trigger-and-my-runs/my-runs-filter",
+        "trigger-and-my-runs/my-runs-from-favorites",
+        "trigger-and-my-runs/my-runs-key",
+        "trigger-and-my-runs/my-runs-palette",
+        "trigger-and-my-runs/my-runs-sort"
+      ]
+    },
+    {
+      "scenario": "parallel-build-logs",
+      "suite": "full",
+      "routes": [
+        "job-and-build/build-parallel-stages",
+        "job-and-build/build-step-log",
+        "log-viewer/focus-inline",
+        "log-viewer/scopes"
+      ]
+    },
+    {
       "scenario": "replay-build-navigation",
       "suite": "full",
       "routes": [
@@ -135,6 +187,34 @@
       ]
     },
     {
+      "scenario": "server-identity-lifecycle",
+      "suite": "full",
+      "routes": [
+        "home-theme-help/start-from-picker",
+        "home-theme-help/start-remembered-server",
+        "server-selector/add",
+        "server-selector/delete",
+        "server-selector/edit",
+        "server-selector/startup-picker",
+        "server-selector/switch-key",
+        "server-selector/switch-palette"
+      ]
+    },
+    {
+      "scenario": "store-refuse-beta-v2",
+      "suite": "full",
+      "routes": [
+        "trigger-and-my-runs/store-beta-refused"
+      ]
+    },
+    {
+      "scenario": "store-upgrade-v1",
+      "suite": "full",
+      "routes": [
+        "trigger-and-my-runs/store-upgrade"
+      ]
+    },
+    {
       "scenario": "theme-selector-controls",
       "suite": "full",
       "routes": [
@@ -155,6 +235,60 @@
         "trigger-and-my-runs/my-runs-trigger-feedback",
         "trigger-and-my-runs/trigger-from-job"
       ]
+    },
+    {
+      "scenario": "build-actions-artifacts",
+      "suite": "full",
+      "routes": [
+        "build-actions/artifacts-all",
+        "build-actions/artifacts-select"
+      ]
+    },
+    {
+      "scenario": "build-actions-cancel",
+      "suite": "full",
+      "routes": [
+        "build-actions/cancel-from-build",
+        "build-actions/cancel-from-job",
+        "build-actions/cancel-from-my-runs"
+      ]
+    },
+    {
+      "scenario": "build-actions-replay",
+      "suite": "full",
+      "routes": [
+        "build-actions/replay-edit",
+        "build-actions/replay-from-build",
+        "build-actions/replay-from-job",
+        "build-actions/replay-from-my-runs",
+        "build-actions/replay-submit"
+      ]
+    },
+    {
+      "scenario": "completion-footer-retry",
+      "suite": "full",
+      "routes": [
+        "completion-footer/delivery-retry",
+        "completion-footer/trigger-from-job"
+      ]
+    },
+    {
+      "scenario": "error-details-dialogs",
+      "suite": "full",
+      "routes": [
+        "error-details/close",
+        "error-details/copy-html",
+        "error-details/open-deleted-build",
+        "error-details/ordinary-error"
+      ]
+    },
+    {
+      "scenario": "crumb-preflight-flows",
+      "suite": "full",
+      "routes": [
+        "crumb-preflight/replay-from-job",
+        "crumb-preflight/trigger-from-job"
+      ]
     }
   ],
   "migration_gaps": [
@@ -163,53 +297,19 @@
     "build-actions/params-from-my-runs",
     "build-actions/params-submit",
     "build-actions/params-cancel",
-    "build-actions/artifacts-select",
-    "build-actions/artifacts-all",
-    "build-actions/replay-from-job",
-    "build-actions/replay-from-build",
-    "build-actions/replay-from-my-runs",
-    "build-actions/replay-submit",
-    "build-actions/replay-edit",
-    "build-actions/cancel-from-job",
-    "build-actions/cancel-from-build",
-    "build-actions/cancel-from-my-runs",
     "command-palette/open-custom-key",
     "command-palette/copy-node-from-job",
     "command-palette/copy-node-from-build",
-    "completion-footer/trigger-from-job",
-    "completion-footer/delivery-retry",
-    "crumb-preflight/trigger-from-job",
     "crumb-preflight/trigger-from-build",
     "crumb-preflight/trigger-from-my-runs",
-    "crumb-preflight/replay-from-job",
     "crumb-preflight/replay-from-build",
     "crumb-preflight/replay-from-my-runs",
-    "error-details/open-deleted-build",
     "error-details/trigger-error",
     "error-details/replay-error",
-    "error-details/ordinary-error",
-    "error-details/copy-html",
-    "error-details/close",
-    "home-theme-help/start-remembered-server",
-    "home-theme-help/start-from-picker",
-    "job-and-build/job-from-my-runs",
-    "job-and-build/job-from-build",
-    "job-and-build/job-unsupported",
-    "job-and-build/job-poll-failure",
-    "job-and-build/job-stage-preview",
-    "job-and-build/job-filter-builds",
-    "job-and-build/build-from-job-stage",
-    "job-and-build/build-from-my-runs",
-    "job-and-build/build-parallel-stages",
-    "job-and-build/build-step-log",
-    "job-and-build/build-zoom-stages",
-    "job-and-build/build-params",
     "job-and-build/open-in-browser",
     "log-viewer/open-from-job",
     "log-viewer/open-from-my-runs",
-    "log-viewer/focus-inline",
     "log-viewer/sidebar",
-    "log-viewer/scopes",
     "log-viewer/scroll",
     "log-viewer/search-bridge",
     "log-viewer/search-next-prev",
@@ -219,22 +319,10 @@
     "log-viewer/visual-yank",
     "log-viewer/live-follow",
     "log-viewer/retry",
-    "server-selector/startup-picker",
     "server-selector/startup-setup",
-    "server-selector/switch-key",
-    "server-selector/switch-palette",
-    "server-selector/add",
-    "server-selector/edit",
-    "server-selector/delete",
     "server-selector/private-ca",
     "trigger-and-my-runs/trigger-from-build",
     "trigger-and-my-runs/trigger-from-my-runs",
-    "trigger-and-my-runs/dynamic-params",
-    "trigger-and-my-runs/my-runs-palette",
-    "trigger-and-my-runs/my-runs-filter",
-    "trigger-and-my-runs/my-runs-sort",
-    "trigger-and-my-runs/my-runs-delete",
-    "trigger-and-my-runs/agent-trigger",
-    "trigger-and-my-runs/store-upgrade"
+    "trigger-and-my-runs/dynamic-params"
   ]
 }

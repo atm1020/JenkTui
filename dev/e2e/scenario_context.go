@@ -3,15 +3,22 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/atm1020/jenktui/dev/driver"
@@ -36,6 +43,8 @@ type DriverSession interface {
 	ObserveKeyTransition(ctx context.Context, key string, interim, finished driver.CheckSpec) (driver.TransitionResult, error)
 	SendKeys(ctx context.Context, keys ...string) error
 	Type(ctx context.Context, text string) error
+	TypeRedacted(ctx context.Context, text string) error
+	Resize(ctx context.Context, cols, rows int) error
 	QueryDB(ctx context.Context, query string) (string, error)
 	Jenkins(ctx context.Context, path string) ([]byte, error)
 	LogTail(n int) (string, error)
@@ -108,6 +117,146 @@ func WithEditor(editor string) StartOption {
 	return func(cfg *driver.Config) {
 		cfg.Editor = editor
 	}
+}
+
+// WithJenkinsURL overrides the loopback Jenkins endpoint for this scenario
+// (for example, to route traffic through a scenario-owned FaultProxy).
+func WithJenkinsURL(jenkinsURL string) StartOption {
+	return func(cfg *driver.Config) {
+		cfg.JenkinsURL = jenkinsURL
+	}
+}
+
+// WithIsolatedNotifications strips DISPLAY/WAYLAND_DISPLAY and points
+// DBUS_SESSION_BUS_ADDRESS at a nonexistent per-scenario socket so host
+// notification services are never contacted.
+func WithIsolatedNotifications() StartOption {
+	return func(cfg *driver.Config) {
+		cfg.IsolateNotifications = true
+	}
+}
+
+// FaultProxyRequest captures non-sensitive request metadata observed by
+// FaultProxy without recording tokens, header values, or request/response bodies.
+type FaultProxyRequest struct {
+	Method         string
+	Path           string
+	Status         int
+	HasAuthHeader  bool
+	HasCrumbHeader bool
+}
+
+type statusRecordingWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusRecordingWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+// FaultProxy is a loopback reverse proxy forwarding to the suite Jenkins
+// controller that lets a scenario inject controlled HTTP errors on specific
+// paths and clear them to prove error recovery without touching shared Jenkins.
+type FaultProxy struct {
+	mu          sync.Mutex
+	pathSubstr  string
+	statusCode  int
+	contentType string
+	body        string
+	requests    []FaultProxyRequest
+	server      *httptest.Server
+}
+
+// URL returns the loopback base URL of the proxy.
+func (p *FaultProxy) URL() string {
+	return p.server.URL
+}
+
+// SetPathStatus causes requests whose URL path contains substr to return status.
+func (p *FaultProxy) SetPathStatus(substr string, status int) {
+	p.SetPathResponse(substr, status, "text/plain; charset=utf-8", fmt.Sprintf("controlled E2E fault HTTP %d", status))
+}
+
+// SetPathResponse causes requests whose URL path contains substr to return the
+// given HTTP status, Content-Type, and synthetic response body.
+func (p *FaultProxy) SetPathResponse(substr string, status int, contentType, body string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.pathSubstr = substr
+	p.statusCode = status
+	p.contentType = contentType
+	p.body = body
+}
+
+// Clear removes any active fault rule so all requests pass through to Jenkins.
+func (p *FaultProxy) Clear() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.pathSubstr = ""
+	p.statusCode = 0
+	p.contentType = ""
+	p.body = ""
+}
+
+// ResetRequests clears recorded request metadata.
+func (p *FaultProxy) ResetRequests() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.requests = nil
+}
+
+// Requests returns a snapshot of recorded non-sensitive request metadata.
+func (p *FaultProxy) Requests() []FaultProxyRequest {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.requests)
+}
+
+// StartFaultProxy launches a scenario-owned loopback proxy targeting
+// sc.Env.JenkinsURL and registers cleanup on scenario teardown.
+func (sc *ScenarioContext) StartFaultProxy() (*FaultProxy, error) {
+	target, err := url.Parse(sc.Env.JenkinsURL)
+	if err != nil {
+		return nil, fmt.Errorf("parsing suite Jenkins URL %q: %w", sc.Env.JenkinsURL, err)
+	}
+	rp := httputil.NewSingleHostReverseProxy(target)
+	fp := &FaultProxy{}
+	fp.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fp.mu.Lock()
+		substr := fp.pathSubstr
+		status := fp.statusCode
+		contentType := fp.contentType
+		body := fp.body
+		fp.mu.Unlock()
+
+		rec := &statusRecordingWriter{ResponseWriter: w, status: http.StatusOK}
+		if substr != "" && status != 0 && strings.Contains(r.URL.Path, substr) {
+			if contentType != "" {
+				rec.Header().Set("Content-Type", contentType)
+			}
+			rec.WriteHeader(status)
+			_, _ = io.WriteString(rec, body)
+		} else {
+			rp.ServeHTTP(rec, r)
+		}
+
+		fp.mu.Lock()
+		fp.requests = append(fp.requests, FaultProxyRequest{
+			Method:         r.Method,
+			Path:           r.URL.Path,
+			Status:         rec.status,
+			HasAuthHeader:  r.Header.Get("Authorization") != "",
+			HasCrumbHeader: r.Header.Get("Jenkins-Crumb") != "",
+		})
+		fp.mu.Unlock()
+	}))
+	sc.DeferCleanup(func(context.Context) error {
+		fp.server.Close()
+		return nil
+	})
+	return fp, nil
 }
 
 // ScenarioContext owns one scenario's isolated process, private tmux server,
@@ -205,6 +354,19 @@ func (sc *ScenarioContext) EvidenceDir() string {
 // Session returns the active DriverSession, or nil before Start is called.
 func (sc *ScenarioContext) Session() DriverSession { return sc.session }
 
+// TypeDisposableToken types the suite-owned disposable Jenkins token into the
+// focused masked input without logging the plaintext value to transcripts or
+// failure bundles.
+func (sc *ScenarioContext) TypeDisposableToken(ctx context.Context) error {
+	if sc.session == nil {
+		return errors.New("cannot type disposable token before Start")
+	}
+	if sc.Env.Token == "" {
+		return errors.New("missing disposable Jenkins token in environment info")
+	}
+	return sc.session.TypeRedacted(ctx, sc.Env.Token)
+}
+
 // OwnedJobName returns a deterministic job name scoped exclusively to this
 // suite and scenario so mutating scenarios can isolate Jenkins mutations.
 func (sc *ScenarioContext) OwnedJobName(suffix string) string {
@@ -222,6 +384,131 @@ func (sc *ScenarioContext) DeferCleanup(fn func(context.Context) error) {
 	if fn != nil {
 		sc.cleanups = append(sc.cleanups, fn)
 	}
+}
+
+// PrepareEditorScript writes a disposable executable script under the scenario's
+// isolated state directory and registers its removal on teardown.
+func (sc *ScenarioContext) PrepareEditorScript(script string) (string, error) {
+	if sc.stateRoot == "" {
+		return "", errors.New("scenario stateRoot is not configured")
+	}
+	if err := os.MkdirAll(sc.stateRoot, 0o700); err != nil {
+		return "", fmt.Errorf("creating editor temp parent: %w", err)
+	}
+	dir, err := os.MkdirTemp(sc.stateRoot, "editor-*")
+	if err != nil {
+		return "", fmt.Errorf("creating disposable editor dir: %w", err)
+	}
+	path := filepath.Join(dir, "edit.sh")
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", fmt.Errorf("writing disposable editor script: %w", err)
+	}
+	sc.DeferCleanup(func(context.Context) error {
+		return os.RemoveAll(dir)
+	})
+	return path, nil
+}
+
+// RegisterBuildCleanup registers a teardown hook that stops buildNumber on the
+// suite-owned Jenkins controller if it is still running when the scenario ends.
+func (sc *ScenarioContext) RegisterBuildCleanup(jobURLPath string, buildNumber int64) {
+	if buildNumber <= 0 || sc.Env.JenkinsURL == "" || !strings.HasPrefix(jobURLPath, "/job/") {
+		return
+	}
+	baseURL := strings.TrimRight(sc.Env.JenkinsURL, "/")
+	user := sc.Env.User
+	if user == "" {
+		user = defaultJenkinsUser
+	}
+	token := sc.Env.Token
+	sc.DeferCleanup(func(ctx context.Context) error {
+		return stopSuiteBuildIfRunning(ctx, baseURL, user, token, jobURLPath, buildNumber)
+	})
+}
+
+func stopSuiteBuildIfRunning(ctx context.Context, baseURL, user, token, jobURLPath string, buildNumber int64) error {
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
+	jobPath := strings.TrimRight(jobURLPath, "/")
+	apiURL := fmt.Sprintf("%s%s/%d/api/json?tree=building,result", baseURL, jobPath, buildNumber)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
+	if err != nil {
+		return err
+	}
+	if token != "" {
+		req.SetBasicAuth(user, token)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("checking build #%d before cleanup: %w", buildNumber, err)
+	}
+	body, readErr := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if readErr != nil || resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("checking build #%d before cleanup returned HTTP %d", buildNumber, resp.StatusCode)
+	}
+	var state struct {
+		Building bool   `json:"building"`
+		Result   string `json:"result"`
+	}
+	if err := json.Unmarshal(body, &state); err != nil {
+		return fmt.Errorf("decoding build #%d state before cleanup: %w", buildNumber, err)
+	}
+	if !state.Building && state.Result != "" {
+		return nil
+	}
+
+	crumbField, crumbVal := fetchSuiteCrumb(ctx, client, baseURL, user, token)
+	stopURL := fmt.Sprintf("%s%s/%d/stop", baseURL, jobPath, buildNumber)
+	stopReq, err := http.NewRequestWithContext(ctx, http.MethodPost, stopURL, nil)
+	if err != nil {
+		return err
+	}
+	if token != "" {
+		stopReq.SetBasicAuth(user, token)
+	}
+	if crumbField != "" && crumbVal != "" {
+		stopReq.Header.Set(crumbField, crumbVal)
+	}
+	stopResp, err := client.Do(stopReq)
+	if err != nil {
+		return fmt.Errorf("stopping build #%d during cleanup: %w", buildNumber, err)
+	}
+	_ = stopResp.Body.Close()
+	if stopResp.StatusCode >= 400 && stopResp.StatusCode != http.StatusNotFound {
+		return fmt.Errorf("stopping build #%d during cleanup returned HTTP %d", buildNumber, stopResp.StatusCode)
+	}
+	return nil
+}
+
+func fetchSuiteCrumb(ctx context.Context, client *http.Client, baseURL, user, token string) (string, string) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/crumbIssuer/api/json", nil)
+	if err != nil {
+		return "", ""
+	}
+	if token != "" {
+		req.SetBasicAuth(user, token)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", ""
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return "", ""
+	}
+	var crumb struct {
+		CrumbRequestField string `json:"crumbRequestField"`
+		Crumb             string `json:"crumb"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&crumb); err != nil {
+		return "", ""
+	}
+	return crumb.CrumbRequestField, crumb.Crumb
 }
 
 // VerifyBaseline runs dev/smoke verification against the suite's owned Jenkins

@@ -50,7 +50,7 @@ func (s *Session) ObserveDB(ctx context.Context, query string) (string, error) {
 	return s.QueryDB(ctx, query)
 }
 
-var observationEndpoint = regexp.MustCompile(`^(?:/api/json|/queue/api/json|(?:/job/[a-zA-Z0-9_.-]+)+(?:/api/json|/[0-9]+/(?:api/json|consoleText|wfapi/describe)))$`)
+var observationEndpoint = regexp.MustCompile(`^(?:/api/json|/queue/api/json|(?:/job/[a-zA-Z0-9_.-]+)+(?:/api/json|/[0-9]+/(?:api/json|consoleText|wfapi/describe|artifact/[a-zA-Z0-9_./-]+)))$`)
 
 // ObserveJenkins permits only approved read endpoints on this session's suite
 // controller. Redirects are not observations and are never followed here.

@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -34,6 +37,8 @@ type fakeDriverSession struct {
 	downCalls     int
 	doctorCalls   int
 	snaps         []string
+	redactedTypes []string
+	resizes       [][2]int
 	screen        string
 	upErr         error
 	restartErr    error
@@ -227,6 +232,16 @@ func (f *fakeDriverSession) ObserveKeyTransition(context.Context, string, driver
 	return driver.TransitionResult{}, errors.New("unexpected transition observation in fake session")
 }
 func (f *fakeDriverSession) Type(_ context.Context, _ string) error { return nil }
+func (f *fakeDriverSession) TypeRedacted(_ context.Context, text string) error {
+	f.redactedTypes = append(f.redactedTypes, text)
+	return nil
+}
+
+func (f *fakeDriverSession) Resize(_ context.Context, cols, rows int) error {
+	f.resizes = append(f.resizes, [2]int{cols, rows})
+	return nil
+}
+
 func (f *fakeDriverSession) QueryDB(_ context.Context, _ string) (string, error) {
 	return "cnt\n---\n0\n", nil
 }
@@ -828,4 +843,136 @@ func TestScenarioFailurePreservesAfterScreenHealthAndOriginalErrorBeforeCleanup(
 			t.Fatalf("expected session Down=1, got %d", sess.downCalls)
 		}
 	})
+}
+
+func TestFaultProxyAndWithJenkinsURL(t *testing.T) {
+	t.Parallel()
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "upstream:"+r.URL.Path)
+	}))
+	defer upstream.Close()
+
+	var proxyURL string
+	var gotCfgURL string
+	reg := testRegistry(t, Scenario{
+		ID: "fault-proxy", Suite: "smoke", SeedProfile: SeedProfileSmoke,
+		Run: func(ctx context.Context, sc *ScenarioContext) error {
+			fp, err := sc.StartFaultProxy()
+			if err != nil {
+				return err
+			}
+			proxyURL = fp.URL()
+			if _, err := sc.Start(ctx, WithJenkinsURL(proxyURL)); err != nil {
+				return err
+			}
+			client := &http.Client{Timeout: 2 * time.Second}
+			get := func(path string) (int, string, error) {
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, proxyURL+path, nil)
+				if err != nil {
+					return 0, "", err
+				}
+				resp, err := client.Do(req)
+				if err != nil {
+					return 0, "", err
+				}
+				defer func() { _ = resp.Body.Close() }()
+				body, err := io.ReadAll(resp.Body)
+				return resp.StatusCode, string(body), err
+			}
+
+			// Default passthrough before any fault rule.
+			code, body, err := get("/job/mobile-app/wfapi/runs")
+			if err != nil || code != http.StatusOK || body != "upstream:/job/mobile-app/wfapi/runs" {
+				return fmt.Errorf("initial passthrough = (%d, %q, %v)", code, body, err)
+			}
+
+			// Status rule injects error only on matching path.
+			fp.SetPathStatus("/wfapi/runs", http.StatusForbidden)
+			code, body, err = get("/job/mobile-app/wfapi/runs")
+			if err != nil || code != http.StatusForbidden || !strings.Contains(body, "403") {
+				return fmt.Errorf("injected fault = (%d, %q, %v)", code, body, err)
+			}
+			code, body, err = get("/api/json")
+			if err != nil || code != http.StatusOK || body != "upstream:/api/json" {
+				return fmt.Errorf("non-matching passthrough = (%d, %q, %v)", code, body, err)
+			}
+
+			// Clear restores passthrough.
+			fp.Clear()
+			code, body, err = get("/job/mobile-app/wfapi/runs")
+			if err != nil || code != http.StatusOK || body != "upstream:/job/mobile-app/wfapi/runs" {
+				return fmt.Errorf("post-clear passthrough = (%d, %q, %v)", code, body, err)
+			}
+
+			// Synthetic HTML response and metadata recording without exposing header values.
+			fp.ResetRequests()
+			fp.SetPathResponse("/job/mobile-app/99/", http.StatusNotFound, "text/html; charset=utf-8", "<html><body>synthetic</body></html>")
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, proxyURL+"/job/mobile-app/99/api/json", nil)
+			if err != nil {
+				return err
+			}
+			req.Header.Set("Authorization", "Bearer super-secret-value")
+			req.Header.Set("Jenkins-Crumb", "crumb-secret-value")
+			resp, err := client.Do(req)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = resp.Body.Close() }()
+			respBody, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return err
+			}
+			if resp.StatusCode != http.StatusNotFound || resp.Header.Get("Content-Type") != "text/html; charset=utf-8" || !strings.Contains(string(respBody), "synthetic") {
+				return fmt.Errorf("unexpected synthetic HTML response: status=%d ct=%q body=%q", resp.StatusCode, resp.Header.Get("Content-Type"), string(respBody))
+			}
+			reqs := fp.Requests()
+			if len(reqs) != 1 {
+				return fmt.Errorf("expected 1 recorded request, got %d", len(reqs))
+			}
+			meta := reqs[0]
+			if meta.Method != http.MethodGet || meta.Path != "/job/mobile-app/99/api/json" || meta.Status != http.StatusNotFound || !meta.HasAuthHeader || !meta.HasCrumbHeader {
+				return fmt.Errorf("unexpected request metadata: %+v", meta)
+			}
+			if strings.Contains(fmt.Sprintf("%+v", meta), "super-secret-value") || strings.Contains(fmt.Sprintf("%+v", meta), "crumb-secret-value") {
+				return fmt.Errorf("metadata leaked secret header value: %+v", meta)
+			}
+			fp.Clear()
+			return nil
+		},
+	})
+
+	env := &fakeEnvBackend{
+		startFn: func(_ context.Context, opts EnvStartOptions) (EnvInfo, error) {
+			return EnvInfo{
+				InstanceID:     opts.InstanceID,
+				JenkinsURL:     upstream.URL,
+				JenkinsVersion: "2.541.2",
+				User:           "admin",
+				Token:          "dummy",
+				SeedProfile:    opts.SeedProfile,
+			}, nil
+		},
+	}
+	factory := func(cfg driver.Config, runID string) (DriverSession, error) {
+		gotCfgURL = cfg.JenkinsURL
+		return newFakeDriverSession(cfg, runID), nil
+	}
+
+	report, err := NewSuiteRunner(reg, SuiteConfig{
+		RepoRoot:       t.TempDir(),
+		StateRoot:      t.TempDir(),
+		EvidenceRoot:   t.TempDir(),
+		RunID:          "e2e-faultproxy",
+		Builder:        func(_ context.Context, _, out string) (string, error) { return out, nil },
+		Env:            env,
+		SessionFactory: factory,
+	}).Run(context.Background())
+	if err != nil || !report.Passed {
+		t.Fatalf("expected pass, got report=%+v err=%v", report, err)
+	}
+	if gotCfgURL == "" || gotCfgURL != proxyURL || gotCfgURL == upstream.URL {
+		t.Fatalf("WithJenkinsURL did not pass proxy URL to driver: got=%q proxy=%q upstream=%q", gotCfgURL, proxyURL, upstream.URL)
+	}
 }

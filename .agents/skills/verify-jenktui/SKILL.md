@@ -302,10 +302,15 @@ crops the view instead of resizing the app. Use a viewer terminal of at least
 | Command | Writes |
 |---|---|
 | `$J snap RUN NAME` | `NAME.txt` (plain screen) and `NAME.ansi` (with colors: `cat` it in a terminal, or `less -R`) |
+| `$J snapshot RUN NAME --dir DIR [--dialog TITLE\|--dialog-any\|--dialog-re ERE\|--pane TITLE\|--pane-re ERE\|--footer\|--screen] [--evidence DIR] [--mask x,y,w,h:REASON] [--update]` | compares cell-aware geometry/style/text against `DIR/NAME.{meta.json,ansi,txt}`; writes `expected.*`, `actual.*`, `diff.*`, and `summary.json` on mismatch (`--update` is local-only and forbidden in CI) |
 | `$J note RUN 'text'` | a line in `transcript.log` |
 | `$J db RUN 'SQL'` | runs a read-only query on the instance's `runs.db` and copies the output into the transcript |
 | `$J jenkins RUN /path/api/json` | GET from the local Jenkins (use `-g`-style brackets such as `?tree=lastBuild[number,result]`) |
 | `$J log RUN [N]` | tail of `jenktui.log` (has ANSI colors) |
+
+`$J snapshot` supplements `$J assert` and never replaces behavioral
+assertions; use it only against deterministic fixtures (for example, static
+seeded jobs and pinned terminal dimensions).
 
 Evidence lives in **`dist/verify/<RUN>/`** (gitignored; set `JT_EVIDENCE_ROOT`
 to change it). It contains `transcript.log`, which timestamps every
@@ -365,7 +370,15 @@ poll/stability observations. Missing, truncated, or redacted captures and
 assertions without a recoverable terminal predicate produce no verdict. Exit
 1 covers failed checks, no verdict, or invalid bundle; read the diagnostic to
 distinguish them. For live reproduction, rerun the scenario against disposable
-Jenkins as described below; offline inspection is not live proof.
+Jenkins as described below; offline inspection is not live proof. For exported CI failure archives, use
+`jt repro --repo OWNER/REPO --run ID --attempt N --rev SHA [--archive PATH] --dry-run`
+(or `--trust-pr-code --allow-mismatch` to replay in an isolated checkout; v1
+manifests do not record plugin digests, so `--allow-mismatch` is required for
+local replay). Partial output from an earlier `--dry-run`, identity-mismatch
+stop, archive failure, infrastructure failure, or interrupted replay can be
+retried with the same `--output` dir, while completed runs, partial dirs with
+unknown entries, and unrelated non-empty `--output` dirs are refused without
+deletion; see [docs/e2e.md](../../../docs/e2e.md).
 
 ## Cleanup
 
@@ -418,6 +431,10 @@ task test:e2e -- -scenario trigger-my-runs
 To distinguish registered routes from actual results, pass the run's
 `summary.json` to `-coverage -summary` as shown in the
 [route report guide](../../../docs/e2e.md#route-inventory-and-run-evidence).
+`summary.json` also records `counts` (`selected`, `executed`, `missing`,
+`passed`, `skipped`, `failed`, `expected_failure`, `unexpected_pass`),
+`missing_ids`, `build_ms`, and `env_setup_ms`; format it for reading with
+`go run ./dev/pre2e -summary <summary.json>`.
 Missing scenario coverage does not remove a route from the manual recipe.
 
 `dev/e2e` builds JenkTui once, reuses `dev/smoke` to start and tear down one
