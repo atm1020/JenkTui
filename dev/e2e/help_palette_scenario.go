@@ -113,7 +113,7 @@ func verifyHomeHelpToggle(ctx context.Context, sess DriverSession) error {
 	if err := sess.SendKeys(ctx, "?"); err != nil {
 		return fmt.Errorf("collapsing help: %w", err)
 	}
-	if err := driver.PollObservation(ctx, driver.DefaultPollInterval, driver.DefaultWaitTimeout, func(ctx context.Context) (bool, error) {
+	if err := driver.PollObservation(ctx, driver.DefaultWaitTimeout, driver.DefaultPollInterval, func(ctx context.Context) (bool, error) {
 		screen, err := sess.Screen(ctx)
 		if err != nil {
 			return false, err
@@ -167,7 +167,8 @@ func verifyCommandPaletteGuardsAndDispatch(ctx context.Context, sess DriverSessi
 	}
 	if err := mustWait(ctx, sess, "Command Palette open",
 		driver.DialogRegion("Command Palette"),
-		driver.Present("Command Palette"),
+		driver.Present("Type to filter commands"),
+		driver.Selected("Search Jenkins"),
 	); err != nil {
 		return err
 	}
@@ -216,7 +217,7 @@ func verifyCommandPaletteGuardsAndDispatch(ctx context.Context, sess DriverSessi
 	}
 	if err := mustWait(ctx, sess, "Command Palette reopened",
 		driver.DialogRegion("Command Palette"),
-		driver.Present("Command Palette"),
+		driver.Present("Type to filter commands"),
 	); err != nil {
 		return err
 	}
@@ -244,7 +245,7 @@ func verifyCommandPaletteGuardsAndDispatch(ctx context.Context, sess DriverSessi
 	if err := sess.SendKeys(ctx, "?"); err != nil {
 		return fmt.Errorf("collapsing help opened from palette: %w", err)
 	}
-	if err := driver.PollObservation(ctx, driver.DefaultPollInterval, driver.DefaultWaitTimeout, func(ctx context.Context) (bool, error) {
+	if err := driver.PollObservation(ctx, driver.DefaultWaitTimeout, driver.DefaultPollInterval, func(ctx context.Context) (bool, error) {
 		screen, err := sess.Screen(ctx)
 		if err != nil {
 			return false, err
@@ -333,7 +334,8 @@ func openNotificationStyleFromPalette(ctx context.Context, sess DriverSession) e
 	}
 	if err := mustWait(ctx, sess, "Command Palette open",
 		driver.DialogRegion("Command Palette"),
-		driver.Present("Command Palette"),
+		driver.Present("Type to filter commands"),
+		driver.Selected("Search Jenkins"),
 	); err != nil {
 		return err
 	}
@@ -354,22 +356,26 @@ func openNotificationStyleFromPalette(ctx context.Context, sess DriverSession) e
 	}
 	return mustWait(ctx, sess, "Notification Style dialog open",
 		driver.DialogRegion("Notification Style"),
-		driver.Present("Notification Style"),
+		driver.Present("On without bell"),
 	)
 }
 
 func verifyBuildPaneSensitiveHelp(ctx context.Context, sess DriverSession) error {
+	build, err := fetchFixtureBuild(ctx, sess, favoritesJobURLPath)
+	if err != nil {
+		return fmt.Errorf("fetching mobile-app fixture build for pane help check: %w", err)
+	}
 	if err := openMobileAppViaGlobalSearch(ctx, sess); err != nil {
 		return fmt.Errorf("opening mobile-app for build pane help check: %w", err)
 	}
-	if _, err := sess.Wait(ctx, regexp.MustCompile(`#\d+`), driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("mobile-app builds did not load: %w", err)
+	if err := waitJobBuildSelected(ctx, sess, build.Number); err != nil {
+		return fmt.Errorf("mobile-app build #%d did not load: %w", build.Number, err)
 	}
 	if err := sess.SendKeys(ctx, "Enter"); err != nil {
-		return fmt.Errorf("opening latest build for pane help check: %w", err)
+		return fmt.Errorf("opening latest build #%d for pane help check: %w", build.Number, err)
 	}
-	if _, err := sess.WaitCrumb(ctx, regexp.MustCompile(`#\d+`), driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("build page breadcrumb did not appear: %w", err)
+	if _, err := sess.WaitCrumb(ctx, navCrumbRegex(fmt.Sprintf("  %d", build.Number)), driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("build #%d breadcrumb did not appear: %w", build.Number, err)
 	}
 
 	// Default Stages pane shows "zoom stages" and NOT "zoom log".

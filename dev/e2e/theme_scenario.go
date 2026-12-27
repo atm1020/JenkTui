@@ -3,14 +3,11 @@ package main
 import (
 	"context"
 	"fmt"
-	"regexp"
 
 	"github.com/atm1020/jenktui/dev/driver"
 )
 
 const scenarioThemeSelectorControls = "theme-selector-controls"
-
-var themeCountRe = regexp.MustCompile(`11 themes`)
 
 func registerThemeScenarios(reg *Registry) error {
 	return reg.Register(Scenario{
@@ -64,12 +61,14 @@ func verifyThemeShortcutPreviewCancel(ctx context.Context, sess DriverSession, h
 	}
 	if err := mustWait(ctx, sess, "theme selector open with default selected row",
 		driver.DialogRegion("Select Theme"),
-		driver.BorderNoteRegex(themeCountRe),
 		driver.Selected("GitHub Dark"),
 		driver.Present("● GitHub Dark"),
 		driver.Present("current"),
 		driver.HasStyle("GitHub Dark", driver.StyleMatcher{RequireBG: true}),
 	); err != nil {
+		return err
+	}
+	if err := waitDialogRightMeta(ctx, sess, "Select Theme", "11 themes", driver.DefaultWaitTimeout); err != nil {
 		return err
 	}
 	if err := assertSurfaceBGLineCount(ctx, sess, 1, "Select Theme open via shortcut"); err != nil {
@@ -133,7 +132,8 @@ func verifyThemePaletteFilterCommit(ctx context.Context, sess DriverSession) err
 	}
 	if err := mustWait(ctx, sess, "command palette open",
 		driver.DialogRegion("Command Palette"),
-		driver.Present("Command Palette"),
+		driver.Present("Type to filter commands"),
+		driver.Selected("Search Jenkins"),
 	); err != nil {
 		return err
 	}

@@ -28,7 +28,7 @@ var (
 	homeLayoutSpecs = []homeLayoutSpec{
 		{id: scenarioHomeLayout120x35, cols: 120, rows: 35, wantLocal: true, wantFullHlp: true},
 		{id: scenarioHomeLayout80x24, cols: 80, rows: 24, wantLocal: true, wantFullHlp: true},
-		{id: scenarioHomeLayout48x20, cols: 48, rows: 20, wantLocal: false, wantFullHlp: true},
+		{id: scenarioHomeLayout48x20, cols: 48, rows: 20, wantLocal: true, wantFullHlp: true},
 		{id: scenarioHomeLayout20x20, cols: 20, rows: 20, wantLocal: false, wantFullHlp: false},
 	}
 
@@ -40,7 +40,7 @@ func registerHomeLayoutScenarios(reg *Registry) error {
 		s := spec
 		var routes []string
 		desc := fmt.Sprintf("Home splash and footer rendering at %dx%d with transparent surface", s.cols, s.rows)
-		if !s.wantLocal || !s.wantFullHlp {
+		if s.cols <= 48 {
 			routes = []string{"home-theme-help/narrow-footer"}
 			desc = fmt.Sprintf("Home footer degradation at narrow %dx%d terminal without losing route or wrapping", s.cols, s.rows)
 		} else {
