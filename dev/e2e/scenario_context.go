@@ -43,6 +43,8 @@ type DriverSession interface {
 	ObserveKeyTransition(ctx context.Context, key string, interim, finished driver.CheckSpec) (driver.TransitionResult, error)
 	SendKeys(ctx context.Context, keys ...string) error
 	Type(ctx context.Context, text string) error
+	TypeRedacted(ctx context.Context, text string) error
+	Resize(ctx context.Context, cols, rows int) error
 	QueryDB(ctx context.Context, query string) (string, error)
 	Jenkins(ctx context.Context, path string) ([]byte, error)
 	LogTail(n int) (string, error)
@@ -277,6 +279,19 @@ func (sc *ScenarioContext) EvidenceDir() string {
 
 // Session returns the active DriverSession, or nil before Start is called.
 func (sc *ScenarioContext) Session() DriverSession { return sc.session }
+
+// TypeDisposableToken types the suite-owned disposable Jenkins token into the
+// focused masked input without logging the plaintext value to transcripts or
+// failure bundles.
+func (sc *ScenarioContext) TypeDisposableToken(ctx context.Context) error {
+	if sc.session == nil {
+		return errors.New("cannot type disposable token before Start")
+	}
+	if sc.Env.Token == "" {
+		return errors.New("missing disposable Jenkins token in environment info")
+	}
+	return sc.session.TypeRedacted(ctx, sc.Env.Token)
+}
 
 // OwnedJobName returns a deterministic job name scoped exclusively to this
 // suite and scenario so mutating scenarios can isolate Jenkins mutations.

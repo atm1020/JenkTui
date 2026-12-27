@@ -234,6 +234,7 @@ func (s *Session) captureScreen(ctx context.Context, styled bool) (string, error
 	}
 	raw, err := s.tmux(ctx, args...)
 	if err == nil {
+		raw = expandMarginTabs(raw, s.cfg.Cols)
 		s.history.add(HistoryKindFrame, raw)
 	}
 	return raw, err

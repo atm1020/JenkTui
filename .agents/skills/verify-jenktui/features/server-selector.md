@@ -142,7 +142,12 @@ Steps:
 
 Historical verification: 2026-10-03 (`dist/verify/proof-server/`). Setup,
 private-CA failure/recovery, Favorites scope, and remembered restart were
-re-driven 2026-11-08 (`dist/verify/maintain-server/`).
+re-driven 2026-11-08 (`dist/verify/maintain-server/`). Automated coverage:
+`task test:e2e -- -scenario server-identity-lifecycle` covers startup picker,
+`Local`/`Local B` switching by `ctrl+s` and palette (`P` → `Switch Server`),
+scoped Favorites and empty My Runs isolation, local add/edit/delete confirmation
+(default `No`, cancel, confirm), and remembered startup on restart. TLS/private
+CA and 0-server first-run setup remain recipe-only.
 
 ## Gotchas
 

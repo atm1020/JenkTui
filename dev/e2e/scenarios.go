@@ -109,6 +109,18 @@ func registerDefaultScenarios(reg *Registry) error {
 	if err := registerBuildArtifactsScenarios(reg); err != nil {
 		return err
 	}
+	if err := registerServerIdentityScenarios(reg); err != nil {
+		return err
+	}
+	if err := registerMyRunsScenarios(reg); err != nil {
+		return err
+	}
+	if err := registerMyRunsActorScenarios(reg); err != nil {
+		return err
+	}
+	if err := registerStoreSchemaScenarios(reg); err != nil {
+		return err
+	}
 	return nil
 }
 

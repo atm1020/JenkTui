@@ -37,6 +37,8 @@ type fakeDriverSession struct {
 	downCalls     int
 	doctorCalls   int
 	snaps         []string
+	redactedTypes []string
+	resizes       [][2]int
 	screen        string
 	upErr         error
 	restartErr    error
@@ -230,6 +232,16 @@ func (f *fakeDriverSession) ObserveKeyTransition(context.Context, string, driver
 	return driver.TransitionResult{}, errors.New("unexpected transition observation in fake session")
 }
 func (f *fakeDriverSession) Type(_ context.Context, _ string) error { return nil }
+func (f *fakeDriverSession) TypeRedacted(_ context.Context, text string) error {
+	f.redactedTypes = append(f.redactedTypes, text)
+	return nil
+}
+
+func (f *fakeDriverSession) Resize(_ context.Context, cols, rows int) error {
+	f.resizes = append(f.resizes, [2]int{cols, rows})
+	return nil
+}
+
 func (f *fakeDriverSession) QueryDB(_ context.Context, _ string) (string, error) {
 	return "cnt\n---\n0\n", nil
 }

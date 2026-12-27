@@ -93,6 +93,27 @@
       ]
     },
     {
+      "scenario": "my-runs-actors-second-process",
+      "suite": "full",
+      "routes": [
+        "trigger-and-my-runs/agent-trigger"
+      ]
+    },
+    {
+      "scenario": "my-runs-controls",
+      "suite": "full",
+      "routes": [
+        "job-and-build/build-from-my-runs",
+        "job-and-build/job-from-my-runs",
+        "trigger-and-my-runs/my-runs-delete",
+        "trigger-and-my-runs/my-runs-filter",
+        "trigger-and-my-runs/my-runs-from-favorites",
+        "trigger-and-my-runs/my-runs-key",
+        "trigger-and-my-runs/my-runs-palette",
+        "trigger-and-my-runs/my-runs-sort"
+      ]
+    },
+    {
       "scenario": "parallel-build-logs",
       "suite": "full",
       "routes": [
@@ -126,6 +147,34 @@
         "log-viewer/unzoom-from-log",
         "search-and-browse/open-key",
         "search-and-browse/query-job"
+      ]
+    },
+    {
+      "scenario": "server-identity-lifecycle",
+      "suite": "full",
+      "routes": [
+        "home-theme-help/start-from-picker",
+        "home-theme-help/start-remembered-server",
+        "server-selector/add",
+        "server-selector/delete",
+        "server-selector/edit",
+        "server-selector/startup-picker",
+        "server-selector/switch-key",
+        "server-selector/switch-palette"
+      ]
+    },
+    {
+      "scenario": "store-refuse-beta-v2",
+      "suite": "full",
+      "routes": [
+        "trigger-and-my-runs/store-beta-refused"
+      ]
+    },
+    {
+      "scenario": "store-upgrade-v1",
+      "suite": "full",
+      "routes": [
+        "trigger-and-my-runs/store-upgrade"
       ]
     },
     {
@@ -209,12 +258,8 @@
     "favorites/open-result",
     "favorites/history-job",
     "favorites/history-container",
-    "home-theme-help/start-remembered-server",
-    "home-theme-help/start-from-picker",
     "job-and-build/job-from-folder",
     "job-and-build/job-from-favorites",
-    "job-and-build/job-from-my-runs",
-    "job-and-build/build-from-my-runs",
     "job-and-build/open-in-browser",
     "log-viewer/open-from-job",
     "log-viewer/open-from-my-runs",
@@ -235,23 +280,10 @@
     "search-and-browse/folder-from-favorites",
     "search-and-browse/folder-from-folder",
     "search-and-browse/filter-folder",
-    "server-selector/startup-picker",
     "server-selector/startup-setup",
-    "server-selector/switch-key",
-    "server-selector/switch-palette",
-    "server-selector/add",
-    "server-selector/edit",
-    "server-selector/delete",
     "server-selector/private-ca",
     "trigger-and-my-runs/trigger-from-build",
     "trigger-and-my-runs/trigger-from-my-runs",
-    "trigger-and-my-runs/dynamic-params",
-    "trigger-and-my-runs/my-runs-palette",
-    "trigger-and-my-runs/my-runs-from-favorites",
-    "trigger-and-my-runs/my-runs-filter",
-    "trigger-and-my-runs/my-runs-sort",
-    "trigger-and-my-runs/my-runs-delete",
-    "trigger-and-my-runs/agent-trigger",
-    "trigger-and-my-runs/store-upgrade"
+    "trigger-and-my-runs/dynamic-params"
   ]
 }
