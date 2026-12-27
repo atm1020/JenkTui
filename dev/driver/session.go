@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	tmuxConfig  = "set -g remain-on-exit on\nset -g history-limit 10000\nset -g default-terminal tmux-256color\n"
+	tmuxConfig  = "set -g remain-on-exit on\nset -g history-limit 10000\nset -g default-terminal tmux-256color\nset -g set-clipboard on\n"
 	evidDirMode = 0o700
 )
 
@@ -241,6 +241,13 @@ func (s *Session) captureScreen(ctx context.Context, styled bool) (string, error
 
 // RecentFrames returns the bounded in-memory history. It contains raw screens.
 func (s *Session) RecentFrames() FrameHistory { return s.history.snapshot() }
+
+// PasteBuffer returns the current paste buffer from this session's private tmux
+// server, allowing tests to inspect OSC 52 clipboard writes without touching
+// the host clipboard.
+func (s *Session) PasteBuffer(ctx context.Context) (string, error) {
+	return s.tmux(ctx, "show-buffer")
+}
 
 // appendTranscript ensures the evidence directory exists (mode 0700) and appends
 // raw content to transcript.log, surfacing any filesystem error to the caller.

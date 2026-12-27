@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"time"
 
 	"github.com/atm1020/jenktui/dev/driver"
 )
@@ -27,7 +28,7 @@ func registerErrorDetailsScenarios(reg *Registry) error {
 		},
 		Suite:       FullSuiteName,
 		SeedProfile: SeedProfileSmoke,
-		Description: "Verify framed HTML 404 missing-build error (warning, copy HTML to isolated clipboard, no HTML rendering, Escape dismissal) and non-HTML error without copy action",
+		Description: "Verify framed HTML 404 missing-build error (warning, exact OSC 52 HTML copy in private tmux buffer, no HTML rendering, Escape dismissal) and non-HTML error without copy action",
 		Run:         runErrorDetailsDialogs,
 	})
 }
@@ -42,8 +43,8 @@ func runErrorDetailsDialogs(ctx context.Context, sc *ScenarioContext) error {
 		return fmt.Errorf("starting controlled fault proxy: %w", err)
 	}
 
-	// Isolate clipboard/display environment from the host so OSC 52 copy stays inside
-	// the private detached tmux session.
+	// Isolate display/notification env and rely on the private tmux server's
+	// set-clipboard on buffer to capture and verify the OSC 52 HTML copy payload.
 	up, err := sc.Start(ctx,
 		WithJenkinsURL(proxy.URL()),
 		WithIsolatedNotifications(),
@@ -66,7 +67,7 @@ func runErrorDetailsDialogs(ctx context.Context, sc *ScenarioContext) error {
 	if err != nil {
 		return err
 	}
-	sc.RecordPrecondition("clipboard isolation", "DISPLAY/WAYLAND_DISPLAY unset, synthetic HTML only", "isolated", nil)
+	sc.RecordPrecondition("osc52 capture", "private detached tmux server with set-clipboard on, synthetic HTML only", "configured", nil)
 
 	buildNum := baseline.Builds[0].Number
 	if err := openJobViaGlobalSearch(ctx, sess, navJobName, navJobPath, navJobParent, navJobCrumbRe, int(buildNum)); err != nil {
@@ -76,19 +77,13 @@ func runErrorDetailsDialogs(ctx context.Context, sc *ScenarioContext) error {
 		return err
 	}
 
-	// 1. Missing-build synthetic HTML 404 + copy to isolated clipboard + Escape dismissal.
+	// 1. Missing-build synthetic HTML 404 + copy to isolated tmux OSC 52 buffer + Escape dismissal.
 	if err := verifyMissingBuildHTMLError(ctx, sc, sess, proxy, buildNum); err != nil {
-		proxy.Clear()
 		return err
 	}
 
 	// 2. Non-HTML trigger error: framed dialog without warning or copy action.
-	if err := verifyNonHTMLTriggerError(ctx, sc, sess, proxy, baseline); err != nil {
-		proxy.Clear()
-		return err
-	}
-
-	return nil
+	return verifyNonHTMLTriggerError(ctx, sc, sess, proxy, baseline)
 }
 
 func verifyMissingBuildHTMLError(ctx context.Context, sc *ScenarioContext, sess DriverSession, proxy *FaultProxy, buildNum int64) error {
@@ -120,7 +115,8 @@ func verifyMissingBuildHTMLError(ctx context.Context, sc *ScenarioContext, sess 
 	}
 	sc.RecordAssertion("missing-build HTML 404 dialog", "framed dialog with 404, warning, copy HTML, no rendered HTML", "observed", nil)
 
-	// Exercise copy only with synthetic content and isolated terminal.
+	// Exercise copy only with synthetic content and verify the exact OSC 52 payload
+	// captured inside the private tmux server's paste buffer.
 	if err := sess.SendKeys(ctx, "y"); err != nil {
 		return fmt.Errorf("pressing y to copy synthetic HTML: %w", err)
 	}
@@ -132,10 +128,27 @@ func verifyMissingBuildHTMLError(ctx context.Context, sc *ScenarioContext, sess 
 	); err != nil {
 		return err
 	}
+	bufReader, ok := sess.(interface {
+		PasteBuffer(context.Context) (string, error)
+	})
+	if !ok {
+		return fmt.Errorf("driver session %T does not expose PasteBuffer for OSC 52 payload verification", sess)
+	}
+	var gotClipboard string
+	if err := driver.PollObservation(ctx, driver.DefaultWaitTimeout, 200*time.Millisecond, func(ctx context.Context) (bool, error) {
+		buf, err := bufReader.PasteBuffer(ctx)
+		if err != nil {
+			return false, nil
+		}
+		gotClipboard = buf
+		return buf == syntheticMissingBuildHTML, nil
+	}); err != nil {
+		return fmt.Errorf("verifying OSC 52 copied HTML payload in private tmux buffer: got %q, want %q (%w)", gotClipboard, syntheticMissingBuildHTML, err)
+	}
 	if err := snap(ctx, sess, "error-02-html-copied"); err != nil {
 		return err
 	}
-	sc.RecordAssertion("HTML copy dispatch", "HTML sent to clipboard while dialog stays open", "observed", nil)
+	sc.RecordAssertion("HTML copy payload", fmt.Sprintf("exact %d-byte synthetic HTML in private tmux buffer", len(syntheticMissingBuildHTML)), fmt.Sprintf("%d bytes matched", len(gotClipboard)), nil)
 
 	if err := sess.SendKeys(ctx, "Escape"); err != nil {
 		return fmt.Errorf("dismissing HTML 404 error dialog: %w", err)
@@ -147,11 +160,7 @@ func verifyMissingBuildHTMLError(ctx context.Context, sc *ScenarioContext, sess 
 		return err
 	}
 	sc.RecordAssertion("HTML dialog dismissal", "dialog closed on Escape", "closed", nil)
-	// Return to the job view if the failed build page stayed on the stack.
-	if err := ensureBackOnMobileAppJob(ctx, sess); err != nil {
-		return err
-	}
-	return nil
+	return assertBackOnMobileAppJob(ctx, sess)
 }
 
 func verifyNonHTMLTriggerError(ctx context.Context, sc *ScenarioContext, sess DriverSession, proxy *FaultProxy, baseline triggerJob) error {
@@ -200,17 +209,8 @@ func assertErrorDialogSubtitle(ctx context.Context, sess DriverSession, title st
 	return mustWait(ctx, sess, "verifying error dialog frame subtitle for "+title, driver.ScreenRegion(), driver.PresentRegex(re))
 }
 
-func ensureBackOnMobileAppJob(ctx context.Context, sess DriverSession) error {
-	screen, err := sess.Screen(ctx)
-	if err != nil {
-		return err
-	}
-	if navJobCrumbRe.MatchString(screen) && regexp.MustCompile(`Checkout`).MatchString(screen) {
-		return nil
-	}
-	if err := sess.SendKeys(ctx, "b"); err != nil {
-		return fmt.Errorf("returning to mobile-app job after failed build open: %w", err)
-	}
-	_, err = sess.WaitCrumb(ctx, navJobCrumbRe, driver.DefaultWaitTimeout)
-	return err
+var mobileAppJobHeaderRe = regexp.MustCompile(`╭─ job ─ DevTeam .* Frontend .* mobile-app`)
+
+func assertBackOnMobileAppJob(ctx context.Context, sess DriverSession) error {
+	return mustWait(ctx, sess, "verifying return to mobile-app job view after error dialog dismissal", driver.ScreenRegion(), driver.PresentRegex(mobileAppJobHeaderRe))
 }
