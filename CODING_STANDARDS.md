@@ -15,9 +15,9 @@ maintenance before reporting completion.
 
 ## Live verification
 
-Run live verification after changes under `src/ui/`, `src/poll/`, `src/store/`,
-`src/notification/`, `src/config/`, `src/context/` (including keybindings),
-`src/buildstatus/`, `src/jobref/`, or `main.go`.
+Run live verification after changes under `src/ui/`, `src/core/`, `src/poll/`,
+`src/store/`, `src/notification/`, `src/config/`, `src/context/` (including
+keybindings), `src/buildstatus/`, `src/jobref/`, or `main.go`.
 
 Follow [verify-jenktui](.agents/skills/verify-jenktui/SKILL.md) and the matching
 recipe in its [feature index](.agents/skills/verify-jenktui/features/README.md).
