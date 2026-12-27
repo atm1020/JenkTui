@@ -145,12 +145,14 @@ Steps:
     (or `/consoleText` if an `echo` was inserted inside `steps`) that the
     replayed build on Jenkins contains `verify-replay-edit`. Remove
     `$EDIT_SCRIPT` after `down`.
-- **Narrow-terminal dialogs (`JT_COLS=60 JT_ROWS=20`).**
-  - Launch `JT_COLS=60 JT_ROWS=20 $J up RUN`. Open `Build Parameters` (`p` on a
-    completed build page of a parameterized job such as `deploy-service` or
-    `all-param-types`) and `Download artifacts` (`d` on `artifact-generator`),
-    and verify `j`/`k` scrolling, `first-last/total` readouts, and frame/line
-    clamping with zero horizontal overflow.
+- **Narrow-terminal dialogs (`JT_COLS=80 JT_ROWS=24`).**
+  - Launch `JT_COLS=80 JT_ROWS=24 $J up RUN` (the minimum supported terminal
+    size; smaller terminals render the `Terminal too small` guard instead of
+    app dialogs). Open `Build Parameters` (`p` on a completed build page of a
+    parameterized job such as `deploy-service` or `all-param-types`) and
+    `Download artifacts` (`d` on `artifact-generator`), and verify `j`/`k`
+    scrolling, `first-last/total` readouts, and frame/line clamping with zero
+    horizontal overflow.
 - **Cancel.**
   - On long-running-scan, run
     `$J keys RUN C-b && $J wait RUN 'Are you sure you want to trigger' && $J keys RUN y && $J crumb RUN 'Build triggered' 10`.
