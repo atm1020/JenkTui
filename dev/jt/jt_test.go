@@ -80,7 +80,7 @@ func TestHelp(t *testing.T) {
 }
 
 func TestEveryHelpHasExamples(t *testing.T) {
-	helps := map[string]string{"list": helpList}
+	helps := map[string]string{"list": helpList, "watch": helpWatch}
 	for name, cmd := range commands {
 		helps[name] = cmd.help
 	}

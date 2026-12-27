@@ -99,6 +99,32 @@ A summary with a removed scenario or changed suite/route set is rejected rather 
 
 [`coverage_routes.json`](../dev/e2e/coverage_routes.json) owns stable `feature/entry` IDs, entry points and observable outcomes. A feature ID is the file stem of its [live recipe](../.agents/skills/verify-jenktui/features/README.md). Add new routes there, then reference the exact IDs in the scenario `Routes` field in [`scenarios.go`](../dev/e2e/scenarios.go); the executable registry selects suite members, and the baseline records reviewed membership. Use a new ID when the route contract materially changes. For example, `favorites/open-key` is registered by `favorites-lifecycle`, but `favorites/open-palette` and `favorites/open-scope-switch` are gaps. `trigger-my-runs` submits from the job page and observes the exact My Runs row's spinner before the re-trigger confirmation. It dismisses that confirmation, so `trigger-and-my-runs/my-runs-trigger-feedback` is covered but `trigger-and-my-runs/trigger-from-my-runs` (which includes submitting and tracking a second build) remains a gap.
 
+## Watching a run locally
+
+To watch a live `jt up` instance from another terminal without resizing it or
+sending keys:
+
+```bash
+go run ./dev/jt attach <RUN>     # read-only, ignore-size; detach with Ctrl+b d
+```
+
+To follow an E2E suite run across scenario restarts (attaches read-only to the
+newest live `jtv-*` socket owned by your user under `${TMUX_TMPDIR:-/tmp}/tmux-<uid>/`,
+and reattaches automatically when the next scenario starts):
+
+```bash
+go run ./dev/jt watch             # exits 1 if no E2E run is active
+go run ./dev/jt watch --wait 60s  # wait up to 60s for the first scenario
+go run ./dev/jt watch --gap 30s   # wait up to 30s between scenarios (default 15s)
+```
+
+Press `Ctrl+b d` while attached to detach and stop watching cleanly (`Ctrl+C`
+stops `watch` while waiting between scenarios). The driver's
+`window-size manual` setting pins the app's pane size; `-f ignore-size` is
+passed as well but does not prevent resizing a lone client on all tmux
+versions. Both commands only touch `jtv-*` sockets owned by the current user
+and never send keys, create, or kill tmux servers.
+
 ## Replay a recorded failure
 
 Use `go run ./dev/jt inspect <failure-bundle>` for offline triage, or follow [investigate-jenktui-e2e](../.agents/skills/investigate-jenktui-e2e/SKILL.md) for the end-to-end failure-to-fix workflow. To check whether a supported failure recurs against fresh Jenkins and the current checkout:
