@@ -97,6 +97,9 @@ func registerDefaultScenarios(reg *Registry) error {
 	if err := registerParallelBuildScenarios(reg); err != nil {
 		return err
 	}
+	if err := registerJobStatesScenarios(reg); err != nil {
+		return err
+	}
 	return nil
 }
 

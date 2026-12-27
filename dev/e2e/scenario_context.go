@@ -7,11 +7,16 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/atm1020/jenktui/dev/driver"
@@ -108,6 +113,72 @@ func WithEditor(editor string) StartOption {
 	return func(cfg *driver.Config) {
 		cfg.Editor = editor
 	}
+}
+
+// WithJenkinsURL overrides the loopback Jenkins endpoint for this scenario
+// (for example, to route traffic through a scenario-owned FaultProxy).
+func WithJenkinsURL(jenkinsURL string) StartOption {
+	return func(cfg *driver.Config) {
+		cfg.JenkinsURL = jenkinsURL
+	}
+}
+
+// FaultProxy is a loopback reverse proxy forwarding to the suite Jenkins
+// controller that lets a scenario inject controlled HTTP errors on specific
+// paths and clear them to prove error recovery without touching shared Jenkins.
+type FaultProxy struct {
+	mu          sync.Mutex
+	pathSubstr  string
+	statusCode  int
+	server      *httptest.Server
+}
+
+// URL returns the loopback base URL of the proxy.
+func (p *FaultProxy) URL() string {
+	return p.server.URL
+}
+
+// SetPathStatus causes requests whose URL path contains substr to return status.
+func (p *FaultProxy) SetPathStatus(substr string, status int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.pathSubstr = substr
+	p.statusCode = status
+}
+
+// Clear removes any active fault rule so all requests pass through to Jenkins.
+func (p *FaultProxy) Clear() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.pathSubstr = ""
+	p.statusCode = 0
+}
+
+// StartFaultProxy launches a scenario-owned loopback proxy targeting
+// sc.Env.JenkinsURL and registers cleanup on scenario teardown.
+func (sc *ScenarioContext) StartFaultProxy() (*FaultProxy, error) {
+	target, err := url.Parse(sc.Env.JenkinsURL)
+	if err != nil {
+		return nil, fmt.Errorf("parsing suite Jenkins URL %q: %w", sc.Env.JenkinsURL, err)
+	}
+	rp := httputil.NewSingleHostReverseProxy(target)
+	fp := &FaultProxy{}
+	fp.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fp.mu.Lock()
+		substr := fp.pathSubstr
+		status := fp.statusCode
+		fp.mu.Unlock()
+		if substr != "" && status != 0 && strings.Contains(r.URL.Path, substr) {
+			http.Error(w, fmt.Sprintf("controlled E2E fault HTTP %d", status), status)
+			return
+		}
+		rp.ServeHTTP(w, r)
+	}))
+	sc.DeferCleanup(func(context.Context) error {
+		fp.server.Close()
+		return nil
+	})
+	return fp, nil
 }
 
 // ScenarioContext owns one scenario's isolated process, private tmux server,

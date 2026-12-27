@@ -85,6 +85,14 @@
       ]
     },
     {
+      "scenario": "job-states-recovery",
+      "suite": "full",
+      "routes": [
+        "job-and-build/job-poll-failure",
+        "job-and-build/job-unsupported"
+      ]
+    },
+    {
       "scenario": "parallel-build-logs",
       "suite": "full",
       "routes": [
@@ -188,8 +196,6 @@
     "job-and-build/job-from-folder",
     "job-and-build/job-from-favorites",
     "job-and-build/job-from-my-runs",
-    "job-and-build/job-unsupported",
-    "job-and-build/job-poll-failure",
     "job-and-build/build-from-my-runs",
     "job-and-build/open-in-browser",
     "log-viewer/open-from-job",
