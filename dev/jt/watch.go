@@ -36,15 +36,20 @@ type tmuxRunner interface {
 
 // watchEnv groups injectable dependencies for attach and watch.
 type watchEnv struct {
-	sockDir    string
-	uid        int
-	isSocket   func(os.FileInfo) bool
-	ownedBy    func(os.FileInfo, int) bool
-	runner     tmuxRunner
-	now        func() time.Time
-	sleep      func(context.Context, time.Duration) error
-	stderr     io.Writer
-	attachNote func(w io.Writer, sockName string)
+	sockDir  string
+	uid      int
+	isSocket func(os.FileInfo) bool
+	ownedBy  func(os.FileInfo, int) bool
+	runner   tmuxRunner
+	now      func() time.Time
+	sleep    func(context.Context, time.Duration) error
+	stderr   io.Writer
+}
+
+func (env watchEnv) logf(format string, args ...any) {
+	if env.stderr != nil {
+		fmt.Fprintf(env.stderr, format, args...)
+	}
 }
 
 func defaultWatchEnv(stderr io.Writer) (watchEnv, error) {
@@ -112,18 +117,10 @@ func (env watchEnv) validateSocketPath(sockName string) (socketInfo, error) {
 	if err != nil {
 		return socketInfo{}, err
 	}
-	isSocket := env.isSocket
-	if isSocket == nil {
-		isSocket = func(fi os.FileInfo) bool { return fi.Mode()&os.ModeSocket != 0 }
-	}
-	if !isSocket(info) {
+	if !env.isSocket(info) {
 		return socketInfo{}, fmt.Errorf("refusing %s: not a Unix socket", sockPath)
 	}
-	ownedBy := env.ownedBy
-	if ownedBy == nil {
-		ownedBy = socketOwnedBy
-	}
-	if !ownedBy(info, env.uid) {
+	if !env.ownedBy(info, env.uid) {
 		return socketInfo{}, fmt.Errorf("refusing %s: not owned by uid %d", sockPath, env.uid)
 	}
 	return socketInfo{
@@ -213,11 +210,7 @@ func (env watchEnv) attachToSocket(ctx context.Context, sockName string) error {
 	if !env.runner.HasSession(ctx, sock.Path) {
 		return fmt.Errorf("no live tmux session %q on %s", tmuxSessionName, sock.Name)
 	}
-	if env.attachNote != nil {
-		env.attachNote(env.stderr, sock.Name)
-	} else if env.stderr != nil {
-		fmt.Fprintf(env.stderr, "jt: attaching read-only to %s (session %s; detach with Ctrl+b d)\n", sock.Name, tmuxSessionName)
-	}
+	env.logf("jt: attaching read-only to %s (session %s; detach with Ctrl+b d)\n", sock.Name, tmuxSessionName)
 	return env.runner.Attach(ctx, sock.Path)
 }
 
@@ -246,9 +239,7 @@ func (env watchEnv) watch(ctx context.Context, opts watchOptions) error {
 		if opts.wait <= 0 {
 			return fmt.Errorf("no active E2E run found (no live %s* tmux socket in %s)", tmuxSocketPrefix, env.sockDir)
 		}
-		if env.stderr != nil {
-			fmt.Fprintf(env.stderr, "jt: waiting up to %s for an active E2E run in %s...\n", opts.wait, env.sockDir)
-		}
+		env.logf("jt: waiting up to %s for an active E2E run in %s...\n", opts.wait, env.sockDir)
 		sock, ok, err = env.waitForLiveSocket(ctx, opts.wait, opts.poll)
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
@@ -262,9 +253,7 @@ func (env watchEnv) watch(ctx context.Context, opts watchOptions) error {
 	}
 
 	for {
-		if env.stderr != nil {
-			fmt.Fprintf(env.stderr, "jt: watching %s (read-only; Ctrl+b d detaches, Ctrl+C stops while waiting)\n", sock.Name)
-		}
+		env.logf("jt: watching %s (read-only; Ctrl+b d detaches, Ctrl+C stops while waiting)\n", sock.Name)
 		attachErr := env.runner.Attach(ctx, sock.Path)
 		if ctx.Err() != nil || errors.Is(attachErr, context.Canceled) {
 			return nil
@@ -276,14 +265,10 @@ func (env watchEnv) watch(ctx context.Context, opts watchOptions) error {
 			if attachErr != nil {
 				return fmt.Errorf("attach to %s failed while session is still live: %w", sock.Name, attachErr)
 			}
-			if env.stderr != nil {
-				fmt.Fprintf(env.stderr, "jt: detached from %s\n", sock.Name)
-			}
+			env.logf("jt: detached from %s\n", sock.Name)
 			return nil
 		}
-		if env.stderr != nil {
-			fmt.Fprintf(env.stderr, "jt: %s ended; waiting up to %s for next scenario...\n", sock.Name, opts.gap)
-		}
+		env.logf("jt: %s ended; waiting up to %s for next scenario...\n", sock.Name, opts.gap)
 		next, found, err := env.waitForLiveSocket(ctx, opts.gap, opts.poll)
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
@@ -292,9 +277,7 @@ func (env watchEnv) watch(ctx context.Context, opts watchOptions) error {
 			return err
 		}
 		if !found {
-			if env.stderr != nil {
-				fmt.Fprintf(env.stderr, "jt: no next scenario found; E2E run finished\n")
-			}
+			env.logf("jt: no next scenario found; E2E run finished\n")
 			return nil
 		}
 		sock = next
