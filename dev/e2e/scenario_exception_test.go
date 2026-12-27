@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -138,5 +139,112 @@ func TestSuiteExceptionVerdicts(t *testing.T) {
 				t.Fatalf("coverage result = %+v, want %s and issue %s", got, tc.status, x.Issue)
 			}
 		})
+	}
+}
+
+func TestValidateSkippedChecks(t *testing.T) {
+	now := time.Date(2026, 8, 24, 0, 0, 0, 0, time.UTC)
+	base := Scenario{
+		ID:     "sample-scenario",
+		Routes: []string{"favorites/open-key", "favorites/remove"},
+	}
+	for _, tc := range []struct {
+		name   string
+		checks []SkippedCheck
+		want   string
+	}{
+		{"valid with route and expiry", []SkippedCheck{{Check: "tail-track", Issue: "ATM-76", Reason: "flaky race", Expires: "2026-08-25", Routes: []string{"favorites/remove"}}}, ""},
+		{"valid without expiry", []SkippedCheck{{Check: "tail-track", Issue: "ATM-76", Reason: "flaky race"}}, ""},
+		{"invalid check ID", []SkippedCheck{{Check: "Bad ID", Issue: "ATM-76", Reason: "flaky race"}}, "valid check ID"},
+		{"duplicate check ID", []SkippedCheck{
+			{Check: "tail-track", Issue: "ATM-76", Reason: "flaky race"},
+			{Check: "tail-track", Issue: "ATM-77", Reason: "dup"},
+		}, "repeats skipped check"},
+		{"missing issue", []SkippedCheck{{Check: "tail-track", Reason: "flaky race"}}, "tracked issue ID"},
+		{"missing reason", []SkippedCheck{{Check: "tail-track", Issue: "ATM-76", Reason: "  "}}, "requires a reason"},
+		{"expired today", []SkippedCheck{{Check: "tail-track", Issue: "ATM-76", Reason: "flaky race", Expires: "2026-08-24"}}, "expired on"},
+		{"unknown route", []SkippedCheck{{Check: "tail-track", Issue: "ATM-76", Reason: "flaky race", Routes: []string{"other/route"}}}, "not owned by the scenario"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sc := base
+			sc.SkippedChecks = tc.checks
+			err := sc.validateSkippedChecks(now)
+			if tc.want == "" && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("error = %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestSkippedCheckCoverageAndExecutor(t *testing.T) {
+	skip := SkippedCheck{
+		Check:   "tail-track",
+		Issue:   "ATM-76",
+		Reason:  "nondeterministic product race",
+		Expires: time.Now().UTC().AddDate(0, 0, 2).Format(time.DateOnly),
+		Routes:  []string{"favorites/direct"},
+	}
+	sc := Scenario{
+		ID:            "sample-skip-check",
+		Suite:         FullSuiteName,
+		SeedProfile:   SeedProfileSmoke,
+		Routes:        []string{"favorites/direct", "favorites/palette"},
+		SkippedChecks: []SkippedCheck{skip},
+		Run: func(_ context.Context, ctx *ScenarioContext) error {
+			if !ctx.SkipCheck("tail-track") {
+				return errors.New("expected declared check to be skipped")
+			}
+			if ctx.SkipCheck("undeclared-check") {
+				return errors.New("undeclared check must not be skipped")
+			}
+			return nil
+		},
+	}
+	var out strings.Builder
+	res := newIsolatedScenarioExecutor(nil)(context.Background(), ScenarioExecRequest{
+		SuiteRunID:    "test-run",
+		Index:         1,
+		Scenario:      sc,
+		SuiteStateDir: t.TempDir(),
+		SuiteEvidDir:  t.TempDir(),
+		Stdout:        &out,
+	})
+	if !res.Passed || len(res.SkippedChecks) != 1 || res.SkippedChecks[0].Check != "tail-track" {
+		t.Fatalf("unexpected scenario result: %+v", res)
+	}
+	res.Routes = slices.Clone(sc.Routes)
+	reg := NewRegistry()
+	if err := reg.Register(sc); err != nil {
+		t.Fatal(err)
+	}
+	m, err := loadCoverageManifest(strings.NewReader(testCoverageManifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	overlay, err := buildCoverageReport(m, reg, &SuiteReport{RunID: "test-run", Passed: true, Scenarios: []ScenarioResult{res}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotSkipped := overlay.Routes[0].Scenarios[0]
+	if gotSkipped.Status != coverageSkipped || gotSkipped.Exception == nil || gotSkipped.Exception.Issue != "ATM-76" {
+		t.Fatalf("skipped check route reported %+v, want skipped ATM-76", gotSkipped)
+	}
+	gotSibling := overlay.Routes[1].Scenarios[0]
+	if gotSibling.Status != coveragePassed || gotSibling.Exception != nil {
+		t.Fatalf("sibling route reported %+v, want passed without exception", gotSibling)
+	}
+	// If the scenario fails, the skipped check route must NOT mask the failure as skipped.
+	failedRes := res
+	failedRes.Passed = false
+	failedRes.Error = "mandatory check failed"
+	failedOverlay, err := buildCoverageReport(m, reg, &SuiteReport{RunID: "test-run", Passed: false, Scenarios: []ScenarioResult{failedRes}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := failedOverlay.Routes[0].Scenarios[0].Status; got != coverageFailed {
+		t.Fatalf("failed scenario route reported %s, want failed", got)
 	}
 }

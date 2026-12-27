@@ -282,13 +282,33 @@ type ScenarioContext struct {
 	stdout         io.Writer
 	stderr         io.Writer
 
-	session      DriverSession
-	recorder     *driver.MemoryRecorder
-	started      bool
-	restartCount int
-	cleanups     []func(context.Context) error
-	lastCfg      driver.Config
-	startedAt    time.Time
+	session       DriverSession
+	recorder      *driver.MemoryRecorder
+	started       bool
+	restartCount  int
+	cleanups      []func(context.Context) error
+	skippedChecks []SkippedCheck
+	lastCfg       driver.Config
+	startedAt     time.Time
+}
+
+// SkipCheck records and returns true when checkID is declared in the
+// scenario's SkippedChecks, allowing the scenario to skip that single assertion
+// while continuing to execute all remaining mandatory checks.
+func (sc *ScenarioContext) SkipCheck(checkID string) bool {
+	for _, skip := range sc.Scenario.SkippedChecks {
+		if skip.Check != checkID {
+			continue
+		}
+		if !slices.ContainsFunc(sc.skippedChecks, func(s SkippedCheck) bool { return s.Check == checkID }) {
+			sc.skippedChecks = append(sc.skippedChecks, skip)
+			if sc.stdout != nil {
+				fmt.Fprintf(sc.stdout, "e2e: skipped check %s (%s): %s\n", skip.Check, skip.Issue, skip.Reason)
+			}
+		}
+		return true
+	}
+	return false
 }
 
 type recorderSetter interface {
@@ -809,6 +829,7 @@ func newIsolatedScenarioExecutor(factory SessionFactory) ScenarioExecutor {
 			Suite:           req.Scenario.Suite,
 			Passed:          runErr == nil,
 			ExpectedFailure: expected,
+			SkippedChecks:   slices.Clone(sc.skippedChecks),
 			DurationMS:      time.Since(start).Milliseconds(),
 			EvidenceDir:     sc.EvidenceDir(),
 		}

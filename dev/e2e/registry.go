@@ -49,9 +49,10 @@ type Scenario struct {
 	Routes      []string // Exact feature/entry IDs proved by this scenario.
 	Suite       string   // smoke also runs in full; full is regression-only.
 	SeedProfile SeedProfile
-	Description string
-	Exception   *ScenarioException
-	Run         func(ctx context.Context, sc *ScenarioContext) error
+	Description   string
+	Exception     *ScenarioException
+	SkippedChecks []SkippedCheck
+	Run           func(ctx context.Context, sc *ScenarioContext) error
 }
 
 // Selection chooses scenarios by suite and/or ordered stable scenario IDs.

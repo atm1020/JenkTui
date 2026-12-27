@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/atm1020/jenktui/dev/driver"
@@ -82,6 +83,7 @@ type ScenarioResult struct {
 	Skipped         bool               `json:"skipped,omitempty"`
 	ExpectedFailure bool               `json:"expected_failure,omitempty"` // An exact match, or a pass with an active expected-failure declaration.
 	Exception       *ScenarioException `json:"exception,omitempty"`
+	SkippedChecks   []SkippedCheck     `json:"skipped_checks,omitempty"`
 	Error           string             `json:"error,omitempty"`
 	DurationMS      int64              `json:"duration_ms"`
 	EvidenceDir     string             `json:"evidence_dir,omitempty"`
@@ -395,7 +397,15 @@ func (r *SuiteRunner) Run(ctx context.Context) (report SuiteReport, retErr error
 		case coverageExpectedFailure:
 			fmt.Fprintf(out, "e2e: %s %s (%dms, %s; expires %s)\n", status, sc.ID, res.DurationMS, sc.Exception.Issue, sc.Exception.Expires)
 		case coveragePassed:
-			fmt.Fprintf(out, "e2e: %s %s (%dms)\n", status, sc.ID, res.DurationMS)
+			if len(res.SkippedChecks) > 0 {
+				var labels []string
+				for _, skip := range res.SkippedChecks {
+					labels = append(labels, fmt.Sprintf("%s %s", skip.Check, skip.Issue))
+				}
+				fmt.Fprintf(out, "e2e: %s %s (%dms; skipped checks: %s)\n", status, sc.ID, res.DurationMS, strings.Join(labels, ", "))
+			} else {
+				fmt.Fprintf(out, "e2e: %s %s (%dms)\n", status, sc.ID, res.DurationMS)
+			}
 		default:
 			fmt.Fprintf(errOut, "e2e: %s %s (%dms): %s\n", status, sc.ID, res.DurationMS, res.Error)
 			runErrs = append(runErrs, fmt.Errorf("scenario %s: %s: %s", sc.ID, status, res.Error))

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -11,6 +12,17 @@ import (
 )
 
 var issueIDPattern = regexp.MustCompile(`^[A-Z][A-Z0-9]*-[1-9][0-9]*$`)
+
+// SkippedCheck declares a single assertion skipped inside a scenario that
+// continues executing its remaining mandatory checks. Routes lists any scenario
+// routes that must report skipped instead of passed while this check is skipped.
+type SkippedCheck struct {
+	Check   string   `json:"check"`
+	Issue   string   `json:"issue"`
+	Reason  string   `json:"reason"`
+	Expires string   `json:"expires,omitempty"`
+	Routes  []string `json:"routes,omitempty"`
+}
 
 // A nil Failure declares a skip; otherwise the scenario must reach and fail
 // the named terminal check. Expires is the first invalid date (UTC).
@@ -118,3 +130,43 @@ func (x ExpectedAssertion) matches(err error) bool {
 }
 
 func (s Scenario) skips() bool { return s.Exception != nil && s.Exception.Failure == nil }
+
+func (s Scenario) validateSkippedChecks(now time.Time) error {
+	seen := make(map[string]bool, len(s.SkippedChecks))
+	for _, skip := range s.SkippedChecks {
+		if !scenarioIDPattern.MatchString(skip.Check) {
+			return fmt.Errorf("scenario %q skipped check requires a valid check ID", s.ID)
+		}
+		if seen[skip.Check] {
+			return fmt.Errorf("scenario %q repeats skipped check %q", s.ID, skip.Check)
+		}
+		seen[skip.Check] = true
+		if strings.TrimSpace(skip.Reason) == "" || !issueIDPattern.MatchString(skip.Issue) {
+			return fmt.Errorf("scenario %q skipped check %q requires a reason and a tracked issue ID (e.g. ATM-123)", s.ID, skip.Check)
+		}
+		if skip.Expires != "" {
+			expires, err := time.Parse(time.DateOnly, skip.Expires)
+			if err != nil {
+				return fmt.Errorf("scenario %q skipped check %q requires a valid expiration date (YYYY-MM-DD UTC)", s.ID, skip.Check)
+			}
+			if !now.Before(expires) {
+				return fmt.Errorf("scenario %q skipped check %q for %s expired on %s UTC; fix the check or review and renew the skip", s.ID, skip.Check, skip.Issue, skip.Expires)
+			}
+		}
+		for _, route := range skip.Routes {
+			if !slices.Contains(s.Routes, route) {
+				return fmt.Errorf("scenario %q skipped check %q references route %q not owned by the scenario", s.ID, skip.Check, route)
+			}
+		}
+	}
+	return nil
+}
+
+func skippedCheckForRoute(checks []SkippedCheck, route string) *SkippedCheck {
+	for i := range checks {
+		if slices.Contains(checks[i].Routes, route) {
+			return &checks[i]
+		}
+	}
+	return nil
+}

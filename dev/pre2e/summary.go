@@ -43,8 +43,12 @@ type suiteSummary struct {
 		Passed          bool   `json:"passed"`
 		Skipped         bool   `json:"skipped"`
 		ExpectedFailure bool   `json:"expected_failure"`
-		DurationMS      int64  `json:"duration_ms"`
-		Error           string `json:"error"`
+		SkippedChecks   []struct {
+			Check string `json:"check"`
+			Issue string `json:"issue"`
+		} `json:"skipped_checks"`
+		DurationMS int64  `json:"duration_ms"`
+		Error      string `json:"error"`
 	} `json:"scenarios"`
 }
 
@@ -94,6 +98,12 @@ func formatSummaryReport(path string, w io.Writer) error {
 		status := scenarioStatus(sc.Passed, sc.Skipped, sc.ExpectedFailure)
 		if status == "failed" || status == "unexpected-pass" || status == "skipped" {
 			fmt.Fprintf(&b, "  - `%s` (%s): %s (%dms)\n", sc.ID, sc.Suite, status, sc.DurationMS)
+		} else if len(sc.SkippedChecks) > 0 {
+			var labels []string
+			for _, skip := range sc.SkippedChecks {
+				labels = append(labels, fmt.Sprintf("%s %s", skip.Check, skip.Issue))
+			}
+			fmt.Fprintf(&b, "  - `%s` (%s): %s (%dms; skipped checks: %s)\n", sc.ID, sc.Suite, status, sc.DurationMS, strings.Join(labels, ", "))
 		}
 	}
 	_, err = io.WriteString(w, b.String())
