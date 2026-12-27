@@ -33,7 +33,7 @@ func TestTypeDisposableTokenAndResizePane(t *testing.T) {
 	if err := sc.TypeDisposableToken(ctx); err == nil {
 		t.Fatal("TypeDisposableToken before Start succeeded, want error")
 	}
-	if err := sc.ResizePane(ctx, 56, 24); err == nil {
+	if err := sc.ResizePane(ctx, minTerminalWidth, minTerminalHeight); err == nil {
 		t.Fatal("ResizePane before Start succeeded, want error")
 	}
 
@@ -54,10 +54,10 @@ func TestTypeDisposableTokenAndResizePane(t *testing.T) {
 		t.Fatalf("redactedTypes = %q, want [disposable-smoke-token]", fake.redactedTypes)
 	}
 
-	if err := sc.ResizePane(ctx, 56, 24); err != nil {
+	if err := sc.ResizePane(ctx, minTerminalWidth, minTerminalHeight); err != nil {
 		t.Fatalf("ResizePane failed: %v", err)
 	}
-	if len(fake.resizes) != 1 || fake.resizes[0] != [2]int{56, 24} {
-		t.Fatalf("resizes = %v, want [[56 24]]", fake.resizes)
+	if len(fake.resizes) != 1 || fake.resizes[0] != [2]int{minTerminalWidth, minTerminalHeight} {
+		t.Fatalf("resizes = %v, want [[%d %d]]", fake.resizes, minTerminalWidth, minTerminalHeight)
 	}
 }
