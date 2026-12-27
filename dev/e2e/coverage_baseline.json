@@ -149,6 +149,24 @@
       ]
     },
     {
+      "scenario": "param-builds-dynamic",
+      "suite": "full",
+      "routes": [
+        "trigger-and-my-runs/dynamic-params"
+      ]
+    },
+    {
+      "scenario": "param-builds-ordinary",
+      "suite": "full",
+      "routes": [
+        "build-actions/params-cancel",
+        "build-actions/params-from-build",
+        "build-actions/params-from-job",
+        "build-actions/params-from-my-runs",
+        "build-actions/params-submit"
+      ]
+    },
+    {
       "scenario": "replay-build-navigation",
       "suite": "full",
       "routes": [
@@ -292,11 +310,6 @@
     }
   ],
   "migration_gaps": [
-    "build-actions/params-from-job",
-    "build-actions/params-from-build",
-    "build-actions/params-from-my-runs",
-    "build-actions/params-submit",
-    "build-actions/params-cancel",
     "command-palette/open-custom-key",
     "command-palette/copy-node-from-job",
     "command-palette/copy-node-from-build",
@@ -322,7 +335,6 @@
     "server-selector/startup-setup",
     "server-selector/private-ca",
     "trigger-and-my-runs/trigger-from-build",
-    "trigger-and-my-runs/trigger-from-my-runs",
-    "trigger-and-my-runs/dynamic-params"
+    "trigger-and-my-runs/trigger-from-my-runs"
   ]
 }

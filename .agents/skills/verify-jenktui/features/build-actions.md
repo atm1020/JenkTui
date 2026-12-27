@@ -191,6 +191,37 @@ Cancel from the build page (#119) and My Runs (#120) verified 2026-12-22
 
 ## Automated E2E scenarios
 
+- `param-builds-ordinary` (`full` suite, `smoke` seed profile): drives
+  `QA/all-param-types` from the job page (`build-actions/params-from-job`),
+  verifies defaults and cancels via `Escape` without Jenkins or `trigger_intents`
+  side effects (`build-actions/params-cancel`), fills string/text/bool/choice/password
+  fields with non-sensitive synthetic values (verifying password masking), injects
+  a controlled HTTP 500 via `FaultProxy` on `buildWithParameters` to verify the
+  error dialog without creating a build, then submits cleanly through the UI
+  (`build-actions/params-submit`) and verifies submitted parameters, queue-ID
+  correlation, final `SUCCESS` status in Jenkins and `runs.db`, and opening the
+  form from the build page (`build-actions/params-from-build`) and My Runs
+  (`build-actions/params-from-my-runs`).
+- `param-builds-dynamic` (`full` suite, `smoke` seed profile; **expected failure on ATM-73**): drives
+  `Dynamic/dynamic-reference-summary` (`trigger-and-my-runs/dynamic-params`),
+  verifies `DynamicReferenceParameter` fields render with the unsupported
+  fallback banner (`omitValueField` params initially show
+  `display-only; not sent with the build` and are recorded by Jenkins as
+  `UNAVAILABLE` default fallback; omission is unit-tested in
+  `src/ui/components/dialogs/buildparams/buildparams_test.go:631`),
+  selects `search-v2` under `ENV=dev`, switches `ENV` to `production`, verifies
+  the dependent refresh removes `search-v2` (both in the form and in the
+  picker) without accepting the obsolete option, submits with `dark-mode`, and
+  verifies parameters (including `PLAN_SUMMARY=UNAVAILABLE` and
+  `CHECKLIST=UNAVAILABLE`) and final `SUCCESS` status in Jenkins and `runs.db`,
+  then fails as expected on `dynamic-ref-no-request-failed` (`ATM-73`).
+
+Run both with:
+
+```bash
+task test:e2e -- -scenario param-builds-ordinary,param-builds-dynamic
+```
+
 - `build-actions-replay` (`full`, `smoke` seed — **skipped / blocked by ATM-63**):
   registered for `build-actions/replay-from-job`, `replay-from-build`,
   `replay-from-my-runs`, `replay-submit`, and `replay-edit` using
@@ -217,6 +248,21 @@ Cancel from the build page (#119) and My Runs (#120) verified 2026-12-22
 
 ## Gotchas
 
+- **App bug ATM-73 in `buildparams/dynamic.go` (`DynamicReferenceParameter`):**
+  `gojenkins` (`BuildForm.Resolve`) explicitly rejects `DynamicReferenceParameter`
+  as unsupported (it renders markup, not choices), so `handleFormLoaded` degrades
+  it to a text input (`display-only; not sent with the build` for `omitValueField`
+  params, or `dynamic reference parameters are not supported`). However,
+  `propagateChange` (`src/ui/components/dialogs/buildparams/dynamic.go:215-242`)
+  does not skip `DynamicReferenceParameter`, so whenever a parent choice
+  resolves or changes (`FEATURES`, `ENV`), it calls `form.Resolve` on dependent
+  reference parameters and `shortResolveError` overwrites the reason with
+  `request failed`. Tracked in `ATM-73` and declared via `Scenario.Exception`
+  on `param-builds-dynamic`. When `JenkTui` omits `omitValueField` params from
+  `buildWithParameters` (unit-tested in
+  `src/ui/components/dialogs/buildparams/buildparams_test.go:631`), Jenkins
+  records their `defaultParameterValue` (`UNAVAILABLE`) in
+  `build.actions[parameters]`.
 - **App bugs in `buildparams.go`:**
   - String and text parameters cannot contain `j`, `k`, or `?` (navigation and
     help keys are matched before the focused field in `handleKeyPress`; typing
