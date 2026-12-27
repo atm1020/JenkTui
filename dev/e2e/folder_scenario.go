@@ -193,11 +193,12 @@ func verifyFolderFilterAndClear(ctx context.Context, sess DriverSession) error {
 	if err := waitPaneRightMeta(ctx, sess, folderItemsPaneRe, folderFilteredCountRe, driver.DefaultWaitTimeout); err != nil {
 		return err
 	}
-	if err := waitNavCheck(ctx, sess, "waiting for filtered DevTeam folder (1/2 items)",
-		readyFolderCheck(
-			driver.Present(folderBackendName),
-			driver.Absent(folderFrontendName),
-		),
+	if err := mustWait(ctx, sess, "waiting for filtered DevTeam folder (1/2 items)",
+		itemsPane,
+		driver.Absent(folderLoadingText),
+		driver.Absent(folderErrorText),
+		driver.Present(folderBackendName),
+		driver.Absent(folderFrontendName),
 	); err != nil {
 		return err
 	}
