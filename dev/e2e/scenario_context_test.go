@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -828,4 +831,98 @@ func TestScenarioFailurePreservesAfterScreenHealthAndOriginalErrorBeforeCleanup(
 			t.Fatalf("expected session Down=1, got %d", sess.downCalls)
 		}
 	})
+}
+
+func TestFaultProxyAndWithJenkinsURL(t *testing.T) {
+	t.Parallel()
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "upstream:"+r.URL.Path)
+	}))
+	defer upstream.Close()
+
+	var proxyURL string
+	var gotCfgURL string
+	reg := testRegistry(t, Scenario{
+		ID: "fault-proxy", Suite: "smoke", SeedProfile: SeedProfileSmoke,
+		Run: func(ctx context.Context, sc *ScenarioContext) error {
+			fp, err := sc.StartFaultProxy()
+			if err != nil {
+				return err
+			}
+			proxyURL = fp.URL()
+			if _, err := sc.Start(ctx, WithJenkinsURL(proxyURL)); err != nil {
+				return err
+			}
+			client := &http.Client{Timeout: 2 * time.Second}
+			get := func(path string) (int, string, error) {
+				resp, err := client.Get(proxyURL + path)
+				if err != nil {
+					return 0, "", err
+				}
+				defer func() { _ = resp.Body.Close() }()
+				body, err := io.ReadAll(resp.Body)
+				return resp.StatusCode, string(body), err
+			}
+
+			// Default passthrough before any fault rule.
+			code, body, err := get("/job/mobile-app/wfapi/runs")
+			if err != nil || code != http.StatusOK || body != "upstream:/job/mobile-app/wfapi/runs" {
+				return fmt.Errorf("initial passthrough = (%d, %q, %v)", code, body, err)
+			}
+
+			// Status rule injects error only on matching path.
+			fp.SetPathStatus("/wfapi/runs", http.StatusForbidden)
+			code, body, err = get("/job/mobile-app/wfapi/runs")
+			if err != nil || code != http.StatusForbidden || !strings.Contains(body, "403") {
+				return fmt.Errorf("injected fault = (%d, %q, %v)", code, body, err)
+			}
+			code, body, err = get("/api/json")
+			if err != nil || code != http.StatusOK || body != "upstream:/api/json" {
+				return fmt.Errorf("non-matching passthrough = (%d, %q, %v)", code, body, err)
+			}
+
+			// Clear restores passthrough.
+			fp.Clear()
+			code, body, err = get("/job/mobile-app/wfapi/runs")
+			if err != nil || code != http.StatusOK || body != "upstream:/job/mobile-app/wfapi/runs" {
+				return fmt.Errorf("post-clear passthrough = (%d, %q, %v)", code, body, err)
+			}
+			return nil
+		},
+	})
+
+	env := &fakeEnvBackend{
+		startFn: func(_ context.Context, opts EnvStartOptions) (EnvInfo, error) {
+			return EnvInfo{
+				InstanceID:     opts.InstanceID,
+				JenkinsURL:     upstream.URL,
+				JenkinsVersion: "2.541.2",
+				User:           "admin",
+				Token:          "dummy",
+				SeedProfile:    opts.SeedProfile,
+			}, nil
+		},
+	}
+	factory := func(cfg driver.Config, runID string) (DriverSession, error) {
+		gotCfgURL = cfg.JenkinsURL
+		return newFakeDriverSession(cfg, runID), nil
+	}
+
+	report, err := NewSuiteRunner(reg, SuiteConfig{
+		RepoRoot:       t.TempDir(),
+		StateRoot:      t.TempDir(),
+		EvidenceRoot:   t.TempDir(),
+		RunID:          "e2e-faultproxy",
+		Builder:        func(_ context.Context, _, out string) (string, error) { return out, nil },
+		Env:            env,
+		SessionFactory: factory,
+	}).Run(context.Background())
+	if err != nil || !report.Passed {
+		t.Fatalf("expected pass, got report=%+v err=%v", report, err)
+	}
+	if gotCfgURL == "" || gotCfgURL != proxyURL || gotCfgURL == upstream.URL {
+		t.Fatalf("WithJenkinsURL did not pass proxy URL to driver: got=%q proxy=%q upstream=%q", gotCfgURL, proxyURL, upstream.URL)
+	}
 }
