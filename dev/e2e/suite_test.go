@@ -658,3 +658,158 @@ func TestGenerateDisposableAPIToken(t *testing.T) {
 		t.Fatalf("unexpected request forwarding: crumb=%q cookie=%q name=%q", gotCrumb, gotCookie, gotName)
 	}
 }
+
+func TestSuiteReportCountsAndMissing(t *testing.T) {
+	t.Parallel()
+
+	reg := testRegistry(t,
+		Scenario{ID: "s-pass", Suite: DefaultSuiteName, SeedProfile: SeedProfileSmoke, Run: noopRun},
+		Scenario{ID: "s-skip", Suite: FullSuiteName, SeedProfile: SeedProfileSmoke, Run: noopRun, Exception: &ScenarioException{Issue: "ATM-67", Reason: "deferred"}},
+		Scenario{ID: "s-fail", Suite: FullSuiteName, SeedProfile: SeedProfileSmoke, Run: noopRun},
+		Scenario{ID: "s-after", Suite: FullSuiteName, SeedProfile: SeedProfileSmoke, Run: noopRun},
+	)
+
+	t.Run("fail-fast records missing trailing scenario", func(t *testing.T) {
+		tmp := t.TempDir()
+		env := &fakeEnvBackend{}
+		runner := NewSuiteRunner(reg, SuiteConfig{
+			RepoRoot:     tmp,
+			StateRoot:    filepath.Join(tmp, "state"),
+			EvidenceRoot: filepath.Join(tmp, "evid"),
+			FailFast:     true,
+			Selection:    Selection{Suite: FullSuiteName, SuiteSet: true},
+			Builder:      func(_ context.Context, _, out string) (string, error) { return out, nil },
+			Env:          env,
+			Executor: func(_ context.Context, req ScenarioExecRequest) ScenarioResult {
+				if req.Scenario.ID == "s-fail" {
+					return ScenarioResult{ID: req.Scenario.ID, Suite: req.Scenario.Suite, Error: "controlled failure"}
+				}
+				return ScenarioResult{ID: req.Scenario.ID, Suite: req.Scenario.Suite, Passed: true}
+			},
+		})
+		report, err := runner.Run(context.Background())
+		if err == nil || report.Passed {
+			t.Fatalf("expected failure, got report=%+v err=%v", report, err)
+		}
+		want := SuiteCounts{Selected: 4, Executed: 2, Missing: 1, Passed: 1, Skipped: 1, Failed: 1}
+		if report.Counts != want {
+			t.Fatalf("counts = %+v, want %+v", report.Counts, want)
+		}
+		if !slices.Equal(report.MissingIDs, []string{"s-after"}) {
+			t.Fatalf("missing_ids = %v, want [s-after]", report.MissingIDs)
+		}
+		if !slices.Equal(report.SelectedIDs, []string{"s-pass", "s-skip", "s-fail", "s-after"}) {
+			t.Fatalf("selected_ids = %v", report.SelectedIDs)
+		}
+		if env.downCalls != 1 {
+			t.Fatalf("expected teardown once, got %d", env.downCalls)
+		}
+	})
+
+	t.Run("startup failure marks all selected missing", func(t *testing.T) {
+		tmp := t.TempDir()
+		env := &fakeEnvBackend{
+			startFn: func(context.Context, EnvStartOptions) (EnvInfo, error) {
+				return EnvInfo{}, errors.New("boom")
+			},
+		}
+		runner := NewSuiteRunner(reg, SuiteConfig{
+			RepoRoot:     tmp,
+			StateRoot:    filepath.Join(tmp, "state"),
+			EvidenceRoot: filepath.Join(tmp, "evid"),
+			Selection:    Selection{Suite: FullSuiteName, SuiteSet: true},
+			Builder:      func(_ context.Context, _, out string) (string, error) { return out, nil },
+			Env:          env,
+			Executor: func(_ context.Context, req ScenarioExecRequest) ScenarioResult {
+				t.Fatal("executor must not run when startup fails")
+				return ScenarioResult{}
+			},
+		})
+		report, err := runner.Run(context.Background())
+		if err == nil || report.Passed {
+			t.Fatalf("expected startup failure, got err=%v", err)
+		}
+		want := SuiteCounts{Selected: 4, Missing: 4}
+		if report.Counts != want {
+			t.Fatalf("counts = %+v, want %+v", report.Counts, want)
+		}
+		if env.downCalls != 1 {
+			t.Fatalf("expected teardown once, got %d", env.downCalls)
+		}
+	})
+}
+
+func TestSuiteControlledFailureRetainsEvidenceAndVerdict(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	stateRoot := filepath.Join(tmp, "state")
+	evidRoot := filepath.Join(tmp, "evid")
+	failOut := filepath.Join(tmp, "failure-bundles")
+	reg := testRegistry(t,
+		Scenario{ID: "s-ok", Suite: DefaultSuiteName, SeedProfile: SeedProfileSmoke, Run: noopRun},
+		Scenario{ID: "s-boom", Suite: FullSuiteName, SeedProfile: SeedProfileSmoke, Run: noopRun},
+	)
+	env := &fakeEnvBackend{}
+	runner := NewSuiteRunner(reg, SuiteConfig{
+		RepoRoot:      tmp,
+		StateRoot:     stateRoot,
+		EvidenceRoot:  evidRoot,
+		FailureOutput: failOut,
+		Selection:     Selection{Suite: FullSuiteName, SuiteSet: true},
+		Builder:       func(_ context.Context, _, out string) (string, error) { return out, nil },
+		Env:           env,
+		Executor: func(_ context.Context, req ScenarioExecRequest) ScenarioResult {
+			if req.Scenario.ID != "s-boom" {
+				return ScenarioResult{ID: req.Scenario.ID, Suite: req.Scenario.Suite, Passed: true, DurationMS: 5}
+			}
+			scDir := filepath.Join(req.SuiteEvidDir, "scenarios", req.Scenario.ID)
+			bundleDir := filepath.Join(scDir, BundleDirName)
+			if err := WriteFailureBundle(bundleDir, FailureBundleManifest{
+				BundleID: "controlled-failure",
+				Scenario: BundleScenarioInfo{ID: req.Scenario.ID},
+			}); err != nil {
+				t.Fatalf("WriteFailureBundle: %v", err)
+			}
+			return ScenarioResult{
+				ID:          req.Scenario.ID,
+				Suite:       req.Scenario.Suite,
+				Error:       "controlled assertion failure",
+				DurationMS:  12,
+				EvidenceDir: scDir,
+			}
+		},
+	})
+
+	report, err := runner.Run(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "controlled assertion failure") {
+		t.Fatalf("expected original controlled failure verdict, got err=%v", err)
+	}
+	if report.Passed {
+		t.Fatal("report.Passed must be false on controlled failure")
+	}
+	if env.downCalls != 1 {
+		t.Fatalf("expected owned environment teardown, got downCalls=%d", env.downCalls)
+	}
+	if _, statErr := os.Stat(filepath.Join(stateRoot, report.RunID)); !os.IsNotExist(statErr) {
+		t.Fatalf("expected suite state dir to be removed, stat err=%v", statErr)
+	}
+	manifestPath := filepath.Join(failOut, "scenarios", "s-boom", BundleDirName, bundleManifestFile)
+	if _, statErr := os.Stat(manifestPath); statErr != nil {
+		t.Fatalf("expected exported failure bundle manifest at %s: %v", manifestPath, statErr)
+	}
+	summaryBytes, readErr := os.ReadFile(filepath.Join(report.EvidenceDir, "summary.json"))
+	if readErr != nil {
+		t.Fatalf("reading summary.json: %v", readErr)
+	}
+	var disk SuiteReport
+	if err := json.Unmarshal(summaryBytes, &disk); err != nil {
+		t.Fatalf("unmarshaling summary.json: %v", err)
+	}
+	if disk.Counts != (SuiteCounts{Selected: 2, Executed: 2, Passed: 1, Failed: 1}) {
+		t.Fatalf("summary counts = %+v", disk.Counts)
+	}
+	if disk.Environment == nil || disk.Environment.ContainerName == "" || disk.Environment.JenkinsVersion == "" {
+		t.Fatalf("expected resolved environment identity in summary.json, got %+v", disk.Environment)
+	}
+}
