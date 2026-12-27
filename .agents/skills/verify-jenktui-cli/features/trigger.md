@@ -1,0 +1,43 @@
+# Trigger a build
+
+`jenktui-cli trigger` starts a Jenkins build labelled with actor `agent`, prints a single JSON object to stdout, exits with a distinct status code, and records a durable `trigger_intents` row in `runs.db` without polling completions or marking builds seen.
+
+## Sub-features
+
+- `trigger-plain` triggers an unparameterized pipeline job (`QA/smoke-tests`) and returns `ok: true`, `status: "triggered"`, `actor: "agent"`, `intent_id`, and `queue_id`.
+- `trigger-params` triggers a parameterized job (`QA/integration-suite`) with repeatable `--param` / `-p` flags and delivers those parameter values to Jenkins.
+- `trigger-missing` fails with exit `1` and `error.code: "job_lookup_failed"` for a nonexistent job.
+- `trigger-usage` fails with exit `2` and `status: "usage_error"` when `<job>` or required flag values are missing or malformed.
+- `trigger-store` persists `trigger_intents` with `server_id='local'`, `actor='agent'`, `state='accepted'`, and matching `queue_id`, while leaving `completion_outbox` empty (`0` rows).
+- `trigger-fault-codes` defines exit codes `3` (`refused`), `4` (`unknown` timeout, intent left `prepared`), and `5` (`queued_save_failed`, `queue_id` included) in [`docs/cli.md`](../../../../docs/cli.md).
+
+## How to get to it (user POV)
+
+- Run `jenktui-cli trigger <job>` with a folder path (e.g. `QA/smoke-tests`) or job URL.
+- Run `jenktui-cli trigger --param KEY=VALUE -p KEY=VALUE <job>` (flags precede `<job>`).
+- Run `jenktui-cli trigger --server <id> --timeout <duration> --json <job>`.
+
+## Driving it with jt
+
+Preconditions:
+
+- Private Docker Jenkins is running on `$JT_JENKINS_URL` with `QA` jobs seeded (`QA/smoke-tests` and `QA/integration-suite`).
+- `J=dist/bin/jt`, `RUN` is a fresh slug (e.g. `cli-proof`), and `EVID="dist/verify/$RUN"`.
+- Doctor checks in [SKILL.md](../SKILL.md#doctor) pass.
+- Record the tested commit: `mkdir -p "$EVID" && git rev-parse HEAD > "$EVID/commit.txt"`.
+
+- **Usage error.** Omit `<job>`. Run `$J cli "$RUN" trigger >"$EVID/usage-error.json" 2>"$EVID/usage-error.stderr"; echo $? >"$EVID/usage-error.exit"`. Exit is `2`, stderr is empty, and JSON matches `.ok == false and .status == "usage_error" and .error.code == "usage_error"`.
+- **Missing job.** Trigger a nonexistent job. Run `$J cli "$RUN" trigger QA/does-not-exist >"$EVID/missing-job.json" 2>"$EVID/missing-job.stderr"; echo $? >"$EVID/missing-job.exit"`. Exit is `1`, stderr is empty, and JSON matches `.ok == false and .status == "error" and .error.code == "job_lookup_failed"`.
+- **Plain trigger.** Record baseline `BASE_PLAIN=$($J jenkins "$RUN" '/job/QA/job/smoke-tests/api/json?tree=nextBuildNumber' | jq -r '.nextBuildNumber')`, then run `$J cli "$RUN" trigger QA/smoke-tests >"$EVID/trigger-plain.json" 2>"$EVID/trigger-plain.stderr"; echo $? >"$EVID/trigger-plain.exit"`. Exit is `0`, JSON has `ok: true`, `status: "triggered"`, `server_id: "local"`, `actor: "agent"`, `queue_id > 0`, and non-empty `intent_id` and `job_url`.
+- **Parameterized trigger.** Record baseline `BASE_PARAMS=$($J jenkins "$RUN" '/job/QA/job/integration-suite/api/json?tree=nextBuildNumber' | jq -r '.nextBuildNumber')`, then run `$J cli "$RUN" trigger --param BROWSER=firefox --param HEADLESS=true QA/integration-suite >"$EVID/trigger-params.json" 2>"$EVID/trigger-params.stderr"; echo $? >"$EVID/trigger-params.exit"`. Exit is `0` with the same success fields.
+- **Verify `runs.db`.** Run `$J db "$RUN" "SELECT intent_id, server_id, queue_id, state, actor, baseline_build FROM trigger_intents ORDER BY created_at" >"$EVID/db-trigger-intents.txt"` and `$J db "$RUN" "SELECT count(*) AS count FROM completion_outbox" >"$EVID/db-completion-outbox.txt"`. Both `intent_id`s appear with `server_id=local`, `state=accepted`, `actor=agent`, and matching `queue_id`; `completion_outbox` count is `0`.
+- **Verify Jenkins builds.** Poll `$J jenkins "$RUN" '/job/QA/job/smoke-tests/api/json?tree=builds[number,queueId,result,building]' >"$EVID/jenkins-plain.json"` until `.builds | any(.queueId == Q_PLAIN and .number >= BASE_PLAIN)`. Poll `$J jenkins "$RUN" '/job/QA/job/integration-suite/api/json?tree=builds[number,queueId,result,building,actions[parameters[name,value]]]' >"$EVID/jenkins-params.json"` until the matching build appears and verify `BROWSER == "firefox"` and `HEADLESS == "true"`.
+- **Clean up and verify retention.** Run `$J down "$RUN"` and `docker rm -f "$CONTAINER"`. Confirm `$EVID` still contains `commit.txt`, `transcript.log`, `runs.db`, `trigger-plain.json`, `trigger-params.json`, `db-trigger-intents.txt`, `db-completion-outbox.txt`, `jenkins-plain.json`, `jenkins-params.json`, and no `server.json`.
+
+## Gotchas
+
+- Flags must precede `<job>`; putting `--param` after `<job>` causes Go's `flag` parser to ignore it as a positional argument.
+- Without a running TUI, `trigger_intents.state` stays `accepted` (not `resolved`) because `jenktui-cli` has no completion poll loop.
+- Do not assert `completion_outbox` is populated by the CLI; `0` rows proves the CLI never marks builds as seen.
+- `trigger-fault-codes` (exits `3`, `4`, `5`) are not forced against healthy Jenkins; verify them via `go test -race ./src/cli ./src/core`.
+- Use `jt cli` rather than calling `./jenktui-cli` directly so host `XDG_*` and `JENKINS_*` variables cannot leak.
