@@ -221,8 +221,10 @@ Steps:
   focus via `1`/`3`/`Tab`/`Shift+Tab` (`log-viewer/focus-inline`), search bridge
   `/` from `[1] stages` (`log-viewer/search-bridge`), and `s`/`S` cycling across
   `full`, `stage`, `step`, and `outside` verifying border notes and narrowed
-  `Loaded: a-b/N` totals (`log-viewer/scopes`). Snaps: `log-scope-01-job-open`
-  through `log-scope-07-scope-outside`.
+  `Loaded: a-b/N` totals (`log-viewer/scopes`). Wraps `step → outside → full`
+  as an expected failure tracked under `ATM-72` (buffer and `Loaded:` total
+  stay stuck on `outside` `1-30/30` after rapid `s, s`). Snaps:
+  `log-scope-01-job-open` through `log-scope-07-scope-outside`.
 - `log-heavy-nav-search-wrap` in `dev/e2e/log_nav_scenario.go` (suite `full`)
   uses `DevTeam/Backend/log-heavy-job` to compare `Loaded: a-b/N` and a stage
   boundary line against Jenkins `consoleText`/`wfapi`, test `G`, `gg`, `{`, `}`

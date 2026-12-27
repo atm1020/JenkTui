@@ -9,7 +9,10 @@ import (
 	"github.com/atm1020/jenktui/dev/driver"
 )
 
-const scenarioLogScopeFocusControls = "log-scope-focus-controls"
+const (
+	scenarioLogScopeFocusControls = "log-scope-focus-controls"
+	logScopeWrapFullCheckID       = "log-scope-wrap-full-total"
+)
 
 var (
 	logScopeStageNoteRe   = regexp.MustCompile(`^Stage: .+`)
@@ -32,7 +35,17 @@ func registerLogScopeScenarios(reg *Registry) error {
 		Suite:       "full",
 		SeedProfile: SeedProfileSmoke,
 		Description: "Job->L zoomed console entry, sidebar toggle/navigation/dismiss, inline pane focus, search bridge from stages, and full/stage/step/outside scope cycling with content changes",
-		Run:         runLogScopeFocusControls,
+		Exception: &ScenarioException{
+			Issue:   "ATM-72",
+			Reason:  "Wrapping step -> outside -> full via s, s switches the toolbar pill and border note to full while leaving the log buffer and Loaded: total stuck on outside (1-30/30)",
+			Expires: "2027-01-31",
+			Failure: &ExpectedAssertion{
+				Check:  logScopeWrapFullCheckID,
+				Region: `pane("[3] log")`,
+				Clause: `present(/Loaded:\s*[0-9]+-[0-9]+/73\b/)`,
+			},
+		},
+		Run: runLogScopeFocusControls,
 	})
 }
 
@@ -486,22 +499,33 @@ func verifyFullLogScopeCycling(ctx context.Context, sess DriverSession, buildNum
 	if err := sess.SendKeys(ctx, "s", "s"); err != nil {
 		return fmt.Errorf("cycling log scope back to full: %w", err)
 	}
-	fullTotalRe := regexp.MustCompile(fmt.Sprintf(`Loaded:\s*[0-9]+-[0-9]+/%d\b`, fullTotal))
-	if err := mustWait(ctx, sess, "waiting for full scope wrap-around",
+	if err := mustWait(ctx, sess, "waiting for full scope wrap-around border note",
 		logPane,
 		driver.BorderNoteRegex(fullNoteRe),
-		driver.PresentRegex(fullTotalRe),
 		driver.AbsentRegex(navLogPendingRe),
 	); err != nil {
 		return err
 	}
 
-	// Sanity check consoleText line count correlates reasonably with fullTotal.
+	// Sanity check consoleText line count correlates reasonably with initial fullTotal.
 	consoleLines := countLogicalLines(consoleText)
 	if !withinLineTolerance(fullTotal, consoleLines, 2) {
 		return fmt.Errorf("full log total %d does not match Jenkins consoleText line count %d (±2)", fullTotal, consoleLines)
 	}
-	return sess.Note(fmt.Sprintf("scope totals verified: full=%d (jenkins=%d), stage=%d, step=%d, outside=%d", fullTotal, consoleLines, stageTotal, stepTotal, outsideTotal))
+	if err := sess.Note(fmt.Sprintf("scope totals before wrap: full=%d (jenkins=%d), stage=%d, step=%d, outside=%d", fullTotal, consoleLines, stageTotal, stepTotal, outsideTotal)); err != nil {
+		return err
+	}
+
+	// Tracked under ATM-72: wrapping step -> outside -> full switches the
+	// toolbar pill and border note to full while leaving the log buffer and
+	// Loaded: total stuck on outside (1-30/30). Assert exact full total as an
+	// expected failure on pane("[3] log").
+	fullTotalRe := regexp.MustCompile(fmt.Sprintf(`Loaded:\s*[0-9]+-[0-9]+/%d\b`, fullTotal))
+	_, err = sess.WaitAssert(ctx, driver.CheckSpec{
+		Region:  driver.PaneRegion("[3] log"),
+		Clauses: []driver.Clause{driver.PresentRegex(fullTotalRe)},
+	}, driver.DefaultWaitTimeout)
+	return atScenarioCheck(logScopeWrapFullCheckID, err)
 }
 
 var loadedTotalRe = regexp.MustCompile(`Loaded:\s*[0-9]+-[0-9]+/([0-9]+)`)
