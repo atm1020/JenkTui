@@ -25,11 +25,13 @@ import (
 )
 
 const (
-	smokeMobileAppPath          = "DevTeam/Frontend/mobile-app"
-	smokeMobileAppCanonicalURL  = "/job/DevTeam/job/Frontend/job/mobile-app"
-	smokeTestsPath              = "QA/smoke-tests"
-	startupDemoMobileAppURLPath = "/job/frontend/job/mobile-app"
-	rootMobileAppURLPath        = "/job/mobile-app"
+	smokeMobileAppPath           = "DevTeam/Frontend/mobile-app"
+	smokeMobileAppCanonicalURL   = "/job/DevTeam/job/Frontend/job/mobile-app"
+	smokeTestsPath               = "QA/smoke-tests"
+	smokeLogHeavyPath            = "DevTeam/Backend/log-heavy-job"
+	smokeTimestampFormatsLogPath = "DevTeam/Backend/timestamp-formats-log"
+	startupDemoMobileAppURLPath  = "/job/frontend/job/mobile-app"
+	rootMobileAppURLPath         = "/job/mobile-app"
 )
 
 // smokeJobSpec defines the exact canonical job and required state for E2E smoke runs.
@@ -150,6 +152,31 @@ func smokeFixtureSpecs() []smokeJobSpec {
 		{
 			path:           smokeTestsPath,
 			requiredBuilds: 0,
+		},
+		{
+			path:           smokeLogHeavyPath,
+			requiredBuilds: 1,
+			expectedStages: []string{
+				"Generate Logs",
+			},
+			expectedLogs: []string{
+				"Processing batch ",
+			},
+		},
+		{
+			path:           smokeTimestampFormatsLogPath,
+			requiredBuilds: 1,
+			expectedStages: []string{
+				"ISO-8601 & RFC 3339",
+				"Java, Python & Go Logs",
+				"Short, Bracketed & Elapsed",
+				"Syslog, CLF & Structured JSON",
+				"Double-Timestamped (Timestamper + Tool)",
+			},
+			expectedLogs: []string{
+				"2026-12-05T09:13:47Z INFO  [ci-runner] Starting build job #412",
+				"Tomcat started on port 8080",
+			},
 		},
 	}
 }
@@ -306,8 +333,8 @@ func prepareSmokeFixtures(ctx context.Context, httpClient *http.Client, opts smo
 		return smokeProvenance{}, err
 	}
 
-	triggeredMobileApp := false
-	var preTriggerBuildNum int64
+	triggeredByPath := make(map[string]bool)
+	preTriggerByPath := make(map[string]int64)
 	if !opts.verifyOnly {
 		if err := seedFolderList(ctx, jenkins, sel.folders); err != nil {
 			return smokeProvenance{}, &preconditionError{
@@ -329,14 +356,12 @@ func prepareSmokeFixtures(ctx context.Context, httpClient *http.Client, opts smo
 			if err != nil {
 				return smokeProvenance{}, err
 			}
-			if selected.spec.path == smokeMobileAppPath {
-				triggeredMobileApp = triggered
-				preTriggerBuildNum = priorBuild
-			}
+			triggeredByPath[selected.spec.path] = triggered
+			preTriggerByPath[selected.spec.path] = priorBuild
 		}
 	}
 
-	prov, err := waitAndVerifySmokeFixtures(ctx, httpClient, jenkins, sel, opts, triggeredMobileApp, preTriggerBuildNum)
+	prov, err := waitAndVerifySmokeFixtures(ctx, httpClient, jenkins, sel, opts, triggeredByPath, preTriggerByPath)
 	if err != nil {
 		return smokeProvenance{}, err
 	}
@@ -604,8 +629,8 @@ func waitAndVerifySmokeFixtures(
 	jenkins *gojenkins.Jenkins,
 	sel smokeSelection,
 	opts smokeOptions,
-	triggeredMobileApp bool,
-	preTriggerBuildNum int64,
+	triggeredByPath map[string]bool,
+	preTriggerByPath map[string]int64,
 ) (smokeProvenance, error) {
 	// Verify required folders exist at exact canonical paths.
 	folderPaths := make([]string, 0, len(sel.folders))
@@ -626,105 +651,32 @@ func waitAndVerifySmokeFixtures(
 	}
 
 	var (
-		mobileSpec smokeJobSpec
-		mobileDef  jobDef
-		smokeDef   jobDef
+		mobileState   smokeMobileAppState
+		smokeJobState smokeTestsJobState
 	)
 	for _, selected := range sel.jobs {
-		switch selected.spec.path {
-		case smokeMobileAppPath:
-			mobileSpec = selected.spec
-			mobileDef = selected.def
-		case smokeTestsPath:
-			smokeDef = selected.def
-		}
-	}
-
-	// Verify QA/smoke-tests job exists, is buildable, and has no unnecessary builds.
-	smokeJobState, err := verifySmokeTestsJob(ctx, jenkins, smokeDef)
-	if err != nil {
-		return smokeProvenance{}, err
-	}
-
-	// Verify DevTeam/Frontend/mobile-app completed build, stages, and console log.
-	mobileJob, err := jenkins.GetJob(ctx, mobileDef.name, slices.Clone(mobileDef.parents)...)
-	if err != nil {
-		return smokeProvenance{}, &preconditionError{
-			precondition: "mobile-app-job",
-			detail:       fmt.Sprintf("required job %q is missing", smokeMobileAppPath),
-			cause:        err,
-		}
-	}
-	if !mobileJob.Raw.Buildable {
-		return smokeProvenance{}, &preconditionError{
-			precondition: "mobile-app-job",
-			detail:       fmt.Sprintf("required job %q is not buildable (disabled)", smokeMobileAppPath),
-		}
-	}
-
-	var (
-		mobileState   smokeMobileAppState
-		lastVerifyErr error
-	)
-	for {
-		if _, err := mobileJob.Poll(ctx); err != nil {
-			if ctx.Err() != nil && lastVerifyErr != nil {
-				return smokeProvenance{}, &preconditionError{
-					precondition: extractPrecondition(lastVerifyErr, "mobile-app-completed-build"),
-					detail:       fmt.Sprintf("timed out after %s: %v", opts.timeout, lastVerifyErr),
-				}
+		if selected.spec.path == smokeTestsPath {
+			state, err := verifySmokeTestsJob(ctx, jenkins, selected.def)
+			if err != nil {
+				return smokeProvenance{}, err
 			}
-			pollErr := &preconditionError{
-				precondition: "mobile-app-job",
-				detail:       fmt.Sprintf("polling %s", smokeMobileAppPath),
-				cause:        err,
-			}
-			if lastVerifyErr == nil || ctx.Err() == nil {
-				lastVerifyErr = pollErr
-			}
-			if sleepErr := sleepWithContext(ctx, opts.pollInterval); sleepErr != nil {
-				return smokeProvenance{}, &preconditionError{
-					precondition: extractPrecondition(lastVerifyErr, "mobile-app-job"),
-					detail:       fmt.Sprintf("timed out after %s: %v", opts.timeout, lastVerifyErr),
-				}
-			}
+			smokeJobState = state
 			continue
 		}
-
-		state, outcome, verifyErr := verifyMobileAppState(
+		state, err := waitForRequiredSmokeJob(
 			ctx,
 			httpClient,
-			mobileJob,
-			mobileSpec,
+			jenkins,
+			selected,
 			opts,
-			preTriggerBuildNum,
-			triggeredMobileApp,
+			triggeredByPath[selected.spec.path],
+			preTriggerByPath[selected.spec.path],
 		)
-		if outcome == mobileAppReady {
+		if err != nil {
+			return smokeProvenance{}, err
+		}
+		if selected.spec.path == smokeMobileAppPath {
 			mobileState = state
-			mobileState.TriggeredByRun = triggeredMobileApp
-			break
-		}
-		if ctx.Err() != nil && lastVerifyErr != nil {
-			return smokeProvenance{}, &preconditionError{
-				precondition: extractPrecondition(lastVerifyErr, "mobile-app-completed-build"),
-				detail:       fmt.Sprintf("timed out after %s: %v", opts.timeout, lastVerifyErr),
-			}
-		}
-
-		retryable := outcome == mobileAppTransientError || (outcome == mobileAppPending && !opts.verifyOnly)
-		if !retryable {
-			return smokeProvenance{}, verifyErr
-		}
-		if lastVerifyErr == nil || ctx.Err() == nil {
-			lastVerifyErr = verifyErr
-		}
-
-		if err := sleepWithContext(ctx, opts.pollInterval); err != nil {
-			return smokeProvenance{}, &preconditionError{
-				precondition: extractPrecondition(lastVerifyErr, "mobile-app-completed-build"),
-				detail:       fmt.Sprintf("timed out after %s: %v", opts.timeout, lastVerifyErr),
-			}
 		}
 	}
 
@@ -753,6 +705,97 @@ func waitAndVerifySmokeFixtures(
 		MobileApp:  mobileState,
 		SmokeTests: smokeJobState,
 	}, nil
+}
+
+func waitForRequiredSmokeJob(
+	ctx context.Context,
+	httpClient *http.Client,
+	jenkins *gojenkins.Jenkins,
+	selected smokeSelectedJob,
+	opts smokeOptions,
+	triggered bool,
+	preTriggerBuildNum int64,
+) (smokeMobileAppState, error) {
+	precondPrefix := "mobile-app"
+	if selected.spec.path != smokeMobileAppPath {
+		precondPrefix = selected.def.name
+	}
+	job, err := jenkins.GetJob(ctx, selected.def.name, slices.Clone(selected.def.parents)...)
+	if err != nil {
+		return smokeMobileAppState{}, &preconditionError{
+			precondition: precondPrefix + "-job",
+			detail:       fmt.Sprintf("required job %q is missing", selected.spec.path),
+			cause:        err,
+		}
+	}
+	if !job.Raw.Buildable {
+		return smokeMobileAppState{}, &preconditionError{
+			precondition: precondPrefix + "-job",
+			detail:       fmt.Sprintf("required job %q is not buildable (disabled)", selected.spec.path),
+		}
+	}
+
+	var lastVerifyErr error
+	for {
+		if _, err := job.Poll(ctx); err != nil {
+			if ctx.Err() != nil && lastVerifyErr != nil {
+				return smokeMobileAppState{}, &preconditionError{
+					precondition: extractPrecondition(lastVerifyErr, precondPrefix+"-completed-build"),
+					detail:       fmt.Sprintf("timed out after %s: %v", opts.timeout, lastVerifyErr),
+				}
+			}
+			pollErr := &preconditionError{
+				precondition: precondPrefix + "-job",
+				detail:       fmt.Sprintf("polling %s", selected.spec.path),
+				cause:        err,
+			}
+			if lastVerifyErr == nil || ctx.Err() == nil {
+				lastVerifyErr = pollErr
+			}
+			if sleepErr := sleepWithContext(ctx, opts.pollInterval); sleepErr != nil {
+				return smokeMobileAppState{}, &preconditionError{
+					precondition: extractPrecondition(lastVerifyErr, precondPrefix+"-job"),
+					detail:       fmt.Sprintf("timed out after %s: %v", opts.timeout, lastVerifyErr),
+				}
+			}
+			continue
+		}
+
+		state, outcome, verifyErr := verifyMobileAppState(
+			ctx,
+			httpClient,
+			job,
+			selected.spec,
+			opts,
+			preTriggerBuildNum,
+			triggered,
+		)
+		if outcome == mobileAppReady {
+			state.TriggeredByRun = triggered
+			return state, nil
+		}
+		if ctx.Err() != nil && lastVerifyErr != nil {
+			return smokeMobileAppState{}, &preconditionError{
+				precondition: extractPrecondition(lastVerifyErr, precondPrefix+"-completed-build"),
+				detail:       fmt.Sprintf("timed out after %s: %v", opts.timeout, lastVerifyErr),
+			}
+		}
+
+		retryable := outcome == mobileAppTransientError || (outcome == mobileAppPending && !opts.verifyOnly)
+		if !retryable {
+			return smokeMobileAppState{}, verifyErr
+		}
+		if lastVerifyErr == nil || ctx.Err() == nil {
+			lastVerifyErr = verifyErr
+		}
+
+		if err := sleepWithContext(ctx, opts.pollInterval); err != nil {
+			return smokeMobileAppState{}, &preconditionError{
+				precondition: extractPrecondition(lastVerifyErr, precondPrefix+"-completed-build"),
+				detail:       fmt.Sprintf("timed out after %s: %v", opts.timeout, lastVerifyErr),
+			}
+		}
+	}
 }
 
 func verifySmokeTestsJob(ctx context.Context, jenkins *gojenkins.Jenkins, def jobDef) (smokeTestsJobState, error) {
