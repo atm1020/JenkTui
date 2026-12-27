@@ -247,3 +247,17 @@ func TestSweepStaleStateRemovesOldDirsOnly(t *testing.T) {
 		t.Fatalf("expected unrelated dir to be kept: %v", err)
 	}
 }
+
+func TestCreateIsolatedWorkspaceRefusesNonEmptyOutputDir(t *testing.T) {
+	evid := filepath.Join(t.TempDir(), "evidence")
+	if err := os.MkdirAll(evid, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(evid, "stale.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := CreateIsolatedWorkspace(context.Background(), "", evid, t.TempDir(), "", false)
+	if err == nil || !strings.Contains(err.Error(), "not empty") {
+		t.Fatalf("expected non-empty output dir error, got %v", err)
+	}
+}

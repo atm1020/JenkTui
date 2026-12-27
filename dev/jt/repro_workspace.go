@@ -195,6 +195,9 @@ type IsolatedWorkspace struct {
 // without altering the user's current branch or working tree.
 func CreateIsolatedWorkspace(ctx context.Context, repoRoot, evidenceDir, stateParent, sha string, createWorktree bool) (*IsolatedWorkspace, error) {
 	sweepStaleState(ctx, repoRoot, stateParent, createWorktree)
+	if entries, err := os.ReadDir(evidenceDir); err == nil && len(entries) > 0 {
+		return nil, fmt.Errorf("output directory %q is not empty; choose a fresh --output directory to avoid stale evidence", evidenceDir)
+	}
 	if err := os.MkdirAll(evidenceDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create evidence directory: %w", err)
 	}

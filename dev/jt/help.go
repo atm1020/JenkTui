@@ -236,7 +236,7 @@ version, fixture digest when not checked locally, and v1 plugin digests), or
 mismatches mark identity as non-exact (exact: false) and require --allow-mismatch
 before replay runs. Both evidence sets (ci-bundle/ and replay-evidence/) and
 repro-report.json are preserved under --output (default
-dist/ci-repro/<run>-<attempt>-<sha8>).
+dist/ci-repro/run-<run>-a<attempt>-<sha8>).
 
 Examples:
   jt repro --repo owner/repo --run 12345 --attempt 1 --rev <40-hex-sha> --archive ./failure.zip --dry-run
