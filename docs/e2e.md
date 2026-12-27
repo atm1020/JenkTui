@@ -166,6 +166,21 @@ go run ./dev/e2e -validate
 bash dev/pre2e/run-live.sh smoke dist/regression-smoke   # or: full dist/regression-full
 ```
 
+## Visual snapshot comparison
+
+Visual snapshots supplement — never replace — behavioral terminal assertions. Both Go tests (`dev/driver`) and the CLI (`jt snapshot`) call the same cell-aware engine (`driver.CompareFrames` / `driver.CompareSnapshot`), which checks exact geometry, border glyphs, text, wide-character width/continuation alignment, and SGR foreground/background/emphasis styles.
+
+- **Baseline layout:** each baseline stores three sibling files: `<name>.meta.json` (schema version, region, theme, locale, terminal capabilities, tmux version, width/height, capture timestamp, and explicit masks), `<name>.ansi` (exact SGR-encoded frame), and `<name>.txt` (plain-text review copy). Initial Favorites picker baselines live under [`dev/e2e/baselines/favorites/`](../dev/e2e/baselines/favorites/) at `160x45` (open and selected), `120x35`, `80x24`, and `48x20`. At `20x20`, the Favorites picker currently overflows horizontally and collides with the underlying pane border, so no `20x20` baseline is checked in until that layout is defined.
+- **Explicit masks:** only documented dynamic regions (such as relative clocks or build numbers) may be masked via `driver.SnapshotMask` or `--mask x,y,w,h:REASON`. Masks with empty reasons, empty/out-of-bounds rectangles, or full-frame coverage (individually or in union) are rejected. Changed selection highlights, missing borders, misplaced wide text, and clipping still fail when unrelated dynamic regions are masked.
+- **Evidence on mismatch:** failed comparisons write `expected.txt`, `expected.ansi`, `actual.txt`, `actual.ansi`, `diff.txt` (with `B` border, `W` width/wide, `T` text, `S` style, `M` masked markers), `diff.ansi` (highlighted diff), and `summary.json` into `--evidence` (default `$JT_EVIDENCE_ROOT/<RUN>/snapshot-diff/<NAME>`).
+- **Explicit local updates only:** baseline writes require `update=true` (Go) or `--update` (`jt snapshot`). `driver.SaveBaseline` refuses to write inside CI environments (`CI`, `GITHUB_ACTIONS`, `BUILDKITE`, `GITLAB_CI`, `CIRCLECI`, `JENKINS_URL`, `TRAVIS`, `TF_BUILD`); CI must never rewrite or automatically accept baselines.
+
+```bash
+jt snapshot demo favorites-open-160x45 --dir dev/e2e/baselines/favorites --dialog Favorites
+jt snapshot demo favorites-open-160x45 --dir dev/e2e/baselines/favorites --dialog Favorites --evidence dist/verify/fav-diff
+jt snapshot demo favorites-open-160x45 --dir dev/e2e/baselines/favorites --dialog Favorites --update   # local review only
+```
+
 ## Implementation roadmap (future)
 
 1. Expand route automation by risk: state-changing and persistence regressions first, then alternate paths and layout variants. Add minimal separate seed profiles only when an existing fixture cannot represent the contract.

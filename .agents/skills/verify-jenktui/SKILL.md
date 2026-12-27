@@ -302,10 +302,15 @@ crops the view instead of resizing the app. Use a viewer terminal of at least
 | Command | Writes |
 |---|---|
 | `$J snap RUN NAME` | `NAME.txt` (plain screen) and `NAME.ansi` (with colors: `cat` it in a terminal, or `less -R`) |
+| `$J snapshot RUN NAME --dir DIR [--dialog TITLE\|--dialog-any\|--dialog-re ERE\|--pane TITLE\|--pane-re ERE\|--footer\|--screen] [--evidence DIR] [--mask x,y,w,h:REASON] [--update]` | compares cell-aware geometry/style/text against `DIR/NAME.{meta.json,ansi,txt}`; writes `expected.*`, `actual.*`, `diff.*`, and `summary.json` on mismatch (`--update` is local-only and forbidden in CI) |
 | `$J note RUN 'text'` | a line in `transcript.log` |
 | `$J db RUN 'SQL'` | runs a read-only query on the instance's `runs.db` and copies the output into the transcript |
 | `$J jenkins RUN /path/api/json` | GET from the local Jenkins (use `-g`-style brackets such as `?tree=lastBuild[number,result]`) |
 | `$J log RUN [N]` | tail of `jenktui.log` (has ANSI colors) |
+
+`$J snapshot` supplements `$J assert` and never replaces behavioral
+assertions; use it only against deterministic fixtures (for example, static
+seeded jobs and pinned terminal dimensions).
 
 Evidence lives in **`dist/verify/<RUN>/`** (gitignored; set `JT_EVIDENCE_ROOT`
 to change it). It contains `transcript.log`, which timestamps every
