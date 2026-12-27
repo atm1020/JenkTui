@@ -16,6 +16,7 @@ const (
 
 var (
 	treeBranchRe    = regexp.MustCompile(`[├└]─`)
+	fullConsoleNote = regexp.MustCompile(`^Full Console\b`)
 	stageScopeNote  = regexp.MustCompile(`^Stage: Unit(?:$| · )`)
 	stepScopeBorder = regexp.MustCompile(`^Unit › .+`)
 	outsideScopeRe  = regexp.MustCompile(`^Outside Stages`)
@@ -32,7 +33,7 @@ func registerParallelBuildScenarios(reg *Registry) error {
 		},
 		Suite:       FullSuiteName,
 		SeedProfile: SeedProfileSmoke,
-		Description: "Parallel branch tree rendering on webapp-build, wrapper skip to Unit, steps-to-inline-log drill-in, scoped log cycling (full/stage/step/outside) with de-interleaving, pane help, and back navigation",
+		Description: "Parallel branch tree rendering on webapp-build, wrapper skip to Unit, steps-to-inline-log drill-in (both full-log jump and scoped step-log branches), scoped log cycling (full/stage/step/outside) with de-interleaving, pane help, and back navigation",
 		Run:         runParallelBuildLogs,
 	})
 }
@@ -134,16 +135,62 @@ func runParallelBuildLogs(ctx context.Context, sc *ScenarioContext) error {
 		return err
 	}
 
-	// Focus [2] steps and press Enter to drill into [3] log inline (staying scoped, no console in footer).
+	// Branch 1 (full-log jump): wait for the full console log to load and index
+	// so Enter on a step deterministically jumps within full-log mode instead of
+	// racing loadFullLog.
+	logPane := driver.PaneRegionRegex(navLogRe)
+	if err := mustWait(ctx, sess, "waiting for full console log to load in [3] log",
+		logPane,
+		driver.BorderNoteRegex(fullConsoleNote),
+		driver.Present("Loaded:"),
+	); err != nil {
+		return err
+	}
+
+	// Focus [2] steps and press Enter to jump to the step within full-log mode (footer keeps console).
 	if err := sess.SendKeys(ctx, "2"); err != nil {
-		return fmt.Errorf("focusing [2] steps pane: %w", err)
+		return fmt.Errorf("focusing [2] steps pane for full-log jump: %w", err)
 	}
 	if err := sess.SendKeys(ctx, "Enter"); err != nil {
-		return fmt.Errorf("focusing [3] log inline from [2] steps: %w", err)
+		return fmt.Errorf("jumping to step in full-log mode from [2] steps: %w", err)
 	}
-	logPane := driver.PaneRegionRegex(navLogRe)
-	if err := mustWait(ctx, sess, "verifying inline [3] log shows Unit output",
+	if err := mustWait(ctx, sess, "verifying full-log jump keeps Full Console and shows Unit output",
 		logPane,
+		driver.BorderNoteRegex(fullConsoleNote),
+		driver.Present(webappUnitLogMarker),
+	); err != nil {
+		return err
+	}
+	if err := mustWait(ctx, sess, "verifying footer keeps console suffix in full-log mode",
+		driver.FooterRegion(),
+		driver.Present("console"),
+	); err != nil {
+		return err
+	}
+	if err := snap(ctx, sess, "par-03a-full-log-jump"); err != nil {
+		return err
+	}
+
+	// Branch 2 (scoped step log): leave full-log mode first so Enter on a step
+	// deterministically enters logModeStep rather than racing the background full-log load.
+	if err := sess.SendKeys(ctx, "s"); err != nil {
+		return fmt.Errorf("cycling log scope out of full mode to Stage: Unit: %w", err)
+	}
+	if err := mustWait(ctx, sess, "verifying Stage: Unit scope before scoped step drill-in",
+		logPane,
+		driver.BorderNoteRegex(stageScopeNote),
+	); err != nil {
+		return err
+	}
+	if err := sess.SendKeys(ctx, "2"); err != nil {
+		return fmt.Errorf("focusing [2] steps pane for scoped step log: %w", err)
+	}
+	if err := sess.SendKeys(ctx, "Enter"); err != nil {
+		return fmt.Errorf("drilling into scoped step log from [2] steps: %w", err)
+	}
+	if err := mustWait(ctx, sess, "verifying inline [3] log shows scoped Unit step output",
+		logPane,
+		driver.BorderNoteRegex(stepScopeBorder),
 		driver.Present(webappUnitLogMarker),
 	); err != nil {
 		return err
@@ -158,7 +205,7 @@ func runParallelBuildLogs(ctx context.Context, sc *ScenarioContext) error {
 		return err
 	}
 
-	// Cycle log scopes with s: full -> Stage: Unit (de-interleaved) -> step -> Outside Stages -> S back.
+	// Cycle log scopes from step scope: S -> Stage: Unit (de-interleaved) -> s -> step -> s -> Outside Stages -> S, S back.
 	if err := verifyLogScopeCycling(ctx, sess, logPane); err != nil {
 		return err
 	}
@@ -197,9 +244,9 @@ func runParallelBuildLogs(ctx context.Context, sc *ScenarioContext) error {
 }
 
 func verifyLogScopeCycling(ctx context.Context, sess DriverSession, logPane driver.RegionSpec) error {
-	// s -> Stage: Unit (de-interleaved: Unit log present, Integration log absent).
-	if err := sess.SendKeys(ctx, "s"); err != nil {
-		return fmt.Errorf("cycling log scope to stage: %w", err)
+	// S -> Stage: Unit from step scope (de-interleaved: Unit log present, Integration log absent).
+	if err := sess.SendKeys(ctx, "S"); err != nil {
+		return fmt.Errorf("cycling log scope back to stage: %w", err)
 	}
 	if err := mustWait(ctx, sess, "verifying Stage: Unit scope de-interleaves Integration output",
 		logPane,

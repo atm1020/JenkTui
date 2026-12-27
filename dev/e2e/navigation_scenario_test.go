@@ -165,7 +165,7 @@ func (s *interactiveNavFakeSession) WaitCrumb(_ context.Context, re *regexp.Rege
 
 func (s *interactiveNavFakeSession) Jenkins(_ context.Context, path string) ([]byte, error) {
 	if strings.Contains(path, "lastCompletedBuild") {
-		return []byte(fmt.Sprintf(`{"lastCompletedBuild":{"number":%d,"result":"SUCCESS"}}`, s.fixtureBuild)), nil
+		return fmt.Appendf(nil, `{"lastCompletedBuild":{"number":%d,"result":"SUCCESS"}}`, s.fixtureBuild), nil
 	}
 	if strings.Contains(path, "wfapi/describe") {
 		return []byte(`{"id":"17","name":"#17","status":"SUCCESS","stages":[{"id":"6","name":"Checkout","status":"SUCCESS"},{"id":"12","name":"Dependencies","status":"SUCCESS"},{"id":"18","name":"Unit Tests","status":"SUCCESS"}]}`), nil

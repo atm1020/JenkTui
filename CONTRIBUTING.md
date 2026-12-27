@@ -21,6 +21,9 @@ for development and testing.
 - Add or update tests for behavior changes.
 - Run `task check` and `task build` before submitting.
 - Use Conventional Commit messages, for example `feat: add ...` or `fix: ...`.
+  `commitlint.config.cjs` intentionally skips all rules for merge subjects
+  (`Merge ...`) and legacy descriptive subjects ending in `(ATM-<n>)` to
+  preserve existing history, but new commits should still use conventional types.
 - Never commit Jenkins URLs containing credentials, API tokens, local databases,
   logs, or personal configuration files.
 
