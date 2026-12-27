@@ -30,6 +30,7 @@ Live commands take a RUN id (any [A-Za-z0-9_-] slug you choose). One RUN =
 one isolated $HOME (config, runs.db, logs, cache) + one private tmux socket.
 
   jt up      RUN            build the app, write isolated config, launch, wait for ready
+  jt cli     RUN ARG...     build/run jenktui-cli with isolated HOME and return its exit code
   jt doctor  RUN            read-only health check of that instance
   jt keys    RUN KEY...     tmux send-keys (named keys: Enter Escape C-p C-b Tab Up ...)
   jt type    RUN TEXT       send TEXT literally (no key-name interpretation)
@@ -95,6 +96,7 @@ type command struct {
 
 var commands = map[string]command{
 	"up":       {helpUp, 0, 0, cmdUp},
+	"cli":      {helpCli, 1, -1, cmdCLI},
 	"doctor":   {helpDoctor, 0, 0, cmdDoctor},
 	"keys":     {helpKeys, 1, -1, cmdKeys},
 	"type":     {helpType, 1, 1, cmdType},
@@ -122,9 +124,12 @@ func main() {
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	err := dispatch(ctx, args, stdout, stderr)
 	var ue *usageError
+	var ec exitCodeError
 	switch {
 	case err == nil:
 		return 0
+	case errors.As(err, &ec):
+		return ec.code
 	case errors.As(err, &ue):
 		fmt.Fprintf(stderr, "jt: error: %s\n", ue.msg)
 		for _, ex := range ue.examples {
@@ -167,8 +172,8 @@ func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	if !ok {
 		return usageErr(fmt.Sprintf("unknown command %q", name), "jt --help", "jt up demo")
 	}
-	// --help is honored anywhere except as literal text for type/note/wait.
-	if len(rest) > 0 && isHelp(rest[0]) || len(rest) > 1 && isHelp(rest[len(rest)-1]) && name != "type" && name != "note" {
+	// --help is honored anywhere except as literal text for type/note or args for cli.
+	if len(rest) > 0 && isHelp(rest[0]) || len(rest) > 1 && isHelp(rest[len(rest)-1]) && name != "type" && name != "note" && name != "cli" {
 		fmt.Fprint(stdout, cmd.help)
 		return nil
 	}

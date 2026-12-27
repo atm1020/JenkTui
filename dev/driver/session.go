@@ -51,6 +51,7 @@ type Session struct {
 	state    string
 	home     string
 	bin      string
+	cliBin   string
 	evid     string
 	data     string
 	sock     string
@@ -126,14 +127,15 @@ func NewSession(cfg Config, runID string) (*Session, error) {
 		bin = norm.BinaryPath
 	}
 	return &Session{
-		cfg:   norm,
-		run:   runID,
-		state: state,
-		home:  home,
-		bin:   bin,
-		evid:  filepath.Join(norm.EvidenceRoot, runID),
-		data:  filepath.Join(home, ".local", "share", "JenkTui"),
-		sock:  "jtv-" + runID,
+		cfg:    norm,
+		run:    runID,
+		state:  state,
+		home:   home,
+		bin:    bin,
+		cliBin: filepath.Join(state, "jenktui-cli"),
+		evid:   filepath.Join(norm.EvidenceRoot, runID),
+		data:   filepath.Join(home, ".local", "share", "JenkTui"),
+		sock:   "jtv-" + runID,
 	}, nil
 }
 
@@ -367,16 +369,8 @@ func (s *Session) Up(ctx context.Context) (UpResult, error) {
 		return UpResult{}, fmt.Errorf("jenkins at %s answered HTTP %d (start it: task jenkins:lts; seed: task seed)", s.cfg.JenkinsURL, code)
 	}
 
-	cfgDir := filepath.Join(s.home, ".config", "JenkTui")
-	for _, dir := range []string{cfgDir, s.evid} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return UpResult{}, err
-		}
-	}
-	for _, dir := range []string{s.state, s.home} {
-		if err := os.Chmod(dir, 0o700); err != nil {
-			return UpResult{}, err
-		}
+	if _, err := s.PrepareIsolatedConfig(false); err != nil {
+		return UpResult{}, err
 	}
 
 	if s.cfg.BinaryPath == "" {
@@ -385,14 +379,8 @@ func (s *Session) Up(ctx context.Context) (UpResult, error) {
 		}
 	}
 
-	servers, err := s.serverJSON()
-	if err != nil {
-		return UpResult{}, err
-	}
 	tmuxConf := filepath.Join(s.state, "tmux.conf")
 	files := map[string][]byte{
-		filepath.Join(cfgDir, "server.json"):  servers,
-		filepath.Join(cfgDir, "config.json"):  []byte(s.cfg.ConfigJSON + "\n"),
 		tmuxConf:                              []byte(tmuxConfig),
 		filepath.Join(s.state, "binary-path"): []byte(resolvePath(s.bin) + "\n"),
 	}
@@ -418,11 +406,7 @@ func (s *Session) Up(ctx context.Context) (UpResult, error) {
 		s.killServer()
 		return UpResult{}, err
 	}
-	if s.cfg.Repo != "" {
-		if describe, err := exec.CommandContext(ctx, "git", "-C", s.cfg.Repo, "describe", "--always", "--dirty").Output(); err == nil {
-			_ = os.WriteFile(filepath.Join(s.evid, "build.txt"), describe, 0o644)
-		}
-	}
+	s.RecordBuild(ctx)
 	if err := s.transcriptf("up: %s (HOME=%s, %dx%d, jenkins=%s, ca=%s)", s.bin, s.home, s.cfg.Cols, s.cfg.Rows, s.cfg.JenkinsURL, orNone(s.cfg.CACertPath)); err != nil {
 		s.killServer()
 		return UpResult{}, err

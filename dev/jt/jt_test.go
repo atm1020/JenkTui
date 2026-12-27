@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -480,4 +482,90 @@ func TestSharedSessionBetweenGoAndJT(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestCLIEnvIsolatesHome(t *testing.T) {
+	isolate(t)
+	cfg, err := loadConfig(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := driver.NewSession(cfg, "cli-env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CONFIG_HOME", "/should-not-leak")
+	t.Setenv("JENKINS_TOKEN", "secret-should-not-leak")
+	env := s.CLIEnv()
+	if !slices.Contains(env, "HOME="+s.HomeDir()) {
+		t.Errorf("CLIEnv missing HOME=%s: %v", s.HomeDir(), env)
+	}
+	for _, entry := range env {
+		if strings.HasPrefix(entry, "XDG_") || strings.HasPrefix(entry, "JENKINS_") {
+			t.Errorf("CLIEnv leaked host variable %q", entry)
+		}
+	}
+}
+
+func TestCLIRunsIsolatedBinaryAndPropagatesExitCode(t *testing.T) {
+	root := isolate(t)
+	var out, errOut bytes.Buffer
+	code := run(context.Background(), []string{"cli", "cli-test", "version"}, &out, &errOut)
+	if code != 0 {
+		t.Fatalf("version exit=%d stdout=%q stderr=%q", code, out.String(), errOut.String())
+	}
+	var ver struct {
+		OK      bool   `json:"ok"`
+		Version string `json:"version"`
+		Full    string `json:"full"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &ver); err != nil {
+		t.Fatalf("version stdout is not valid JSON: %v: %q", err, out.String())
+	}
+	if !ver.OK || ver.Version == "" || ver.Full == "" {
+		t.Errorf("unexpected version payload: %+v", ver)
+	}
+	serverPath := filepath.Join(root, "state", "cli-test", "home", ".config", "JenkTui", "server.json")
+	st, err := os.Stat(serverPath)
+	if err != nil {
+		t.Fatalf("expected isolated server.json at %s: %v", serverPath, err)
+	}
+	if perm := st.Mode().Perm(); perm != 0o600 {
+		t.Errorf("server.json perm = %o, want 600", perm)
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run(context.Background(), []string{"cli", "cli-test", "trigger"}, &out, &errOut)
+	if code != 2 {
+		t.Fatalf("trigger without job exit=%d, want 2; stdout=%q stderr=%q", code, out.String(), errOut.String())
+	}
+	if errOut.Len() != 0 {
+		t.Errorf("unexpected stderr on usage_error JSON: %q", errOut.String())
+	}
+	var trigErr struct {
+		OK     bool   `json:"ok"`
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &trigErr); err != nil {
+		t.Fatalf("trigger error stdout is not valid JSON: %v: %q", err, out.String())
+	}
+	if trigErr.OK || trigErr.Status != "usage_error" {
+		t.Errorf("unexpected usage_error payload: %+v", trigErr)
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = run(context.Background(), []string{"cli", "cli-test", "--help"}, &out, &errOut)
+	if code != 0 || !strings.Contains(errOut.String(), "jenktui-cli") {
+		t.Errorf("cli --help forwarding: code=%d stdout=%q stderr=%q", code, out.String(), errOut.String())
+	}
+
+	transcript, err := os.ReadFile(filepath.Join(root, "evidence", "cli-test", "transcript.log"))
+	if err != nil {
+		t.Fatalf("expected transcript.log: %v", err)
+	}
+	if !strings.Contains(string(transcript), "cli exit=0: version") || !strings.Contains(string(transcript), "cli exit=2: trigger") {
+		t.Errorf("transcript missing CLI entries:\n%s", transcript)
+	}
 }

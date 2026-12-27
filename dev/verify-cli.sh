@@ -1,0 +1,251 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# End-to-end verification script for jenktui-cli against a private, disposable
+# Docker Jenkins instance using the isolated `jt cli` helper.
+#
+# Never touches shared Jenkins containers or the developer's ~/.config/JenkTui.
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+cd "$REPO_ROOT"
+
+for cmd in docker go jq curl; do
+  if ! command -v "$cmd" >/dev/null 2>&1; then
+    echo "verify-cli: missing required command: $cmd" >&2
+    exit 2
+  fi
+done
+
+RUN_ID="${RUN_ID:-cli-e2e-$(date -u +%Y%m%d-%H%M%S)}"
+JENKINS_IMAGE="${JENKINS_IMAGE:-docker-jenkins-lts:latest}"
+JENKINS_USER="${JT_JENKINS_USER:-admin}"
+JENKINS_TOKEN="${JT_JENKINS_TOKEN:-admin}"
+JT_STATE_ROOT="${JT_STATE_ROOT:-${TMPDIR:-/tmp}/jenktui-verify}"
+JT_EVIDENCE_ROOT="${JT_EVIDENCE_ROOT:-${REPO_ROOT}/dist/verify}"
+EVID_DIR="${JT_EVIDENCE_ROOT}/${RUN_ID}"
+JT_BIN="${REPO_ROOT}/dist/bin/jt"
+CONTAINER_NAME="jenktui-cli-verify-${RUN_ID}"
+READY_TIMEOUT="${READY_TIMEOUT:-120}"
+BUILD_TIMEOUT="${BUILD_TIMEOUT:-60}"
+CREATED_CONTAINER=0
+CLEANED_UP=0
+
+pick_free_port() {
+  python3 - <<'PY'
+import socket
+with socket.socket() as s:
+    s.bind(("127.0.0.1", 0))
+    print(s.getsockname()[1])
+PY
+}
+
+JENKINS_PORT="${JENKINS_PORT:-$(pick_free_port)}"
+JENKINS_URL="http://127.0.0.1:${JENKINS_PORT}"
+
+export JT_JENKINS_URL="$JENKINS_URL"
+export JT_JENKINS_USER="$JENKINS_USER"
+export JT_JENKINS_TOKEN="$JENKINS_TOKEN"
+export JT_STATE_ROOT
+export JT_EVIDENCE_ROOT
+
+cleanup() {
+  if [ "$CLEANED_UP" -eq 1 ]; then
+    return
+  fi
+  CLEANED_UP=1
+  if [ -x "$JT_BIN" ]; then
+    "$JT_BIN" down "$RUN_ID" || true
+  fi
+  if [ "$CREATED_CONTAINER" -eq 1 ]; then
+    docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
+  fi
+}
+trap cleanup EXIT
+
+if ! docker image inspect "$JENKINS_IMAGE" >/dev/null 2>&1; then
+  echo "verify-cli: Docker image '$JENKINS_IMAGE' not found." >&2
+  echo "Build it first: docker build -t $JENKINS_IMAGE dev/docker" >&2
+  exit 1
+fi
+
+mkdir -p "$EVID_DIR" "${REPO_ROOT}/dist/bin"
+{
+  git rev-parse HEAD
+  git describe --always --dirty
+  git status --short
+} >"${EVID_DIR}/commit.txt"
+
+echo "verify-cli: building jt helper -> $JT_BIN"
+go build -o "$JT_BIN" ./dev/jt
+
+echo "verify-cli: starting private Jenkins container $CONTAINER_NAME on $JENKINS_URL"
+docker run -d --rm \
+  --name "$CONTAINER_NAME" \
+  -p "127.0.0.1:${JENKINS_PORT}:8080" \
+  -e "JAVA_OPTS=-Djenkins.install.runSetupWizard=false" \
+  -e "JENKINS_ADMIN_ID=${JENKINS_USER}" \
+  -e "JENKINS_ADMIN_PASSWORD=${JENKINS_TOKEN}" \
+  "$JENKINS_IMAGE" >/dev/null
+CREATED_CONTAINER=1
+
+echo "verify-cli: waiting up to ${READY_TIMEOUT}s for Jenkins HTTP 200"
+deadline=$((SECONDS + READY_TIMEOUT))
+while true; do
+  if curl -fsS -u "${JENKINS_USER}:${JENKINS_TOKEN}" "${JENKINS_URL}/api/json" >/dev/null 2>&1; then
+    break
+  fi
+  if [ "$SECONDS" -ge "$deadline" ]; then
+    echo "verify-cli: Jenkins did not become ready in ${READY_TIMEOUT}s" >&2
+    docker logs --tail 40 "$CONTAINER_NAME" >&2 || true
+    exit 1
+  fi
+  sleep 2
+done
+
+echo "verify-cli: seeding QA jobs into private Jenkins"
+go run ./dev/seed -url "$JENKINS_URL" -user "$JENKINS_USER" -pass "$JENKINS_TOKEN" -only QA jobs \
+  >"${EVID_DIR}/seed.log" 2>&1
+
+run_cli_capture() {
+  local label="$1"
+  local expected_exit="$2"
+  shift 2
+  local stdout_file="${EVID_DIR}/${label}.json"
+  local stderr_file="${EVID_DIR}/${label}.stderr"
+  local exit_file="${EVID_DIR}/${label}.exit"
+  local actual_exit=0
+  "$JT_BIN" cli "$RUN_ID" "$@" >"$stdout_file" 2>"$stderr_file" || actual_exit=$?
+  echo "$actual_exit" >"$exit_file"
+  if [ "$actual_exit" -ne "$expected_exit" ]; then
+    echo "verify-cli: FAIL [$label] expected exit $expected_exit, got $actual_exit" >&2
+    cat "$stdout_file" >&2
+    cat "$stderr_file" >&2
+    exit 1
+  fi
+  if ! jq -e '.' "$stdout_file" >/dev/null 2>&1; then
+    echo "verify-cli: FAIL [$label] stdout is not valid JSON" >&2
+    cat "$stdout_file" >&2
+    exit 1
+  fi
+  echo "verify-cli: ok   [$label] exit=$actual_exit"
+}
+
+assert_jq() {
+  local label="$1"
+  local file="$2"
+  local expr="$3"
+  if ! jq -e "$expr" "$file" >/dev/null; then
+    echo "verify-cli: FAIL [$label] jq assertion failed: $expr" >&2
+    cat "$file" >&2
+    exit 1
+  fi
+}
+
+echo "verify-cli: running CLI scenarios (RUN_ID=$RUN_ID)"
+
+run_cli_capture "version" 0 version
+assert_jq "version" "${EVID_DIR}/version.json" '.ok == true and (.version | length > 0) and (.full | length > 0)'
+
+run_cli_capture "usage-error" 2 trigger
+assert_jq "usage-error" "${EVID_DIR}/usage-error.json" '.ok == false and .status == "usage_error" and .error.code == "usage_error"'
+
+run_cli_capture "missing-job" 1 trigger QA/does-not-exist
+assert_jq "missing-job" "${EVID_DIR}/missing-job.json" '.ok == false and .status == "error" and .error.code == "job_lookup_failed"'
+
+plain_baseline="$("$JT_BIN" jenkins "$RUN_ID" '/job/QA/job/smoke-tests/api/json?tree=nextBuildNumber' | jq -r '.nextBuildNumber')"
+run_cli_capture "trigger-plain" 0 trigger QA/smoke-tests
+assert_jq "trigger-plain" "${EVID_DIR}/trigger-plain.json" \
+  '.ok == true and .status == "triggered" and .server_id == "local" and .actor == "agent" and (.queue_id > 0) and (.intent_id | length > 0) and (.job_url | length > 0)'
+
+params_baseline="$("$JT_BIN" jenkins "$RUN_ID" '/job/QA/job/integration-suite/api/json?tree=nextBuildNumber' | jq -r '.nextBuildNumber')"
+run_cli_capture "trigger-params" 0 trigger --param BROWSER=firefox --param HEADLESS=true QA/integration-suite
+assert_jq "trigger-params" "${EVID_DIR}/trigger-params.json" \
+  '.ok == true and .status == "triggered" and .server_id == "local" and .actor == "agent" and (.queue_id > 0) and (.intent_id | length > 0) and (.job_url | length > 0)'
+
+plain_intent="$(jq -r '.intent_id' "${EVID_DIR}/trigger-plain.json")"
+plain_queue="$(jq -r '.queue_id' "${EVID_DIR}/trigger-plain.json")"
+params_intent="$(jq -r '.intent_id' "${EVID_DIR}/trigger-params.json")"
+params_queue="$(jq -r '.queue_id' "${EVID_DIR}/trigger-params.json")"
+
+echo "verify-cli: verifying saved trigger_intents and empty completion_outbox in runs.db"
+"$JT_BIN" db "$RUN_ID" \
+  "SELECT intent_id, server_id, queue_id, state, actor, baseline_build FROM trigger_intents ORDER BY created_at" \
+  >"${EVID_DIR}/db-trigger-intents.txt"
+"$JT_BIN" db "$RUN_ID" \
+  "SELECT count(*) AS count FROM completion_outbox" \
+  >"${EVID_DIR}/db-completion-outbox.txt"
+
+grep -q "$plain_intent" "${EVID_DIR}/db-trigger-intents.txt"
+grep -q "$params_intent" "${EVID_DIR}/db-trigger-intents.txt"
+grep -q "agent" "${EVID_DIR}/db-trigger-intents.txt"
+grep -q "accepted" "${EVID_DIR}/db-trigger-intents.txt"
+if ! awk 'NR==3 {exit ($1 == 0 ? 0 : 1)}' "${EVID_DIR}/db-completion-outbox.txt"; then
+  echo "verify-cli: FAIL completion_outbox is not empty:" >&2
+  cat "${EVID_DIR}/db-completion-outbox.txt" >&2
+  exit 1
+fi
+echo "verify-cli: ok   [runs.db] both intents saved as accepted/agent; completion_outbox=0"
+
+wait_for_jenkins_build() {
+  local label="$1"
+  local job_path="$2"
+  local queue_id="$3"
+  local baseline="$4"
+  local out_file="$5"
+  local deadline=$((SECONDS + BUILD_TIMEOUT))
+
+  while true; do
+    if "$JT_BIN" jenkins "$RUN_ID" "${job_path}/api/json?tree=builds[number,queueId,result,building,actions[parameters[name,value]]]" \
+      >"$out_file" 2>/dev/null; then
+      if jq -e --argjson q "$queue_id" --argjson b "$baseline" \
+        '.builds | any(.queueId == $q and .number >= $b)' "$out_file" >/dev/null; then
+        echo "verify-cli: ok   [jenkins:$label] found build for queue_id=$queue_id (>= #$baseline)"
+        return 0
+      fi
+    fi
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "verify-cli: FAIL [jenkins:$label] timed out waiting for build queue_id=$queue_id" >&2
+      cat "$out_file" >&2 || true
+      exit 1
+    fi
+    sleep 2
+  done
+}
+
+wait_for_jenkins_build "plain" "/job/QA/job/smoke-tests" "$plain_queue" "$plain_baseline" "${EVID_DIR}/jenkins-plain.json"
+wait_for_jenkins_build "params" "/job/QA/job/integration-suite" "$params_queue" "$params_baseline" "${EVID_DIR}/jenkins-params.json"
+
+assert_jq "jenkins-params-values" "${EVID_DIR}/jenkins-params.json" \
+  "(.builds[] | select(.queueId == ${params_queue}) | [.actions[]?.parameters[]? | {(.name): (.value | tostring)}] | add) as \$p | \$p.BROWSER == \"firefox\" and \$p.HEADLESS == \"true\""
+echo "verify-cli: ok   [jenkins:params] verified BROWSER=firefox and HEADLESS=true"
+
+plain_build="$(jq -r ".builds[] | select(.queueId == ${plain_queue}) | .number" "${EVID_DIR}/jenkins-plain.json")"
+params_build="$(jq -r ".builds[] | select(.queueId == ${params_queue}) | .number" "${EVID_DIR}/jenkins-params.json")"
+
+{
+  echo "run_id=${RUN_ID}"
+  echo "commit=$(head -n 1 "${EVID_DIR}/commit.txt")"
+  echo "jenkins_url=${JENKINS_URL}"
+  echo "jenkins_image=${JENKINS_IMAGE}"
+  echo "plain_job=QA/smoke-tests baseline=${plain_baseline} queue_id=${plain_queue} build=${plain_build} intent_id=${plain_intent}"
+  echo "params_job=QA/integration-suite baseline=${params_baseline} queue_id=${params_queue} build=${params_build} intent_id=${params_intent} params=BROWSER=firefox,HEADLESS=true"
+  echo "completion_outbox_rows=0"
+  echo "status=PASS"
+} >"${EVID_DIR}/summary.txt"
+
+cleanup
+
+# Confirm retained evidence survives cleanup and never contains credentials.
+for req in commit.txt build.txt transcript.log runs.db version.json usage-error.json missing-job.json trigger-plain.json trigger-params.json db-trigger-intents.txt db-completion-outbox.txt jenkins-plain.json jenkins-params.json summary.txt; do
+  if [ ! -s "${EVID_DIR}/${req}" ]; then
+    echo "verify-cli: FAIL missing or empty retained evidence file: ${EVID_DIR}/${req}" >&2
+    exit 1
+  fi
+done
+if [ -e "${EVID_DIR}/server.json" ]; then
+  echo "verify-cli: FAIL server.json leaked into evidence directory!" >&2
+  exit 1
+fi
+
+echo "verify-cli: PASS RUN_ID=${RUN_ID} evidence=${EVID_DIR}"

@@ -19,6 +19,20 @@ Examples:
   JT_DEVELOPMENT=1 jt up perf
 `
 
+const helpCli = `jt cli RUN ARG...
+
+Build ./cmd/jenktui-cli into $JT_STATE_ROOT/RUN/jenktui-cli (if missing),
+ensure isolated server.json and config.json exist under RUN's HOME (without
+requiring a live TUI), execute jenktui-cli with ARG..., and return its exact
+stdout, stderr, and exit code. Logs the invocation and exit code to the
+evidence transcript.
+
+Examples:
+  jt cli demo version
+  jt cli demo trigger QA/smoke-tests
+  jt cli demo trigger --param BROWSER=firefox --param HEADLESS=true QA/integration-suite
+`
+
 const helpDoctor = `jt doctor RUN
 
 Read-only health check: tmux session, app alive, pane runs this RUN's binary
