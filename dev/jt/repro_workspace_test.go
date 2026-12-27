@@ -162,8 +162,22 @@ func TestIsolatedWorkspacePreservesUserRepoAndCleansUp(t *testing.T) {
 		t.Fatalf("user working tree modified: %q", dirty)
 	}
 
-	// Verify DisposableEnv overrides HOME/XDG/JT_STATE_ROOT.
-	env := ws.DisposableEnv([]string{"HOME=/real/home", "KEEP=1"})
+	// Verify DisposableEnv isolates HOME/XDG/JT_STATE_ROOT and allowlists only safe vars.
+	env := ws.DisposableEnv([]string{
+		"HOME=/real/home",
+		"PATH=/usr/bin",
+		"GOCACHE=/cache/go",
+		"GOMODCACHE=/cache/gomod",
+		"GOPATH=/go",
+		"TERM=xterm-256color",
+		"LANG=C.UTF-8",
+		"GH_TOKEN=secret-gh",
+		"GITHUB_TOKEN=secret-github",
+		"JENKINS_API_TOKEN=secret-jenkins",
+		"SSH_AUTH_SOCK=/tmp/ssh.sock",
+		"AWS_SECRET_ACCESS_KEY=secret-aws",
+		"UNRELATED_SECRET=drop-me",
+	})
 	envMap := make(map[string]string)
 	for _, kv := range env {
 		k, v, _ := strings.Cut(kv, "=")
@@ -172,8 +186,15 @@ func TestIsolatedWorkspacePreservesUserRepoAndCleansUp(t *testing.T) {
 	if envMap["HOME"] == "/real/home" || !strings.HasPrefix(envMap["HOME"], ws.StateDir) {
 		t.Fatalf("HOME not isolated: %q", envMap["HOME"])
 	}
-	if envMap["KEEP"] != "1" {
-		t.Fatalf("unrelated env var lost: %v", envMap)
+	for _, want := range []string{"PATH", "GOCACHE", "GOMODCACHE", "GOPATH", "TERM", "LANG"} {
+		if envMap[want] == "" {
+			t.Fatalf("expected allowlisted env var %q to be preserved: %v", want, envMap)
+		}
+	}
+	for _, forbidden := range []string{"GH_TOKEN", "GITHUB_TOKEN", "JENKINS_API_TOKEN", "SSH_AUTH_SOCK", "AWS_SECRET_ACCESS_KEY", "UNRELATED_SECRET"} {
+		if _, ok := envMap[forbidden]; ok {
+			t.Fatalf("secret/non-allowlisted env var %q leaked into DisposableEnv", forbidden)
+		}
 	}
 
 	// Write evidence and verify Cleanup removes state/worktree while preserving evidence.

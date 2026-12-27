@@ -232,7 +232,35 @@ func CreateIsolatedWorkspace(ctx context.Context, repoRoot, evidenceDir, statePa
 	return ws, nil
 }
 
-// DisposableEnv returns an environment slice isolating HOME, XDG dirs, and JT_STATE_ROOT.
+// allowedReplayEnvVars are the only parent environment variables forwarded to
+// PR code execution. Secrets such as GH_TOKEN, JENKINS_*, SSH_AUTH_SOCK, and
+// cloud credentials are intentionally excluded.
+var allowedReplayEnvVars = map[string]bool{
+	"PATH":              true,
+	"LANG":              true,
+	"LC_ALL":            true,
+	"LC_CTYPE":          true,
+	"TERM":              true,
+	"COLORTERM":         true,
+	"TZ":                true,
+	"GOCACHE":           true,
+	"GOMODCACHE":        true,
+	"GOPATH":            true,
+	"GOENV":             true,
+	"GOFLAGS":           true,
+	"DOCKER_HOST":       true,
+	"DOCKER_CONTEXT":    true,
+	"DOCKER_CONFIG":     true,
+	"DOCKER_CERT_PATH":  true,
+	"DOCKER_TLS_VERIFY": true,
+	"TMPDIR":            true,
+	"USER":              true,
+	"LOGNAME":           true,
+}
+
+// DisposableEnv returns an allowlisted environment slice that preserves only
+// toolchain/locale/docker/go-cache variables needed to build and run replay,
+// while isolating HOME, XDG dirs, and JT_STATE_ROOT under StateDir.
 func (w *IsolatedWorkspace) DisposableEnv(base []string) []string {
 	overrides := map[string]string{
 		"HOME":            filepath.Join(w.StateDir, "home"),
@@ -242,13 +270,17 @@ func (w *IsolatedWorkspace) DisposableEnv(base []string) []string {
 		"XDG_STATE_HOME":  filepath.Join(w.StateDir, "state"),
 		"JT_STATE_ROOT":   filepath.Join(w.StateDir, "jt-state"),
 	}
-	out := make([]string, 0, len(base)+len(overrides))
+	out := make([]string, 0, len(allowedReplayEnvVars)+len(overrides))
 	for _, kv := range base {
 		k, _, ok := strings.Cut(kv, "=")
-		if ok {
-			if _, skip := overrides[k]; skip {
-				continue
-			}
+		if !ok {
+			continue
+		}
+		if _, skip := overrides[k]; skip {
+			continue
+		}
+		if !allowedReplayEnvVars[k] {
+			continue
 		}
 		out = append(out, kv)
 	}
