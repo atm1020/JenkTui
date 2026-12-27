@@ -17,7 +17,7 @@ const (
 var (
 	treeBranchRe    = regexp.MustCompile(`[├└]─`)
 	stageScopeNote  = regexp.MustCompile(`^Stage: Unit(?:$| · )`)
-	stepScopeBorder = regexp.MustCompile(`(?:Step\b|Stage: Unit)`)
+	stepScopeBorder = regexp.MustCompile(`^Unit › .+`)
 	outsideScopeRe  = regexp.MustCompile(`^Outside Stages`)
 )
 
@@ -172,6 +172,12 @@ func runParallelBuildLogs(ctx context.Context, sc *ScenarioContext) error {
 	}
 	if err := sess.SendKeys(ctx, "?"); err != nil {
 		return fmt.Errorf("closing [3] log help: %w", err)
+	}
+	if err := mustWait(ctx, sess, "verifying [3] log help closed",
+		driver.ScreenRegion(),
+		driver.AbsentRegex(helpZoomLogRe),
+	); err != nil {
+		return err
 	}
 
 	// Return to [1] stages and back to job page cleanly.
