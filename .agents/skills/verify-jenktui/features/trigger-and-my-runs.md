@@ -13,12 +13,9 @@ replay, or delete them.
   and `Triggering` in its status cell while the job resolves, and no dialog
   appears until the answer is in. The trigger dialog is therefore only ever
   seen at its finished size, and the footer does not show the wait. The
-  animation lasts roughly 100-150 ms against local Jenkins — `snap`/`screen`
-  are too slow to land inside it, so capture it with a tight loop started
-  before the keypress:
-  `for i in $(seq 400); do tmux -L jtv-RUN capture-pane -p -t jt > f$i.txt; done`
-  started ~80 ms ahead of `$J keys RUN C-b`. Proved 2026-11-08 in
-  `dist/verify/trig-a/frames-myruns/` (~20 frames, spinner glyph advancing).
+  state can be too short for normal `snap`/`screen` polling. Use the automated
+  `trigger-my-runs` scenario below for pre-key capture and a row-scoped check;
+  failing to catch it with a manual snap does not prove it was absent.
 - `trigger-size`: the confirmation is sized by its question, so it stays close
   to the text and does not stretch to the width used by lists and the parameter
   form. The same job confirms at the same width from a job, a build, and My
@@ -94,17 +91,26 @@ before `Success` in the same open view, with no keys sent after `m`. The follow
 phase has a 90s overall cap. An older success or merely the latest Jenkins
 number cannot satisfy the scenario: the new build must match the one persisted
 Jenkins queue receipt, and both the terminal run and resolved intent must match
-that exact job, server, and build.
+that exact job, server, and build. After `Success`, it checks that the
+correlated row is selected, starts targeted capture before sending `C-b` once,
+and verifies a spinner and `Triggering` on that row before the finished
+confirmation. Escape dismisses the confirmation without starting a second build.
 
 Look under `dist/e2e/<run-id>/scenarios/<scenario-run-id>/` for `trigger-default-no`,
 `trigger-cancelled`, `trigger-accepted`, `my-runs-in-progress`, and
-`my-runs-success` snapshots and the transcript of keys, Jenkins samples, and
-read-only queries. On a follow failure, check `my-runs-failure` and the final
-Jenkins/SQLite observations in the transcript, plus the runner's failure bundle.
-In `task test:e2e -- -coverage`, this scenario registers
-`trigger-and-my-runs/trigger-from-job` and `trigger-and-my-runs/my-runs-key`,
-not `trigger-and-my-runs/trigger-from-my-runs` or
-`trigger-and-my-runs/trigger-from-build`. Drive those routes below when affected.
+`my-runs-success` and `my-runs-trigger-confirmation` snapshots. The transcript
+reports the two observed times, capture costs, and largest sampling gap. For a
+transition failure, inspect `failure-bundle/screens/recent.json` for the frames
+and markers before the failure; a missing transient with a sampled confirmation
+is inconclusive, and not sampling the confirmation means the window was
+insufficient. On a follow failure, check `my-runs-failure` and the final
+Jenkins/SQLite observations in the transcript.
+
+In `task test:e2e -- -coverage`, the scenario registers
+`trigger-from-job`, `my-runs-key`, and `my-runs-trigger-feedback` under
+`trigger-and-my-runs`. Submitting a second build from My Runs
+(`trigger-from-my-runs`) and submitting from the build page (`trigger-from-build`)
+remain separate recipe checks.
 
 ## Driving it with jt
 

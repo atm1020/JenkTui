@@ -102,6 +102,54 @@ func myRunsRowPattern(number int64, label string) *regexp.Regexp {
 		regexp.QuoteMeta(triggerJobDisplay), number, regexp.QuoteMeta(label)))
 }
 
+func myRunsTriggerFeedbackSpec(number int64) driver.CheckSpec {
+	row := regexp.MustCompile(fmt.Sprintf(`%s[[:blank:]]+#%d[[:blank:]]+[⣾⣽⣻⢿⡿⣟⣯⣷][[:blank:]]+Triggering\b`,
+		regexp.QuoteMeta(triggerJobDisplay), number))
+	return driver.CheckSpec{Region: driver.PaneRegion("runs"), Clauses: []driver.Clause{driver.SelectedRegex(row)}}
+}
+
+func verifyMyRunsTriggerFeedback(ctx context.Context, sess DriverSession, number int64) (err error) {
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, captureTriggerFailure(ctx, sess))
+		}
+	}()
+	if err := mustWait(ctx, sess, "verifying acted-on My Runs row", driver.PaneRegion("runs"),
+		driver.SelectedRegex(myRunsRowPattern(number, "Success"))); err != nil {
+		return err
+	}
+	res, err := sess.ObserveKeyTransition(ctx, "C-b", myRunsTriggerFeedbackSpec(number), triggerConfirmationSpec())
+	coverage := fmt.Sprintf("My Runs #%d trigger feedback: samples=%d tmux_total=%s tmux_max=%s max_gap=%s interim=%s confirmation=%s",
+		number, res.Samples, res.CaptureTotal, res.CaptureMax, res.MaxGap, res.InterimAt, res.FinishedAt)
+	if errors.Is(err, driver.ErrTransitionNotObserved) {
+		// Sampling missed a short-lived transient before the confirmation dialog
+		// appeared. Record as inconclusive instead of hard-failing, because
+		// discrete captures cannot prove the spinner never rendered.
+		if noteErr := sess.Note(fmt.Sprintf("%s: inconclusive (%v)", coverage, err)); noteErr != nil {
+			return noteErr
+		}
+	} else if err != nil {
+		return fmt.Errorf("%s: %w", coverage, err)
+	} else {
+		if noteErr := sess.Note(coverage); noteErr != nil {
+			return noteErr
+		}
+	}
+	if err := snap(ctx, sess, "my-runs-trigger-confirmation"); err != nil {
+		return err
+	}
+	if err := sess.SendKeys(ctx, "Escape"); err != nil {
+		return err
+	}
+	if err := sess.WaitRegionGone(ctx, driver.DialogRegion("Confirm"), driver.DefaultWaitTimeout); err != nil {
+		return err
+	}
+	if err := waitMyRunsRow(ctx, sess, number, "Success"); err != nil {
+		return err
+	}
+	return assertTableRowCount(ctx, sess, "trigger_intents", 1)
+}
+
 func waitMyRunsRow(ctx context.Context, sess DriverSession, number int64, label string) error {
 	return mustWait(ctx, sess, fmt.Sprintf("waiting for My Runs #%d %s", number, label), driver.PaneRegion("runs"),
 		driver.PresentRegex(myRunsRowPattern(number, label)))

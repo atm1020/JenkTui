@@ -50,6 +50,7 @@ type Session struct {
 	data     string
 	sock     string
 	recorder atomic.Pointer[eventRecorderBox]
+	history  frameHistory
 }
 
 // UpResult describes a newly launched and ready JenkTui session.
@@ -223,8 +224,23 @@ func (s *Session) PaneDead(ctx context.Context) bool {
 }
 
 func (s *Session) plainScreen(ctx context.Context) (string, error) {
-	return s.tmux(ctx, "capture-pane", "-p", "-t", "jt")
+	return s.captureScreen(ctx, false)
 }
+
+func (s *Session) captureScreen(ctx context.Context, styled bool) (string, error) {
+	args := []string{"capture-pane", "-p", "-t", "jt"}
+	if styled {
+		args = append(args, "-e")
+	}
+	raw, err := s.tmux(ctx, args...)
+	if err == nil {
+		s.history.add(HistoryKindFrame, raw)
+	}
+	return raw, err
+}
+
+// RecentFrames returns the bounded in-memory history. It contains raw screens.
+func (s *Session) RecentFrames() FrameHistory { return s.history.snapshot() }
 
 // appendTranscript ensures the evidence directory exists (mode 0700) and appends
 // raw content to transcript.log, surfacing any filesystem error to the caller.

@@ -140,6 +140,7 @@
       {"id":"trigger-from-job","entry":"Non-parameterized job page → Ctrl+B","outcome":"Default Enter cancels without a build; reopening and confirming with y starts one correlated build"},
       {"id":"trigger-from-build","entry":"Non-parameterized build page → Ctrl+B","outcome":"Confirm and start a correlated build"},
       {"id":"trigger-from-my-runs","entry":"Non-parameterized My Runs row → Ctrl+B","outcome":"Confirm and start a correlated build"},
+      {"id":"my-runs-trigger-feedback","entry":"Selected My Runs row → Ctrl+B (dismiss without submitting)","outcome":"Show a spinner and Triggering on that exact row before the finished trigger confirmation"},
       {"id":"dynamic-params","entry":"Parameterized trigger form → change cascading choices → submit","outcome":"Send the resolved parameter values and track the new build"},
       {"id":"my-runs-key","entry":"Job page after triggering → m","outcome":"Open job-scoped My Runs, follow the exact build to Success and verify SQLite"},
       {"id":"my-runs-palette","entry":"P → My Runs (alias: history)","outcome":"Open My Runs from the current view"},

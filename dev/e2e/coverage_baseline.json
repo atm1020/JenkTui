@@ -64,6 +64,7 @@
         "search-and-browse/open-key",
         "search-and-browse/query-job",
         "trigger-and-my-runs/my-runs-key",
+        "trigger-and-my-runs/my-runs-trigger-feedback",
         "trigger-and-my-runs/trigger-from-job"
       ]
     }

@@ -79,7 +79,10 @@ func runTriggerMyRuns(ctx context.Context, sc *ScenarioContext) error {
 	if err != nil {
 		return err
 	}
-	return followTriggeredRun(ctx, sess, jobURL, baseline, queueID)
+	if err := followTriggeredRun(ctx, sess, jobURL, baseline, queueID); err != nil {
+		return err
+	}
+	return verifyMyRunsTriggerFeedback(ctx, sess, baseline.NextBuildNumber)
 }
 
 func observeTriggerJob(ctx context.Context, sess DriverSession, label string) (triggerJob, error) {
@@ -115,10 +118,16 @@ func openTriggerConfirmation(ctx context.Context, sess DriverSession) error {
 	if err := sess.SendKeys(ctx, "C-b"); err != nil {
 		return fmt.Errorf("opening trigger confirmation: %w", err)
 	}
-	return mustWait(ctx, sess, "verifying trigger question and safe default", driver.DialogRegion("Confirm"),
+	check := triggerConfirmationSpec()
+	return mustWait(ctx, sess, "verifying trigger question and safe default", check.Region, check.Clauses...)
+}
+
+func triggerConfirmationSpec() driver.CheckSpec {
+	return driver.CheckSpec{Region: driver.DialogRegion("Confirm"), Clauses: []driver.Clause{
 		driver.Present("Are you sure you want to trigger a new build for mobile-app?"),
 		driver.HasStyle("No", driver.StyleMatcher{Emphasis: driver.EmphasisBold}),
-		driver.HasStyle("Yes", driver.StyleMatcher{AbsentEmphasis: driver.EmphasisBold}))
+		driver.HasStyle("Yes", driver.StyleMatcher{AbsentEmphasis: driver.EmphasisBold}),
+	}}
 }
 
 func cancelDefaultTrigger(ctx context.Context, sess DriverSession, baseline triggerJob) error {

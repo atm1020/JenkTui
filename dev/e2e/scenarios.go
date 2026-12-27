@@ -70,11 +70,11 @@ func registerDefaultScenarios(reg *Registry) error {
 		ID: "trigger-my-runs",
 		Routes: []string{
 			"search-and-browse/open-key", "search-and-browse/query-job", "job-and-build/job-from-search",
-			"trigger-and-my-runs/trigger-from-job", "trigger-and-my-runs/my-runs-key",
+			"trigger-and-my-runs/trigger-from-job", "trigger-and-my-runs/my-runs-key", "trigger-and-my-runs/my-runs-trigger-feedback",
 		},
 		Suite:       DefaultSuiteName,
 		SeedProfile: SeedProfileSmoke,
-		Description: "Cancel the default trigger, confirm once, and follow the correlated Jenkins build to completion in My Runs and SQLite",
+		Description: "Cancel the default trigger, confirm once, follow the correlated build in My Runs and SQLite, then verify the row's re-trigger feedback without submitting again",
 		Run:         runTriggerMyRuns,
 	}} {
 		if err := reg.Register(sc); err != nil {
