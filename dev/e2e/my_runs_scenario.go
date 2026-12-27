@@ -505,6 +505,12 @@ func verifyMyRunsFilterAndSort(ctx context.Context, sess DriverSession, mobileNu
 	if err := sess.SendKeys(ctx, "j", "j", "Enter"); err != nil {
 		return fmt.Errorf("selecting non-matching status filter: %w", err)
 	}
+	if err := mustWait(ctx, sess, "verifying Failed status filter summary",
+		driver.PaneRegion("my runs"),
+		driver.Present("Status: Failed"),
+	); err != nil {
+		return err
+	}
 	if err := mustWait(ctx, sess, "verifying status filter empty state",
 		driver.PaneRegion("runs"),
 		driver.Present("No runs match the current filter"),
@@ -555,6 +561,13 @@ func verifyMyRunsFilterAndSort(ctx context.Context, sess DriverSession, mobileNu
 	}
 	if err := sess.SendKeys(ctx, "R"); err != nil {
 		return fmt.Errorf("resetting sort order: %w", err)
+	}
+	if err := mustWait(ctx, sess, "verifying sort summary cleared after reset",
+		driver.PaneRegion("my runs"),
+		driver.Absent("Order: Status"),
+		driver.Absent("Order: Duration"),
+	); err != nil {
+		return err
 	}
 	return mustWait(ctx, sess, "verifying Date descending default after reset",
 		driver.PaneRegion("runs"),
