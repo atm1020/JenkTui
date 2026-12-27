@@ -31,7 +31,7 @@ it, or carry it explicitly: `CGO_ENABLED=1 go test -race ./...`.
   patterns, follow [reference-repos](.agents/skills/reference-repos/SKILL.md).
 - **Rendering/styles:** [styling](CODING_STANDARDS.md#styling).
 - **Application changes:** mandatory [live verification](CODING_STANDARDS.md#live-verification)
-  for `src/{ui,poll,store,notification,config,context,buildstatus,jobref}/` or `main.go`.
+  for `src/{ui,core,poll,store,notification,config,context,buildstatus,jobref}/` or `main.go`.
 - **Frame-path changes or any performance claim:** mandatory
   [performance verification](CODING_STANDARDS.md#performance-verification).
 - **Features/keys/views/dialogs/footer, defaults/wait handles/history/config/paths,
