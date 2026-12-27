@@ -90,21 +90,21 @@ type command struct {
 }
 
 var commands = map[string]command{
-	"up":      {helpUp, 0, 0, cmdUp},
-	"doctor":  {helpDoctor, 0, 0, cmdDoctor},
-	"keys":    {helpKeys, 1, -1, cmdKeys},
-	"type":    {helpType, 1, 1, cmdType},
-	"wait":    {helpWait, 1, 2, cmdWait},
-	"crumb":   {helpCrumb, 1, 2, cmdCrumb},
+	"up":       {helpUp, 0, 0, cmdUp},
+	"doctor":   {helpDoctor, 0, 0, cmdDoctor},
+	"keys":     {helpKeys, 1, -1, cmdKeys},
+	"type":     {helpType, 1, 1, cmdType},
+	"wait":     {helpWait, 1, 2, cmdWait},
+	"crumb":    {helpCrumb, 1, 2, cmdCrumb},
 	"assert":   {helpAssert, 1, -1, cmdAssert},
 	"snapshot": {helpSnapshot, 1, -1, cmdSnapshot},
-	"screen":  {helpScreen, 0, 0, cmdScreen},
-	"snap":    {helpSnap, 1, 1, cmdSnap},
-	"note":    {helpNote, 1, -1, cmdNote},
-	"db":      {helpDB, 1, 1, cmdDB},
-	"jenkins": {helpJenkins, 1, 1, cmdJenkins},
-	"log":     {helpLog, 0, 1, cmdLog},
-	"down":    {helpDown, 0, 0, cmdDown},
+	"screen":   {helpScreen, 0, 0, cmdScreen},
+	"snap":     {helpSnap, 1, 1, cmdSnap},
+	"note":     {helpNote, 1, -1, cmdNote},
+	"db":       {helpDB, 1, 1, cmdDB},
+	"jenkins":  {helpJenkins, 1, 1, cmdJenkins},
+	"log":      {helpLog, 0, 1, cmdLog},
+	"down":     {helpDown, 0, 0, cmdDown},
 }
 
 func main() {
