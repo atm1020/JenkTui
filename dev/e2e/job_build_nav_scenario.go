@@ -256,8 +256,8 @@ func pickNonCollidingFilterTarget(newest, older int) (target, excluded int) {
 
 func isSubsequence(needle, haystack string) bool {
 	ni := 0
-	for hi := 0; hi < len(haystack) && ni < len(needle); hi++ {
-		if haystack[hi] == needle[ni] {
+	for _, ch := range haystack {
+		if ni < len(needle) && byte(ch) == needle[ni] {
 			ni++
 		}
 	}

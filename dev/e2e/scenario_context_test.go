@@ -857,7 +857,11 @@ func TestFaultProxyAndWithJenkinsURL(t *testing.T) {
 			}
 			client := &http.Client{Timeout: 2 * time.Second}
 			get := func(path string) (int, string, error) {
-				resp, err := client.Get(proxyURL + path)
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, proxyURL+path, nil)
+				if err != nil {
+					return 0, "", err
+				}
+				resp, err := client.Do(req)
 				if err != nil {
 					return 0, "", err
 				}
