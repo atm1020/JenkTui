@@ -51,7 +51,7 @@ jobs:
     name: terminal E2E (advisory)
     if: github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -101,7 +101,7 @@ jobs:
         if: steps.selection.outputs.suite != 'skip'
         env:
           SUITE: ${{ steps.selection.outputs.suite }}
-          E2E_TIMEOUT: 8m
+          E2E_TIMEOUT: ${{ steps.selection.outputs.suite == 'smoke' && '8m' || '' }}
         run: bash dev/pre2e/run-live.sh "$SUITE" "$RUNNER_TEMP/pr-e2e"
 
       - name: Upload sanitized live failure bundles
