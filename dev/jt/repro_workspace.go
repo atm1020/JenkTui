@@ -13,7 +13,12 @@ import (
 	"time"
 )
 
-const staleReproStateAge = 24 * time.Hour
+const (
+	staleReproStateAge    = 24 * time.Hour
+	reproInProgressMarker = ".repro-in-progress"
+	reproCompleteMarker   = ".repro-complete"
+	reproStateMarker      = ".jt-repro-state"
+)
 
 // TrustRequiredError is returned when building or running PR code without explicit approval.
 type TrustRequiredError struct {
@@ -193,17 +198,23 @@ type IsolatedWorkspace struct {
 // CreateIsolatedWorkspace creates disposable state and evidence directories.
 // When createWorktree is true, it checks out sha into a detached git worktree
 // without altering the user's current branch or working tree.
+//
+// An existing non-empty evidenceDir is refused when it contains a completed
+// run marker or unrelated files. Partial output left by an earlier --dry-run,
+// identity-mismatch stop, archive-validation failure, or interrupted replay
+// (marked with reproInProgressMarker and no reproCompleteMarker) is cleared
+// and reused so retries with the same default output directory succeed.
 func CreateIsolatedWorkspace(ctx context.Context, repoRoot, evidenceDir, stateParent, sha string, createWorktree bool) (*IsolatedWorkspace, error) {
-	sweepStaleState(ctx, repoRoot, stateParent, createWorktree)
-	if entries, err := os.ReadDir(evidenceDir); err == nil && len(entries) > 0 {
-		return nil, fmt.Errorf("output directory %q is not empty; choose a fresh --output directory to avoid stale evidence", evidenceDir)
-	}
-	if err := os.MkdirAll(evidenceDir, 0o700); err != nil {
-		return nil, fmt.Errorf("create evidence directory: %w", err)
+	if err := prepareEvidenceDir(evidenceDir); err != nil {
+		return nil, err
 	}
 	stateDir, err := os.MkdirTemp(stateParent, "ci-repro-state-*")
 	if err != nil {
 		return nil, fmt.Errorf("create disposable state directory: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(stateDir, reproStateMarker), []byte("jt-repro\n"), 0o600); err != nil {
+		_ = os.RemoveAll(stateDir)
+		return nil, fmt.Errorf("write state ownership marker: %w", err)
 	}
 	ws := &IsolatedWorkspace{
 		RepoRoot:    repoRoot,
@@ -237,6 +248,41 @@ func CreateIsolatedWorkspace(ctx context.Context, repoRoot, evidenceDir, statePa
 		ws.hasWT = true
 	}
 	return ws, nil
+}
+
+func prepareEvidenceDir(evidenceDir string) error {
+	entries, err := os.ReadDir(evidenceDir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("inspect output directory %q: %w", evidenceDir, err)
+	}
+	if len(entries) > 0 {
+		completePath := filepath.Join(evidenceDir, reproCompleteMarker)
+		if _, statErr := os.Stat(completePath); statErr == nil {
+			return fmt.Errorf("output directory %q contains a completed repro run; choose a fresh --output directory to avoid stale evidence", evidenceDir)
+		}
+		inProgressPath := filepath.Join(evidenceDir, reproInProgressMarker)
+		if _, statErr := os.Stat(inProgressPath); statErr != nil {
+			return fmt.Errorf("output directory %q is not empty; choose a fresh --output directory to avoid stale evidence", evidenceDir)
+		}
+		if err := os.RemoveAll(evidenceDir); err != nil {
+			return fmt.Errorf("clear partial output directory %q: %w", evidenceDir, err)
+		}
+	}
+	if err := os.MkdirAll(evidenceDir, 0o700); err != nil {
+		return fmt.Errorf("create evidence directory: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(evidenceDir, reproInProgressMarker), []byte("in-progress\n"), 0o600); err != nil {
+		return fmt.Errorf("write output in-progress marker: %w", err)
+	}
+	return nil
+}
+
+func markReproComplete(evidenceDir string) error {
+	if err := os.WriteFile(filepath.Join(evidenceDir, reproCompleteMarker), []byte("complete\n"), 0o600); err != nil {
+		return fmt.Errorf("write output complete marker: %w", err)
+	}
+	_ = os.Remove(filepath.Join(evidenceDir, reproInProgressMarker))
+	return nil
 }
 
 // allowedReplayEnvVars are the only parent environment variables forwarded to

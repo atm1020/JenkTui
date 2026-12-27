@@ -199,6 +199,9 @@ func runRepro(ctx context.Context, args []string, deps reproDeps, stdout, _ io.W
 		sourceLabel = "github-actions"
 	}
 
+	if !*dryRun {
+		sweepStaleState(ctx, repoRoot, stateParent, deps.createWorktree)
+	}
 	ws, err := CreateIsolatedWorkspace(ctx, repoRoot, outDir, stateParent, ref.Revision, !*dryRun && deps.createWorktree)
 	if err != nil {
 		return err
@@ -263,6 +266,9 @@ func runRepro(ctx context.Context, args []string, deps reproDeps, stdout, _ io.W
 	}
 	if werr := writeReproReport(outDir, report); werr != nil {
 		return werr
+	}
+	if ctx.Err() == nil && !errors.Is(replayErr, context.Canceled) && !errors.Is(replayErr, context.DeadlineExceeded) {
+		_ = markReproComplete(outDir)
 	}
 	if err := printReproSummary(stdout, *format, outDir, report); err != nil {
 		return err

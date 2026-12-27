@@ -259,3 +259,82 @@ func TestNewProcessGroupCmdKillsChildGroupOnCancel(t *testing.T) {
 	_ = syscall.Kill(childPID, syscall.SIGKILL)
 	t.Fatalf("grandchild pid %d survived process-group cancellation", childPID)
 }
+
+func TestCmdReproRetryFlowsWithSameDefaultOutputDir(t *testing.T) {
+	ref := makeTestRef()
+	validArchive := writeControlledFailureArchive(t, "replay-build-navigation", ref.Revision)
+	badArchive := filepath.Join(t.TempDir(), "bad.zip")
+	if err := os.WriteFile(badArchive, []byte("not a zip"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	repoRoot := t.TempDir()
+	defaultOut := filepath.Join(repoRoot, "dist", "ci-repro", "run-42-a1-"+ref.Revision[:8])
+	called := 0
+	shouldCancel := false
+
+	deps := reproDeps{
+		now:            func() time.Time { return time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC) },
+		repoRoot:       repoRoot,
+		stateParent:    t.TempDir(),
+		createWorktree: false,
+		localIdentity: func(r ReproRef) LocalIdentity {
+			return LocalIdentity{Revision: r.Revision, Image: "different:tag"}
+		},
+		replay: func(_ context.Context, _, _, replayOutDir string, _ []string) (ReplayResult, error) {
+			called++
+			if shouldCancel {
+				return ReplayResult{Verdict: "unmet precondition", Step: "setup"}, context.Canceled
+			}
+			if err := os.WriteFile(filepath.Join(replayOutDir, "replay.json"), []byte(`{"verdict":"reproduced"}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return ReplayResult{Verdict: "reproduced", Step: "build-header"}, nil
+		},
+	}
+
+	baseArgs := []string{"--repo", ref.Repo, "--run", "42", "--attempt", "1", "--rev", ref.Revision}
+	run := func(extra ...string) error {
+		var stdout, stderr bytes.Buffer
+		return runRepro(context.Background(), append(append([]string{}, baseArgs...), extra...), deps, &stdout, &stderr)
+	}
+
+	// 1. Archive validation failure -> retry succeeds.
+	if err := run("--archive", badArchive, "--dry-run"); err == nil {
+		t.Fatal("expected archive validation failure")
+	}
+
+	// 2. --dry-run -> real run (after fixing archive) succeeds.
+	if err := run("--archive", validArchive, "--dry-run"); err != nil {
+		t.Fatalf("dry-run retry failed: %v", err)
+	}
+
+	// 3. Identity mismatch stop -> rerun with --allow-mismatch succeeds.
+	if err := run("--archive", validArchive, "--trust-pr-code"); err == nil || !strings.Contains(err.Error(), "--allow-mismatch") {
+		t.Fatalf("expected identity mismatch stop, got %v", err)
+	}
+	if called != 0 {
+		t.Fatalf("replay should not have run before --allow-mismatch, called=%d", called)
+	}
+
+	// 4. Interrupted replay -> retry succeeds.
+	shouldCancel = true
+	if err := run("--archive", validArchive, "--trust-pr-code", "--allow-mismatch"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected canceled replay error, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(defaultOut, reproCompleteMarker)); !os.IsNotExist(err) {
+		t.Fatalf("interrupted replay must not write %s", reproCompleteMarker)
+	}
+
+	// 5. Completed replay writes complete marker and refuses overwriting on rerun.
+	shouldCancel = false
+	if err := run("--archive", validArchive, "--trust-pr-code", "--allow-mismatch"); err != nil {
+		t.Fatalf("retry after interrupt failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(defaultOut, reproCompleteMarker)); err != nil {
+		t.Fatalf("expected %s after completed replay: %v", reproCompleteMarker, err)
+	}
+	if err := run("--archive", validArchive, "--trust-pr-code", "--allow-mismatch"); err == nil || !strings.Contains(err.Error(), "completed repro run") {
+		t.Fatalf("expected completed run refusal, got %v", err)
+	}
+}
