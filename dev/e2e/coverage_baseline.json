@@ -157,6 +157,16 @@
         "completion-footer/delivery-retry",
         "completion-footer/trigger-from-job"
       ]
+    },
+    {
+      "scenario": "error-details-dialogs",
+      "suite": "full",
+      "routes": [
+        "error-details/close",
+        "error-details/copy-html",
+        "error-details/open-deleted-build",
+        "error-details/ordinary-error"
+      ]
     }
   ],
   "migration_gaps": [
@@ -184,12 +194,8 @@
     "crumb-preflight/replay-from-job",
     "crumb-preflight/replay-from-build",
     "crumb-preflight/replay-from-my-runs",
-    "error-details/open-deleted-build",
     "error-details/trigger-error",
     "error-details/replay-error",
-    "error-details/ordinary-error",
-    "error-details/copy-html",
-    "error-details/close",
     "favorites/open-palette",
     "favorites/open-scope-switch",
     "favorites/remove-from-job",
