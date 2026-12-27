@@ -270,6 +270,47 @@ func TestCreateIsolatedWorkspaceRefusesNonEmptyOutputDir(t *testing.T) {
 	}
 }
 
+func TestPrepareEvidenceDirOnlyClearsKnownArtifacts(t *testing.T) {
+	evid := filepath.Join(t.TempDir(), "evidence")
+	if err := os.MkdirAll(filepath.Join(evid, "ci-bundle"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(evid, "replay-evidence"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{reproInProgressMarker, "repro-report.json", "user-notes.txt"} {
+		if err := os.WriteFile(filepath.Join(evid, f), []byte("keep\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Presence of an unrelated user file must refuse without deleting anything.
+	err := prepareEvidenceDir(evid)
+	if err == nil || !strings.Contains(err.Error(), "user-notes.txt") {
+		t.Fatalf("expected refusal mentioning user-notes.txt, got %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(evid, "user-notes.txt")); statErr != nil {
+		t.Fatalf("user file must not be deleted on refusal: %v", statErr)
+	}
+	if _, statErr := os.Stat(filepath.Join(evid, "repro-report.json")); statErr != nil {
+		t.Fatalf("existing artifact must not be deleted on refusal: %v", statErr)
+	}
+
+	// Once the user file is removed, known jt artifacts are cleared and reused.
+	if err := os.Remove(filepath.Join(evid, "user-notes.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepareEvidenceDir(evid); err != nil {
+		t.Fatalf("expected retry with only known artifacts to succeed: %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(evid, "repro-report.json")); !os.IsNotExist(statErr) {
+		t.Fatalf("expected stale repro-report.json to be removed, err=%v", statErr)
+	}
+	if _, statErr := os.Stat(filepath.Join(evid, reproInProgressMarker)); statErr != nil {
+		t.Fatalf("expected fresh %s marker: %v", reproInProgressMarker, statErr)
+	}
+}
+
 func TestOwnedTmuxDirAndKillServers(t *testing.T) {
 	stateDir, err := os.MkdirTemp("/tmp", "jt-tx-*")
 	if err != nil {

@@ -250,6 +250,15 @@ func CreateIsolatedWorkspace(ctx context.Context, repoRoot, evidenceDir, statePa
 	return ws, nil
 }
 
+func isKnownReproArtifact(name string) bool {
+	switch name {
+	case "ci-bundle", "replay-evidence", "repro-report.json", reproInProgressMarker, reproCompleteMarker:
+		return true
+	default:
+		return false
+	}
+}
+
 func prepareEvidenceDir(evidenceDir string) error {
 	entries, err := os.ReadDir(evidenceDir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -264,8 +273,15 @@ func prepareEvidenceDir(evidenceDir string) error {
 		if _, statErr := os.Stat(inProgressPath); statErr != nil {
 			return fmt.Errorf("output directory %q is not empty; choose a fresh --output directory to avoid stale evidence", evidenceDir)
 		}
-		if err := os.RemoveAll(evidenceDir); err != nil {
-			return fmt.Errorf("clear partial output directory %q: %w", evidenceDir, err)
+		for _, entry := range entries {
+			if !isKnownReproArtifact(entry.Name()) {
+				return fmt.Errorf("output directory %q contains unexpected entry %q alongside %s; choose a fresh --output directory to avoid deleting user files", evidenceDir, entry.Name(), reproInProgressMarker)
+			}
+		}
+		for _, entry := range entries {
+			if err := os.RemoveAll(filepath.Join(evidenceDir, entry.Name())); err != nil {
+				return fmt.Errorf("clear partial output artifact %q in %q: %w", entry.Name(), evidenceDir, err)
+			}
 		}
 	}
 	if err := os.MkdirAll(evidenceDir, 0o700); err != nil {
