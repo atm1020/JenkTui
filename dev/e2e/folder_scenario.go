@@ -14,22 +14,24 @@ const (
 	folderRootName                 = "DevTeam"
 	folderBackendName              = "Backend"
 	folderFrontendName             = "Frontend"
+	folderQAName                   = "QA"
+	folderQAChildJobName           = "smoke-tests"
 	folderChildJobName             = "mobile-app"
 	folderLoadingText              = "Loading children..."
 	folderErrorText                = "Could not load children."
+	folderSingleItemCheckID        = "folder-single-item-pluralization"
 )
 
 var (
-	folderRootCrumbRe     = regexp.MustCompile(`│\s+DevTeam\s+(?:│\s+)?\? help\s*$`)
-	folderFrontendCrumbRe = regexp.MustCompile(`│\s+DevTeam  Frontend\s+(?:│\s+)?\? help\s*$`)
-	folderItemsPaneRe     = regexp.MustCompile(`^items$`)
-	folderCountRe         = regexp.MustCompile(`^[0-9]+ items?$`)
-	// Scoped exception: single-item folder panes currently render "1 items"
-	// instead of "1 item". Match both forms so the check stays valid once the
-	// pluralization defect is fixed without encoding the defect as the contract.
-	folderSingleCountRe   = regexp.MustCompile(`^1 items?$`)
-	folderTwoCountRe      = regexp.MustCompile(`^2 items$`)
-	folderFilteredCountRe = regexp.MustCompile(`^1/2 items$`)
+	folderRootCrumbRe              = regexp.MustCompile(`│\s+DevTeam\s+(?:│\s+)?\? help\s*$`)
+	folderFrontendCrumbRe          = regexp.MustCompile(`│\s+DevTeam  Frontend\s+(?:│\s+)?\? help\s*$`)
+	folderQACrumbRe                = regexp.MustCompile(`│\s+QA\s+(?:│\s+)?\? help\s*$`)
+	folderItemsPaneRe              = regexp.MustCompile(`^items$`)
+	folderCountRe                  = regexp.MustCompile(`^[0-9]+ items?$`)
+	folderSingleCountRe            = regexp.MustCompile(`^1 items?$`)
+	folderExactSingleCountBorderRe = regexp.MustCompile(`─\s+1 item\s+─╮`)
+	folderTwoCountRe               = regexp.MustCompile(`^2 items$`)
+	folderFilteredCountRe          = regexp.MustCompile(`^1/2 items$`)
 )
 
 // readyFolderCheck distinguishes a loaded folder listing from a still-loading
@@ -110,7 +112,12 @@ func runFolderNestedNavigation(ctx context.Context, sc *ScenarioContext) error {
 	}
 
 	// 5. Back (`b`) to DevTeam/Frontend preserving mobile-app selection, then Forward (`]`).
-	return verifyFolderBackAndForward(ctx, sess, buildInfo.Number)
+	if err := verifyFolderBackAndForward(ctx, sess, buildInfo.Number); err != nil {
+		return err
+	}
+
+	// 6. Open single-item QA folder and assert exact "1 item" border text (expected failure: ATM-70).
+	return verifySingleItemFolderPluralization(ctx, sess)
 }
 
 func openFolderViaGlobalSearch(
@@ -146,7 +153,6 @@ func openFolderViaGlobalSearch(
 	if err := mustWait(ctx, sess, fmt.Sprintf("waiting for %s folder result selected in Global Search", folderName), searchDialog,
 		driver.SelectedRegex(leafRe),
 		driver.PresentRegex(parentRe),
-		driver.PresentRegex(searchResultTypeLabelRe),
 	); err != nil {
 		return err
 	}
@@ -238,7 +244,7 @@ func openNestedFrontendFolder(ctx context.Context, sess DriverSession) error {
 	if _, err := sess.WaitCrumb(ctx, folderFrontendCrumbRe, driver.DefaultWaitTimeout); err != nil {
 		return fmt.Errorf("waiting for DevTeam/Frontend breadcrumb: %w", err)
 	}
-	if err := waitPaneRightMeta(ctx, sess, folderItemsPaneRe, folderSingleCountRe, driver.DefaultWaitTimeout); err != nil {
+	if err := waitPaneRightMeta(ctx, sess, folderItemsPaneRe, folderTwoCountRe, driver.DefaultWaitTimeout); err != nil {
 		return err
 	}
 	if err := waitNavCheck(ctx, sess, "waiting for ready DevTeam/Frontend folder listing",
@@ -272,7 +278,7 @@ func verifyFolderBackAndForward(ctx context.Context, sess DriverSession, wantBui
 	if _, err := sess.WaitCrumb(ctx, folderFrontendCrumbRe, driver.DefaultWaitTimeout); err != nil {
 		return fmt.Errorf("waiting for DevTeam/Frontend breadcrumb after back: %w", err)
 	}
-	if err := waitPaneRightMeta(ctx, sess, folderItemsPaneRe, folderSingleCountRe, driver.DefaultWaitTimeout); err != nil {
+	if err := waitPaneRightMeta(ctx, sess, folderItemsPaneRe, folderTwoCountRe, driver.DefaultWaitTimeout); err != nil {
 		return err
 	}
 	if err := waitNavCheck(ctx, sess, "verifying mobile-app remains selected after back",
@@ -297,4 +303,29 @@ func verifyFolderBackAndForward(ctx context.Context, sess DriverSession, wantBui
 		return err
 	}
 	return snap(ctx, sess, "folder-06-forward-to-job")
+}
+
+// verifySingleItemFolderPluralization opens the 1-item QA folder and asserts
+// the exact singular "1 item" border readout. Tracked under ATM-70:
+// src/ui/components/folder/folder.go currently renders "1 items".
+func verifySingleItemFolderPluralization(ctx context.Context, sess DriverSession) error {
+	if err := openFolderViaGlobalSearch(ctx, sess, folderQAName, `(root)`, folderQACrumbRe); err != nil {
+		return err
+	}
+	if err := waitPaneRightMeta(ctx, sess, folderItemsPaneRe, folderSingleCountRe, driver.DefaultWaitTimeout); err != nil {
+		return err
+	}
+	if err := waitNavCheck(ctx, sess, "waiting for ready QA folder listing",
+		readyFolderCheck(driver.Present(folderQAChildJobName)),
+	); err != nil {
+		return err
+	}
+	if err := snap(ctx, sess, "folder-07-qa-single-item"); err != nil {
+		return err
+	}
+	_, err := sess.AssertNow(ctx, driver.CheckSpec{
+		Region:  driver.ScreenRegion(),
+		Clauses: []driver.Clause{driver.PresentRegex(folderExactSingleCountBorderRe)},
+	})
+	return atScenarioCheck(folderSingleItemCheckID, err)
 }

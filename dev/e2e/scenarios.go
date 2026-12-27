@@ -96,7 +96,17 @@ func registerDefaultScenarios(reg *Registry) error {
 		Suite:       "full",
 		SeedProfile: SeedProfileSmoke,
 		Description: "Open DevTeam folder, filter and clear, navigate nested Frontend folder and mobile-app child job, verify back/forward and ready-vs-loading/error checks",
-		Run:         runFolderNestedNavigation,
+		Exception: &ScenarioException{
+			Issue:   "ATM-70",
+			Reason:  "Single-item folder panes currently render \"1 items\" instead of \"1 item\" in src/ui/components/folder/folder.go",
+			Expires: "2027-01-31",
+			Failure: &ExpectedAssertion{
+				Check:  folderSingleItemCheckID,
+				Region: "screen",
+				Clause: `present(/─\s+1 item\s+─╮/)`,
+			},
+		},
+		Run: runFolderNestedNavigation,
 	}, {
 		ID: scenarioFavoritesFolderAndJob,
 		Routes: []string{
