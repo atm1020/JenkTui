@@ -87,6 +87,8 @@ every other assertion in the scenario stays mandatory and able to fail. Skipped
 checks are recorded in `summary.json` (`skipped_checks`), printed in suite and
 PR summaries, and reported as `skipped` (not `passed`) for their listed routes
 in coverage reports (unless the scenario fails, in which case the failure wins).
+A passing scenario with a declared `SkippedChecks` entry that was never consumed
+by `sc.SkipCheck` (typo or stale skip) fails the run.
 Remove the skip in the same change as the fix. Currently skipped:
 `log-live-follow-and-my-runs` / `log-live-tail-track` (skips only the
 `Line: <final>` tail-tracking assertion; `Finished: SUCCESS`, badge clearing,

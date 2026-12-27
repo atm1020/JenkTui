@@ -311,6 +311,19 @@ func (sc *ScenarioContext) SkipCheck(checkID string) bool {
 	return false
 }
 
+func (sc *ScenarioContext) unusedSkippedChecksError() error {
+	var unused []string
+	for _, declared := range sc.Scenario.SkippedChecks {
+		if !slices.ContainsFunc(sc.skippedChecks, func(used SkippedCheck) bool { return used.Check == declared.Check }) {
+			unused = append(unused, fmt.Sprintf("%s (%s)", declared.Check, declared.Issue))
+		}
+	}
+	if len(unused) == 0 {
+		return nil
+	}
+	return fmt.Errorf("scenario %q passed without consuming declared skipped check(s): %s; fix a typo in SkippedChecks or remove the stale skip", sc.Scenario.ID, strings.Join(unused, ", "))
+}
+
 type recorderSetter interface {
 	SetRecorder(r driver.EventRecorder)
 }
@@ -971,6 +984,9 @@ func executeScenarioWithLifecycle(ctx context.Context, sc *ScenarioContext) (ret
 	runCtx, cancel := context.WithTimeout(ctx, scenarioRunLimit)
 	defer cancel()
 	retErr = errors.Join(sc.Scenario.Run(runCtx, sc), runCtx.Err())
+	if retErr == nil {
+		retErr = sc.unusedSkippedChecksError()
+	}
 	x := sc.Scenario.Exception
 	return retErr, x != nil && x.Failure != nil && x.Failure.matches(retErr)
 }

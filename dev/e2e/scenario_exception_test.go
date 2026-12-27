@@ -248,3 +248,63 @@ func TestSkippedCheckCoverageAndExecutor(t *testing.T) {
 		t.Fatalf("failed scenario route reported %s, want failed", got)
 	}
 }
+
+func TestUnusedOrTypoSkippedCheckFailsPassingScenario(t *testing.T) {
+	runScenario := func(t *testing.T, declared []SkippedCheck, body func(context.Context, *ScenarioContext) error) ScenarioResult {
+		t.Helper()
+		sc := Scenario{
+			ID:            "sample-unused-skip",
+			Suite:         FullSuiteName,
+			SeedProfile:   SeedProfileSmoke,
+			Routes:        []string{"favorites/direct"},
+			SkippedChecks: declared,
+			Run:           body,
+		}
+		return newIsolatedScenarioExecutor(nil)(context.Background(), ScenarioExecRequest{
+			SuiteRunID:    "test-run",
+			Index:         1,
+			Scenario:      sc,
+			SuiteStateDir: t.TempDir(),
+			SuiteEvidDir:  t.TempDir(),
+		})
+	}
+
+	t.Run("typo in declared check name fails passing scenario", func(t *testing.T) {
+		res := runScenario(t,
+			[]SkippedCheck{{Check: "tail-trak", Issue: "ATM-76", Reason: "typo", Routes: []string{"favorites/direct"}}},
+			func(_ context.Context, ctx *ScenarioContext) error {
+				if ctx.SkipCheck("tail-track") {
+					return errors.New("typo must not match real check ID")
+				}
+				return nil
+			},
+		)
+		if res.Passed || !strings.Contains(res.Error, "tail-trak (ATM-76)") {
+			t.Fatalf("result = %+v, want failure naming unused typo check tail-trak (ATM-76)", res)
+		}
+	})
+
+	t.Run("declared skip never reached fails passing scenario", func(t *testing.T) {
+		res := runScenario(t,
+			[]SkippedCheck{{Check: "tail-track", Issue: "ATM-76", Reason: "stale", Routes: []string{"favorites/direct"}}},
+			func(_ context.Context, _ *ScenarioContext) error {
+				return nil
+			},
+		)
+		if res.Passed || !strings.Contains(res.Error, "tail-track (ATM-76)") {
+			t.Fatalf("result = %+v, want failure naming unused check tail-track (ATM-76)", res)
+		}
+	})
+
+	t.Run("failing before reaching skip preserves original failure", func(t *testing.T) {
+		res := runScenario(t,
+			[]SkippedCheck{{Check: "tail-track", Issue: "ATM-76", Reason: "flaky", Routes: []string{"favorites/direct"}}},
+			func(_ context.Context, _ *ScenarioContext) error {
+				return errors.New("earlier check failed")
+			},
+		)
+		if res.Passed || res.Error != "earlier check failed" {
+			t.Fatalf("result = %+v, want original error preserved", res)
+		}
+	})
+}
