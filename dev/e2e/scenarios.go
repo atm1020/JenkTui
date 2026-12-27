@@ -106,6 +106,9 @@ func registerDefaultScenarios(reg *Registry) error {
 	if err := registerMyRunsScenarios(reg); err != nil {
 		return err
 	}
+	if err := registerMyRunsActorScenarios(reg); err != nil {
+		return err
+	}
 	return nil
 }
 

@@ -32,6 +32,7 @@ var frameworkFiles = map[string]bool{
 	"coverage_report.go": true, "coverage_report_test.go": true,
 	"registration_validation.go": true, "registration_validation_test.go": true,
 	"scenario_exception.go": true, "scenario_exception_test.go": true,
+	"agent_trigger.go": true,
 }
 
 type diagnostic struct {

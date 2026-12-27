@@ -93,6 +93,13 @@
       ]
     },
     {
+      "scenario": "my-runs-actors-second-process",
+      "suite": "full",
+      "routes": [
+        "trigger-and-my-runs/agent-trigger"
+      ]
+    },
+    {
       "scenario": "my-runs-controls",
       "suite": "full",
       "routes": [
@@ -246,7 +253,6 @@
     "trigger-and-my-runs/trigger-from-build",
     "trigger-and-my-runs/trigger-from-my-runs",
     "trigger-and-my-runs/dynamic-params",
-    "trigger-and-my-runs/agent-trigger",
     "trigger-and-my-runs/store-upgrade"
   ]
 }
