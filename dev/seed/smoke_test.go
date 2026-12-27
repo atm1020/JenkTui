@@ -1562,3 +1562,54 @@ func TestPrepareSmokeFixturesPostTriggerWindow(t *testing.T) {
 		}
 	})
 }
+
+func TestVerifyLongRunningScanAllowsCompletedHistory(t *testing.T) {
+	t.Run("aborted-builds-pass", func(t *testing.T) {
+		fake := newFakeSmokeJenkins()
+		seedReadySmokeState(fake)
+		fake.jobs["/job/Ops/job/Monitoring/job/long-running-scan"].builds = []*fakeBuild{
+			{number: 1, building: false, result: "ABORTED"},
+			{number: 2, building: false, result: "ABORTED"},
+			{number: 3, building: false, result: "ABORTED"},
+		}
+		server := httptest.NewServer(http.HandlerFunc(fake.handler))
+		defer server.Close()
+
+		prov, err := prepareSmokeFixtures(context.Background(), server.Client(), smokeOptions{
+			baseURL:      server.URL,
+			user:         "admin",
+			pass:         "admin",
+			verifyOnly:   true,
+			timeout:      2 * time.Second,
+			pollInterval: 10 * time.Millisecond,
+			out:          io.Discard,
+		})
+		if err != nil {
+			t.Fatalf("expected aborted historical builds on long-running-scan to pass verify, got: %v", err)
+		}
+		if prov.LongRunningScan == nil || prov.LongRunningScan.BuildCount != 3 {
+			t.Fatalf("expected LongRunningScan build count 3, got %+v", prov.LongRunningScan)
+		}
+	})
+
+	t.Run("running-build-fails", func(t *testing.T) {
+		fake := newFakeSmokeJenkins()
+		seedReadySmokeState(fake)
+		fake.jobs["/job/Ops/job/Monitoring/job/long-running-scan"].builds = []*fakeBuild{
+			{number: 1, building: true, result: ""},
+		}
+		server := httptest.NewServer(http.HandlerFunc(fake.handler))
+		defer server.Close()
+
+		_, err := prepareSmokeFixtures(context.Background(), server.Client(), smokeOptions{
+			baseURL:      server.URL,
+			user:         "admin",
+			pass:         "admin",
+			verifyOnly:   true,
+			timeout:      2 * time.Second,
+			pollInterval: 10 * time.Millisecond,
+			out:          io.Discard,
+		})
+		assertPreconditionError(t, err, "long-running-scan-job", "running build")
+	})
+}

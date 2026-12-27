@@ -807,7 +807,7 @@ func waitAndVerifySmokeFixtures(
 
 	var longScanState *smokeTestsJobState
 	if hasLongScan {
-		state, err := verifyEmptySmokeJob(ctx, jenkins, longScanDef, smokeLongRunningScanPath, "long-running-scan-job")
+		state, err := verifyIdleSmokeJob(ctx, jenkins, longScanDef, smokeLongRunningScanPath, "long-running-scan-job", true)
 		if err != nil {
 			return smokeProvenance{}, err
 		}
@@ -1065,6 +1065,10 @@ func verifySmokeTestsJob(ctx context.Context, jenkins *gojenkins.Jenkins, def jo
 }
 
 func verifyEmptySmokeJob(ctx context.Context, jenkins *gojenkins.Jenkins, def jobDef, path, precond string) (smokeTestsJobState, error) {
+	return verifyIdleSmokeJob(ctx, jenkins, def, path, precond, false)
+}
+
+func verifyIdleSmokeJob(ctx context.Context, jenkins *gojenkins.Jenkins, def jobDef, path, precond string, allowHistoricalBuilds bool) (smokeTestsJobState, error) {
 	job, err := jenkins.GetJob(ctx, def.name, slices.Clone(def.parents)...)
 	if err != nil {
 		return smokeTestsJobState{}, &preconditionError{
@@ -1093,7 +1097,7 @@ func verifyEmptySmokeJob(ctx context.Context, jenkins *gojenkins.Jenkins, def jo
 			cause:        err,
 		}
 	}
-	if len(builds) > 0 {
+	if !allowHistoricalBuilds && len(builds) > 0 {
 		return smokeTestsJobState{}, &preconditionError{
 			precondition: precond,
 			detail: fmt.Sprintf(
@@ -1104,10 +1108,28 @@ func verifyEmptySmokeJob(ctx context.Context, jenkins *gojenkins.Jenkins, def jo
 			),
 		}
 	}
+	if allowHistoricalBuilds {
+		for _, b := range builds {
+			build, err := job.GetBuild(ctx, b.Number)
+			if err != nil {
+				return smokeTestsJobState{}, &preconditionError{
+					precondition: precond,
+					detail:       fmt.Sprintf("reading build #%d for %s", b.Number, path),
+					cause:        err,
+				}
+			}
+			if build.Raw.Building {
+				return smokeTestsJobState{}, &preconditionError{
+					precondition: precond,
+					detail:       fmt.Sprintf("required job %q unexpectedly has a running build (#%d)", path, b.Number),
+				}
+			}
+		}
+	}
 	return smokeTestsJobState{
 		Path:       path,
 		Buildable:  true,
-		BuildCount: 0,
+		BuildCount: len(builds),
 	}, nil
 }
 
