@@ -31,7 +31,7 @@ JT_EVIDENCE_ROOT="${JT_EVIDENCE_ROOT:-${REPO_ROOT}/dist/verify}"
 STATE_DIR="${JT_STATE_ROOT}/${RUN_ID}"
 EVID_DIR="${JT_EVIDENCE_ROOT}/${RUN_ID}"
 JT_BIN="${REPO_ROOT}/dist/bin/jt"
-CONTAINER_NAME="jenktui-cli-verify-${RUN_ID}"
+CONTAINER_NAME="${CONTAINER_NAME:-jenktui-cli-verify-${RUN_ID}}"
 READY_TIMEOUT="${READY_TIMEOUT:-120}"
 BUILD_TIMEOUT="${BUILD_TIMEOUT:-60}"
 
@@ -142,6 +142,38 @@ echo "verify-cli: seeding QA jobs into private Jenkins"
 go run ./dev/seed -url "$JENKINS_URL" -user "$JENKINS_USER" -pass "$JENKINS_TOKEN" -only QA jobs \
   >"${EVID_DIR}/seed.log" 2>&1
 
+echo "verify-cli: creating disposable QA/abort-sleep freestyle job"
+abort_job_xml='<?xml version="1.1" encoding="UTF-8"?>
+<project>
+  <actions/>
+  <description>Disposable long-running freestyle job for CLI abort verification</description>
+  <keepDependencies>false</keepDependencies>
+  <properties/>
+  <scm class="hudson.scm.NullSCM"/>
+  <canRoam>true</canRoam>
+  <disabled>false</disabled>
+  <blockBuildWhenDownstreamBuilding>false</blockBuildWhenDownstreamBuilding>
+  <blockBuildWhenUpstreamBuilding>false</blockBuildWhenUpstreamBuilding>
+  <triggers/>
+  <concurrentBuild>false</concurrentBuild>
+  <builders>
+    <hudson.tasks.Shell>
+      <command>echo '\''waiting to be aborted'\''
+sleep 300</command>
+    </hudson.tasks.Shell>
+  </builders>
+  <publishers/>
+  <buildWrappers/>
+</project>'
+abort_crumb="$(curl -fsS -c "${STATE_DIR}/cookies.txt" -u "${JENKINS_USER}:${JENKINS_TOKEN}" \
+  "${JENKINS_URL}/crumbIssuer/api/json" | jq -r '.crumbRequestField + ":" + .crumb')"
+curl -fsS -b "${STATE_DIR}/cookies.txt" -u "${JENKINS_USER}:${JENKINS_TOKEN}" \
+  -H "$abort_crumb" \
+  -H "Content-Type: application/xml" \
+  --data-binary "$abort_job_xml" \
+  "${JENKINS_URL}/job/QA/createItem?name=abort-sleep" >/dev/null
+rm -f "${STATE_DIR}/cookies.txt"
+
 run_cli_capture() {
   local label="$1"
   local expected_exit="$2"
@@ -232,6 +264,15 @@ run_cli_capture "trigger-params" 0 trigger --param BROWSER=firefox --param HEADL
 assert_jq "trigger-params" "${EVID_DIR}/trigger-params.json" \
   '.ok == true and .status == "triggered" and .server_id == "local" and .actor == "agent" and (.queue_id > 0) and (.intent_id | length > 0) and (.job_url | length > 0)'
 
+run_cli_capture "abort-usage-error" 2 abort QA/abort-sleep
+assert_jq "abort-usage-error" "${EVID_DIR}/abort-usage-error.json" \
+  '.ok == false and .status == "usage_error" and .error.code == "usage_error"'
+
+abort_baseline="$("$JT_BIN" jenkins "$RUN_ID" '/job/QA/job/abort-sleep/api/json?tree=nextBuildNumber' | jq -r '.nextBuildNumber')"
+run_cli_capture "trigger-abort-target" 0 trigger QA/abort-sleep
+assert_jq "trigger-abort-target" "${EVID_DIR}/trigger-abort-target.json" \
+  '.ok == true and .status == "triggered" and .server_id == "local" and .actor == "agent" and (.queue_id > 0) and (.intent_id | length > 0) and (.job_url | length > 0)'
+
 plain_intent="$(jq -r '.intent_id' "${EVID_DIR}/trigger-plain.json")"
 plain_server="$(jq -r '.server_id' "${EVID_DIR}/trigger-plain.json")"
 plain_queue="$(jq -r '.queue_id' "${EVID_DIR}/trigger-plain.json")"
@@ -240,6 +281,10 @@ params_intent="$(jq -r '.intent_id' "${EVID_DIR}/trigger-params.json")"
 params_server="$(jq -r '.server_id' "${EVID_DIR}/trigger-params.json")"
 params_queue="$(jq -r '.queue_id' "${EVID_DIR}/trigger-params.json")"
 params_actor="$(jq -r '.actor' "${EVID_DIR}/trigger-params.json")"
+abort_intent="$(jq -r '.intent_id' "${EVID_DIR}/trigger-abort-target.json")"
+abort_server="$(jq -r '.server_id' "${EVID_DIR}/trigger-abort-target.json")"
+abort_queue="$(jq -r '.queue_id' "${EVID_DIR}/trigger-abort-target.json")"
+abort_actor="$(jq -r '.actor' "${EVID_DIR}/trigger-abort-target.json")"
 
 echo "verify-cli: verifying saved trigger_intents and empty completion_outbox in runs.db"
 "$JT_BIN" db "$RUN_ID" \
@@ -251,8 +296,9 @@ echo "verify-cli: verifying saved trigger_intents and empty completion_outbox in
 
 assert_intent_row "trigger-plain" "${EVID_DIR}/db-trigger-intents.txt" "$plain_intent" "$plain_server" "$plain_queue" "accepted" "$plain_actor"
 assert_intent_row "trigger-params" "${EVID_DIR}/db-trigger-intents.txt" "$params_intent" "$params_server" "$params_queue" "accepted" "$params_actor"
+assert_intent_row "trigger-abort-target" "${EVID_DIR}/db-trigger-intents.txt" "$abort_intent" "$abort_server" "$abort_queue" "accepted" "$abort_actor"
 assert_outbox_zero "${EVID_DIR}/db-completion-outbox.txt"
-echo "verify-cli: ok   [runs.db] exact rows matched for both intents (accepted/agent); completion_outbox=0"
+echo "verify-cli: ok   [runs.db] exact rows matched for all three intents (accepted/agent); completion_outbox=0"
 
 wait_for_jenkins_build() {
   local label="$1"
@@ -280,8 +326,73 @@ wait_for_jenkins_build() {
   done
 }
 
+wait_for_jenkins_building() {
+  local job_path="$1"
+  local queue_id="$2"
+  local baseline="$3"
+  local out_file="$4"
+  local deadline=$((SECONDS + BUILD_TIMEOUT))
+
+  while true; do
+    if "$JT_BIN" jenkins "$RUN_ID" "${job_path}/api/json?tree=builds[number,queueId,result,building]" \
+      >"$out_file" 2>/dev/null; then
+      if jq -e --argjson q "$queue_id" --argjson b "$baseline" \
+        '.builds | any(.queueId == $q and .number >= $b and .building == true)' "$out_file" >/dev/null; then
+        echo "verify-cli: ok   [jenkins:abort-running] build is running for queue_id=$queue_id"
+        return 0
+      fi
+    fi
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "verify-cli: FAIL [jenkins:abort-running] timed out waiting for running build queue_id=$queue_id" >&2
+      cat "$out_file" >&2 || true
+      exit 1
+    fi
+    sleep 1
+  done
+}
+
+wait_for_jenkins_aborted() {
+  local job_path="$1"
+  local build_num="$2"
+  local out_file="$3"
+  local deadline=$((SECONDS + BUILD_TIMEOUT))
+
+  while true; do
+    if "$JT_BIN" jenkins "$RUN_ID" "${job_path}/${build_num}/api/json?tree=number,building,result" \
+      >"$out_file" 2>/dev/null; then
+      if jq -e --argjson n "$build_num" \
+        '.number == $n and .building == false and .result == "ABORTED"' "$out_file" >/dev/null; then
+        echo "verify-cli: ok   [jenkins:abort-stopped] build #$build_num stopped with result=ABORTED"
+        return 0
+      fi
+    fi
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "verify-cli: FAIL [jenkins:abort-stopped] timed out waiting for build #$build_num to stop as ABORTED" >&2
+      cat "$out_file" >&2 || true
+      exit 1
+    fi
+    sleep 1
+  done
+}
+
 wait_for_jenkins_build "plain" "/job/QA/job/smoke-tests" "$plain_queue" "$plain_baseline" "${EVID_DIR}/jenkins-plain.json"
 wait_for_jenkins_build "params" "/job/QA/job/integration-suite" "$params_queue" "$params_baseline" "${EVID_DIR}/jenkins-params.json"
+wait_for_jenkins_building "/job/QA/job/abort-sleep" "$abort_queue" "$abort_baseline" "${EVID_DIR}/jenkins-abort-running.json"
+
+abort_build="$(jq -r ".builds[] | select(.queueId == ${abort_queue}) | .number" "${EVID_DIR}/jenkins-abort-running.json")"
+run_cli_capture "abort-running" 0 abort QA/abort-sleep "$abort_build"
+assert_jq "abort-running" "${EVID_DIR}/abort-running.json" \
+  ".ok == true and .status == \"aborted\" and .server_id == \"local\" and .build == \"${abort_build}\" and (.job_url | length > 0)"
+
+wait_for_jenkins_aborted "/job/QA/job/abort-sleep" "$abort_build" "${EVID_DIR}/jenkins-abort-stopped.json"
+
+run_cli_capture "abort-finished" 6 abort QA/abort-sleep "$abort_build"
+assert_jq "abort-finished" "${EVID_DIR}/abort-finished.json" \
+  ".ok == false and .status == \"finished\" and .build == \"${abort_build}\" and .error.code == \"build_finished\""
+
+run_cli_capture "abort-unknown" 7 abort QA/abort-sleep 99999
+assert_jq "abort-unknown" "${EVID_DIR}/abort-unknown.json" \
+  '.ok == false and .status == "not_found" and .build == "99999" and .error.code == "build_not_found"'
 
 assert_jq "jenkins-params-values" "${EVID_DIR}/jenkins-params.json" \
   "(.builds[] | select(.queueId == ${params_queue}) | [.actions[]?.parameters[]? | {(.name): (.value | tostring)}] | add) as \$p | \$p.BROWSER == \"firefox\" and \$p.HEADLESS == \"true\""
@@ -297,6 +408,7 @@ params_build="$(jq -r ".builds[] | select(.queueId == ${params_queue}) | .number
   echo "jenkins_image=${JENKINS_IMAGE}"
   echo "plain_job=QA/smoke-tests baseline=${plain_baseline} queue_id=${plain_queue} build=${plain_build} intent_id=${plain_intent}"
   echo "params_job=QA/integration-suite baseline=${params_baseline} queue_id=${params_queue} build=${params_build} intent_id=${params_intent} params=BROWSER=firefox,HEADLESS=true"
+  echo "abort_job=QA/abort-sleep baseline=${abort_baseline} queue_id=${abort_queue} build=${abort_build} intent_id=${abort_intent} stopped_result=ABORTED finished_exit=6 unknown_exit=7"
   echo "completion_outbox_rows=0"
   echo "status=PASS"
 } >"${EVID_DIR}/summary.txt"
@@ -304,7 +416,7 @@ params_build="$(jq -r ".builds[] | select(.queueId == ${params_queue}) | .number
 cleanup
 
 # Confirm retained evidence survives cleanup and never contains credentials.
-for req in commit.txt build.txt transcript.log runs.db version.json usage-error.json missing-job.json trigger-plain.json trigger-params.json db-trigger-intents.txt db-completion-outbox.txt jenkins-plain.json jenkins-params.json summary.txt; do
+for req in commit.txt build.txt transcript.log runs.db version.json usage-error.json missing-job.json trigger-plain.json trigger-params.json abort-usage-error.json trigger-abort-target.json abort-running.json abort-finished.json abort-unknown.json db-trigger-intents.txt db-completion-outbox.txt jenkins-plain.json jenkins-params.json jenkins-abort-running.json jenkins-abort-stopped.json summary.txt; do
   if [ ! -s "${EVID_DIR}/${req}" ]; then
     echo "verify-cli: FAIL missing or empty retained evidence file: ${EVID_DIR}/${req}" >&2
     exit 1

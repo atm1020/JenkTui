@@ -5,7 +5,7 @@ description: Drive the real jenktui-cli headless binary against a private, dispo
 
 # Verify jenktui-cli
 
-`jenktui-cli` is JenkTui's headless companion binary. Its user surface is CLI arguments, stdout JSON, stderr usage text, exit codes (`0`–`5`), `runs.db` rows, and Jenkins build state. Contract details live in [`docs/cli.md`](../../../docs/cli.md).
+`jenktui-cli` is JenkTui's headless companion binary. Its user surface is CLI arguments, stdout JSON, stderr usage text, exit codes (`0`–`7`), `runs.db` rows, and Jenkins build state. Contract details live in [`docs/cli.md`](../../../docs/cli.md).
 
 Drive it through `jt` (`dev/jt/`) so every run gets an isolated `$HOME`, clean environment (no leaked `XDG_*` or `JENKINS_*` variables), private `server.json`/`config.json` (mode `0600`), and persistent evidence under `dist/verify/<RUN>/`.
 
@@ -80,7 +80,7 @@ If any check fails, stop and fix the container or seed state before driving a fe
 
 | Command | Use |
 |---|---|
-| `$J cli RUN ARG...` | Run isolated `jenktui-cli` and preserve raw stdout JSON, stderr, and exact exit code (`0`–`5`) |
+| `$J cli RUN ARG...` | Run isolated `jenktui-cli` and preserve raw stdout JSON, stderr, and exact exit code (`0`–`7`) |
 | `$J jenkins RUN PATH` | Read-only GET against the private Jenkins instance |
 | `$J db RUN SQL` | Read-only SQLite query against the RUN's `runs.db` (copied to `transcript.log`) |
 | `$J note RUN 'text'` | Append a timestamped note to `dist/verify/<RUN>/transcript.log` |
@@ -121,4 +121,4 @@ After cleanup, verify that `dist/verify/<RUN>/` still contains the proof files (
 ## Helpers
 
 - `dist/bin/jt` (`dev/jt/`): isolated CLI runner, read-only SQLite query helper, Jenkins HTTP helper, and safe cleanup. Run `$J cli --help` for details.
-- `dev/verify-cli.sh`: executable end-to-end runner that creates a private Docker Jenkins on a free loopback port, seeds `QA` jobs, checks `version`, `usage_error` (exit `2`), `job_lookup_failed` (exit `1`), plain and parameterized `trigger` (exit `0`), `runs.db`, and Jenkins builds, cleans up on `EXIT`, and verifies retained evidence. Configurable via `RUN_ID`, `JENKINS_IMAGE`, `JENKINS_PORT`, `JT_EVIDENCE_ROOT`, and `JT_STATE_ROOT`.
+- `dev/verify-cli.sh`: executable end-to-end runner that creates a private Docker Jenkins on a free loopback port, seeds `QA` jobs plus a disposable `QA/abort-sleep` freestyle job, checks `version`, `usage_error` (exit `2`), `job_lookup_failed` (exit `1`), plain and parameterized `trigger` (exit `0`), `abort` running (exit `0`, Jenkins `ABORTED`), `abort` finished (exit `6`), `abort` unknown (exit `7`), `runs.db`, and Jenkins builds, cleans up on `EXIT`, and verifies retained evidence. Configurable via `RUN_ID`, `CONTAINER_NAME`, `JENKINS_IMAGE`, `JENKINS_PORT`, `JT_EVIDENCE_ROOT`, and `JT_STATE_ROOT`.
