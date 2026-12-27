@@ -1,0 +1,156 @@
+name: e2e-regression
+
+on:
+  push:
+    branches:
+      - main
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref (branch, tag, or commit SHA) to test; defaults to caller ref
+        required: false
+        type: string
+      suite:
+        description: E2E suite to run (full or smoke)
+        required: false
+        type: string
+        default: full
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Git ref (branch, tag, or commit SHA) to test; defaults to workflow ref
+        required: false
+        type: string
+      suite:
+        description: E2E suite to run
+        required: false
+        type: choice
+        default: full
+        options:
+          - full
+          - smoke
+
+concurrency:
+  group: e2e-regression-${{ inputs.ref || github.ref }}-${{ inputs.suite || 'full' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  terminal-e2e-regression:
+    # Advisory until promoted: do not add to required branch-protection checks
+    # or release build-artifacts.needs yet. Preserve the real failure verdict
+    # rather than using continue-on-error.
+    name: terminal E2E regression (advisory)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Resolve suite selection
+        id: select
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_SUITE: ${{ inputs.suite }}
+          INPUT_REF: ${{ inputs.ref }}
+        run: |
+          if [[ $EVENT_NAME == push ]]; then
+            suite=full
+          else
+            suite=${INPUT_SUITE:-full}
+          fi
+          if [[ $suite != full && $suite != smoke ]]; then
+            echo "invalid suite '$suite' (expected full or smoke)" >&2
+            exit 2
+          fi
+          if [[ $INPUT_REF == *$'\n'* || $INPUT_REF == *$'\r'* ]]; then
+            echo "invalid ref: must not contain newlines" >&2
+            exit 2
+          fi
+          printf 'suite=%s\n' "$suite" >> "$GITHUB_OUTPUT"
+          printf 'requested_ref=%s\n' "$INPUT_REF" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout requested revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.ref || (github.event_name == 'push' && github.sha || github.ref) }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify checkout matches intended revision
+        id: verify-ref
+        shell: bash
+        env:
+          EXPECTED_REF: ${{ inputs.ref || (github.event_name != 'push' && github.ref || '') }}
+          EXPECTED_SHA: ${{ github.event_name == 'push' && github.sha || '' }}
+        run: bash dev/pre2e/verify-ref.sh "$EXPECTED_REF" "$EXPECTED_SHA" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Set up Go
+        uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Validate E2E registrations offline
+        id: validation
+        run: go run ./dev/e2e -validate
+
+      - name: Prepare terminal driver (no sudo)
+        shell: bash
+        run: |
+          if ! command -v tmux >/dev/null; then
+            mkdir -p "$RUNNER_TEMP/tmux/lists/partial" "$RUNNER_TEMP/tmux/cache"
+            cd "$RUNNER_TEMP/tmux"
+            apt_opts=(-o "Dir::State::lists=$PWD/lists" -o "Dir::Cache=$PWD/cache")
+            apt-get "${apt_opts[@]}" update
+            apt-get "${apt_opts[@]}" download tmux libevent-core-2.1-7t64 libjemalloc2
+            for package in ./*.deb; do dpkg-deb -x "$package" .; done
+            echo "$PWD/usr/bin" >> "$GITHUB_PATH"
+            echo "LD_LIBRARY_PATH=$PWD/usr/lib/x86_64-linux-gnu" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build disposable Jenkins LTS image
+        run: time docker build -t docker-jenkins-lts:latest -f dev/docker/Dockerfile dev/docker
+
+      - name: Run selected live suite once
+        id: live
+        env:
+          SUITE: ${{ steps.select.outputs.suite }}
+        run: bash dev/pre2e/run-live.sh "$SUITE" "$RUNNER_TEMP/e2e-regression"
+
+      - name: Upload sanitized live failure bundles
+        if: always() && steps.live.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: terminal-e2e-regression-failure-${{ steps.select.outputs.suite }}
+          path: ${{ runner.temp }}/e2e-regression/failure-bundles/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload sanitized suite summary
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: terminal-e2e-regression-summary-${{ steps.select.outputs.suite }}
+          path: ${{ runner.temp }}/e2e-regression/summary.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Report regression verdict
+        if: always()
+        env:
+          SUITE: ${{ steps.select.outputs.suite }}
+          REQUESTED_REF: ${{ steps.select.outputs.requested_ref }}
+          VERIFIED_SHA: ${{ steps.verify-ref.outputs.verified_sha }}
+          VALIDATION: ${{ steps.validation.outcome }}
+          LIVE: ${{ steps.live.outcome }}
+          STATUS: ${{ job.status }}
+        run: |
+          {
+            printf '### Terminal E2E regression (advisory): %s\n\n' "$STATUS"
+            printf -- '- Suite: %s\n' "${SUITE:-unavailable}"
+            printf -- '- Requested ref: %s\n' "${REQUESTED_REF:-default (event ref)}"
+            printf -- '- Verified checkout SHA: %s\n' "${VERIFIED_SHA:-unverified}"
+            printf -- '- Registration validation: %s\n' "${VALIDATION:-not run}"
+            printf -- '- Live suite: %s\n' "${LIVE:-not run}"
+          } >> "$GITHUB_STEP_SUMMARY"

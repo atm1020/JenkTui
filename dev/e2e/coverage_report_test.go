@@ -123,8 +123,9 @@ func TestCoverageCLI(t *testing.T) {
 		}
 		if tc.format == "text" {
 			if !strings.Contains(out, "favorites/open-key:") || !strings.Contains(out, "registered/not-run: favorites-lifecycle (suite: smoke)") ||
-				!strings.Contains(out, "favorites/open-palette:") || !strings.Contains(out, "planned/missing") || strings.Contains(out, "passed:") {
-				t.Error("text inventory did not show both Favorites routes without a pass")
+				!strings.Contains(out, "favorites/open-palette:") || !strings.Contains(out, "registered/not-run: search-shortcuts-palette-scope (suite: full)") ||
+				!strings.Contains(out, "trigger-and-my-runs/trigger-from-my-runs:") || !strings.Contains(out, "planned/missing") || strings.Contains(out, "passed:") {
+				t.Error("text inventory did not show expected Favorites and My Runs routes without a pass")
 			}
 			continue
 		}
@@ -136,14 +137,14 @@ func TestCoverageCLI(t *testing.T) {
 			t.Fatalf("missing run metadata: %+v", report.Run)
 		}
 		want := map[string]coverageStatus{
-			"favorites/open-key": coveragePassed, "favorites/open-palette": coverageMissing,
+			"favorites/open-key": coveragePassed, "favorites/open-palette": coverageNotRun,
 			"trigger-and-my-runs/trigger-from-job": coverageNotRun, "trigger-and-my-runs/trigger-from-my-runs": coverageMissing,
 		}
 		for _, row := range report.Routes {
 			id := row.FeatureID + "/" + row.RouteID
 			if status, ok := want[id]; ok {
 				got := row.Status
-				if len(row.Scenarios) == 1 {
+				if len(row.Scenarios) > 0 {
 					got = row.Scenarios[0].Status
 				}
 				if got != status {

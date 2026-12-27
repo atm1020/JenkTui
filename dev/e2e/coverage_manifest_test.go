@@ -20,18 +20,30 @@ func TestDefaultCoverageRouteExamples(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct{ route, scenario string }{
-		{"favorites/open-key", "favorites-lifecycle"},
-		{"favorites/open-palette", ""},
-		{"favorites/open-scope-switch", ""},
-		{"trigger-and-my-runs/trigger-from-job", "trigger-my-runs"},
-		{"trigger-and-my-runs/trigger-from-my-runs", ""},
-		{"trigger-and-my-runs/trigger-from-build", ""},
+	for _, tc := range []struct {
+		route     string
+		wantIDs   []string
+		wantSuite string
+	}{
+		{"favorites/open-key", []string{"favorites-lifecycle", "search-shortcuts-palette-scope"}, "smoke"},
+		{"favorites/open-palette", []string{"search-shortcuts-palette-scope"}, "full"},
+		{"favorites/open-scope-switch", []string{"search-shortcuts-palette-scope"}, "full"},
+		{"trigger-and-my-runs/trigger-from-job", []string{"trigger-my-runs"}, "smoke"},
+		{"trigger-and-my-runs/trigger-from-my-runs", nil, ""},
+		{"trigger-and-my-runs/trigger-from-build", nil, ""},
 	} {
 		got, ok := byRoute[tc.route]
-		if !ok || (tc.scenario == "" && len(got) != 0) ||
-			(tc.scenario != "" && (len(got) != 1 || got[0].ID != tc.scenario || got[0].Suite != "smoke")) {
+		if !ok || len(got) != len(tc.wantIDs) {
 			t.Errorf("unexpected registration for %s: %v", tc.route, got)
+			continue
+		}
+		for i, wantID := range tc.wantIDs {
+			if got[i].ID != wantID {
+				t.Errorf("%s[%d].ID = %q, want %q", tc.route, i, got[i].ID, wantID)
+			}
+		}
+		if len(got) > 0 && got[0].Suite != tc.wantSuite {
+			t.Errorf("%s[0].Suite = %q, want %q", tc.route, got[0].Suite, tc.wantSuite)
 		}
 	}
 }

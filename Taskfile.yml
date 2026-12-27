@@ -364,7 +364,7 @@ tasks:
       - go run ./dev/seed -url {{.TLS_URL}} -ca {{.TLS_CA}} {{.CLI_ARGS}}
 
   seed:smoke:
-    desc: Prepare and verify minimal smoke fixtures (mobile-app, webapp-build, smoke-tests, quick-health-check, log-heavy-job, timestamp-formats-log)
+    desc: Prepare and verify minimal smoke fixtures (mobile-app, webapp-build, api-service, smoke-tests, quick-health-check, log-heavy-job, timestamp-formats-log, artifact-generator, long-running-scan)
     cmds:
       - go run ./dev/seed {{.CLI_ARGS}} smoke
 

@@ -27,11 +27,14 @@ import (
 const (
 	smokeMobileAppPath           = "DevTeam/Frontend/mobile-app"
 	smokeMobileAppCanonicalURL   = "/job/DevTeam/job/Frontend/job/mobile-app"
+	smokeBackendAPIServicePath   = "DevTeam/Backend/api-service"
 	smokeTestsPath               = "QA/smoke-tests"
 	smokeWebappBuildPath         = "DevTeam/Frontend/webapp-build"
 	smokeQuickHealthCheckPath    = "quick-health-check"
 	smokeLogHeavyPath            = "DevTeam/Backend/log-heavy-job"
 	smokeTimestampFormatsLogPath = "DevTeam/Backend/timestamp-formats-log"
+	smokeArtifactGeneratorPath   = "DevTeam/Backend/artifact-generator"
+	smokeLongRunningScanPath     = "Ops/Monitoring/long-running-scan"
 	startupDemoMobileAppURLPath  = "/job/frontend/job/mobile-app"
 	rootMobileAppURLPath         = "/job/mobile-app"
 )
@@ -92,16 +95,18 @@ func (e *preconditionError) Unwrap() error {
 
 // smokeProvenance captures resolved Jenkins runtime and verified fixture details.
 type smokeProvenance struct {
-	PreparedAt       string               `json:"prepared_at"`
-	JenkinsURL       string               `json:"jenkins_url"`
-	JenkinsVersion   string               `json:"jenkins_version"`
-	Plugins          []smokePluginInfo    `json:"plugins"`
-	FixtureRevision  smokeFixtureRevision `json:"fixture_revision"`
-	Folders          []string             `json:"folders"`
-	MobileApp        smokeMobileAppState  `json:"mobile_app"`
-	SmokeTests       smokeTestsJobState   `json:"smoke_tests"`
-	WebappBuild      *smokeMobileAppState `json:"webapp_build,omitempty"`
-	QuickHealthCheck *smokeTestsJobState  `json:"quick_health_check,omitempty"`
+	PreparedAt        string               `json:"prepared_at"`
+	JenkinsURL        string               `json:"jenkins_url"`
+	JenkinsVersion    string               `json:"jenkins_version"`
+	Plugins           []smokePluginInfo    `json:"plugins"`
+	FixtureRevision   smokeFixtureRevision `json:"fixture_revision"`
+	Folders           []string             `json:"folders"`
+	MobileApp         smokeMobileAppState  `json:"mobile_app"`
+	SmokeTests        smokeTestsJobState   `json:"smoke_tests"`
+	WebappBuild       *smokeMobileAppState `json:"webapp_build,omitempty"`
+	QuickHealthCheck  *smokeTestsJobState  `json:"quick_health_check,omitempty"`
+	ArtifactGenerator *smokeMobileAppState `json:"artifact_generator,omitempty"`
+	LongRunningScan   *smokeTestsJobState  `json:"long_running_scan,omitempty"`
 }
 
 type smokePluginInfo struct {
@@ -158,6 +163,10 @@ func smokeFixtureSpecs() []smokeJobSpec {
 			requiredBuilds: 0,
 		},
 		{
+			path:           smokeBackendAPIServicePath,
+			requiredBuilds: 0,
+		},
+		{
 			path:           smokeWebappBuildPath,
 			requiredBuilds: 2,
 			expectedStages: []string{
@@ -204,6 +213,22 @@ func smokeFixtureSpecs() []smokeJobSpec {
 				"2026-12-05T09:13:47Z INFO  [ci-runner] Starting build job #412",
 				"Tomcat started on port 8080",
 			},
+		},
+		{
+			path:           smokeArtifactGeneratorPath,
+			requiredBuilds: 1,
+			expectedStages: []string{
+				"Build",
+				"Generate Artifacts",
+				"Archive",
+			},
+			expectedLogs: []string{
+				"Artifacts archived successfully.",
+			},
+		},
+		{
+			path:           smokeLongRunningScanPath,
+			requiredBuilds: 0,
 		},
 	}
 }
@@ -363,6 +388,7 @@ func prepareSmokeFixtures(ctx context.Context, httpClient *http.Client, opts smo
 	triggeredByPath := make(map[string]bool)
 	preTriggerByPath := make(map[string]int64)
 	triggeredWebappBuild := false
+	triggeredArtifactGenerator := false
 	if !opts.verifyOnly {
 		if err := seedFolderList(ctx, jenkins, sel.folders); err != nil {
 			return smokeProvenance{}, &preconditionError{
@@ -397,10 +423,13 @@ func prepareSmokeFixtures(ctx context.Context, httpClient *http.Client, opts smo
 			}
 			triggeredByPath[selected.spec.path] = triggered
 			preTriggerByPath[selected.spec.path] = priorBuild
+			if selected.spec.path == smokeArtifactGeneratorPath && triggered {
+				triggeredArtifactGenerator = true
+			}
 		}
 	}
 
-	prov, err := waitAndVerifySmokeFixtures(ctx, httpClient, jenkins, sel, opts, triggeredByPath, preTriggerByPath, triggeredWebappBuild)
+	prov, err := waitAndVerifySmokeFixtures(ctx, httpClient, jenkins, sel, opts, triggeredByPath, preTriggerByPath, triggeredWebappBuild, triggeredArtifactGenerator)
 	if err != nil {
 		return smokeProvenance{}, err
 	}
@@ -557,6 +586,8 @@ func ensureSmokeJob(ctx context.Context, jenkins *gojenkins.Jenkins, def jobDef,
 	switch path {
 	case smokeTestsPath:
 		precond = "smoke-tests-job"
+	case smokeBackendAPIServicePath:
+		precond = "backend-api-service-job"
 	case smokeWebappBuildPath:
 		precond = "webapp-build-job"
 	case smokeQuickHealthCheckPath:
@@ -734,6 +765,7 @@ func waitAndVerifySmokeFixtures(
 	triggeredByPath map[string]bool,
 	preTriggerByPath map[string]int64,
 	triggeredWebappBuild bool,
+	triggeredArtifactGenerator bool,
 ) (smokeProvenance, error) {
 	// Verify required folders exist at exact canonical paths.
 	folderPaths := make([]string, 0, len(sel.folders))
@@ -757,7 +789,9 @@ func waitAndVerifySmokeFixtures(
 		mobileState    smokeMobileAppState
 		smokeJobState  smokeTestsJobState
 		healthJobState *smokeTestsJobState
+		longScanState  *smokeTestsJobState
 		webappState    *smokeMobileAppState
+		artifactState  *smokeMobileAppState
 	)
 	for _, selected := range sel.jobs {
 		switch selected.spec.path {
@@ -767,18 +801,43 @@ func waitAndVerifySmokeFixtures(
 				return smokeProvenance{}, err
 			}
 			smokeJobState = state
+		case smokeBackendAPIServicePath:
+			if backendJob, err := jenkins.GetJob(ctx, selected.def.name, slices.Clone(selected.def.parents)...); err != nil {
+				return smokeProvenance{}, &preconditionError{
+					precondition: "backend-api-service-job",
+					detail:       fmt.Sprintf("required job %q is missing", smokeBackendAPIServicePath),
+					cause:        err,
+				}
+			} else if !backendJob.Raw.Buildable {
+				return smokeProvenance{}, &preconditionError{
+					precondition: "backend-api-service-job",
+					detail:       fmt.Sprintf("required job %q is not buildable (disabled)", smokeBackendAPIServicePath),
+				}
+			}
 		case smokeQuickHealthCheckPath:
 			state, err := verifyEmptySmokeJob(ctx, jenkins, selected.def, smokeQuickHealthCheckPath, "quick-health-check-job")
 			if err != nil {
 				return smokeProvenance{}, err
 			}
 			healthJobState = &state
+		case smokeLongRunningScanPath:
+			state, err := verifyIdleSmokeJob(ctx, jenkins, selected.def, smokeLongRunningScanPath, "long-running-scan-job", true)
+			if err != nil {
+				return smokeProvenance{}, err
+			}
+			longScanState = &state
 		case smokeWebappBuildPath:
 			state, err := waitAndVerifyMultiBuildJob(ctx, httpClient, jenkins, selected.def, selected.spec, opts, triggeredWebappBuild)
 			if err != nil {
 				return smokeProvenance{}, err
 			}
 			webappState = &state
+		case smokeArtifactGeneratorPath:
+			state, err := waitAndVerifyMultiBuildJob(ctx, httpClient, jenkins, selected.def, selected.spec, opts, triggeredArtifactGenerator)
+			if err != nil {
+				return smokeProvenance{}, err
+			}
+			artifactState = &state
 		default:
 			state, err := waitForRequiredSmokeJob(
 				ctx,
@@ -819,11 +878,13 @@ func waitAndVerifySmokeFixtures(
 			GitCommit: gitCommit,
 			GitDirty:  gitDirty,
 		},
-		Folders:          folderPaths,
-		MobileApp:        mobileState,
-		SmokeTests:       smokeJobState,
-		WebappBuild:      webappState,
-		QuickHealthCheck: healthJobState,
+		Folders:           folderPaths,
+		MobileApp:         mobileState,
+		SmokeTests:        smokeJobState,
+		WebappBuild:       webappState,
+		QuickHealthCheck:  healthJobState,
+		ArtifactGenerator: artifactState,
+		LongRunningScan:   longScanState,
 	}, nil
 }
 
@@ -1038,6 +1099,10 @@ func verifySmokeTestsJob(ctx context.Context, jenkins *gojenkins.Jenkins, def jo
 }
 
 func verifyEmptySmokeJob(ctx context.Context, jenkins *gojenkins.Jenkins, def jobDef, path, precond string) (smokeTestsJobState, error) {
+	return verifyIdleSmokeJob(ctx, jenkins, def, path, precond, false)
+}
+
+func verifyIdleSmokeJob(ctx context.Context, jenkins *gojenkins.Jenkins, def jobDef, path, precond string, allowHistoricalBuilds bool) (smokeTestsJobState, error) {
 	job, err := jenkins.GetJob(ctx, def.name, slices.Clone(def.parents)...)
 	if err != nil {
 		return smokeTestsJobState{}, &preconditionError{
@@ -1066,7 +1131,7 @@ func verifyEmptySmokeJob(ctx context.Context, jenkins *gojenkins.Jenkins, def jo
 			cause:        err,
 		}
 	}
-	if len(builds) > 0 {
+	if !allowHistoricalBuilds && len(builds) > 0 {
 		return smokeTestsJobState{}, &preconditionError{
 			precondition: precond,
 			detail: fmt.Sprintf(
@@ -1077,10 +1142,28 @@ func verifyEmptySmokeJob(ctx context.Context, jenkins *gojenkins.Jenkins, def jo
 			),
 		}
 	}
+	if allowHistoricalBuilds {
+		for _, b := range builds {
+			build, err := job.GetBuild(ctx, b.Number)
+			if err != nil {
+				return smokeTestsJobState{}, &preconditionError{
+					precondition: precond,
+					detail:       fmt.Sprintf("reading build #%d for %s", b.Number, path),
+					cause:        err,
+				}
+			}
+			if build.Raw.Building {
+				return smokeTestsJobState{}, &preconditionError{
+					precondition: precond,
+					detail:       fmt.Sprintf("required job %q unexpectedly has a running build (#%d)", path, b.Number),
+				}
+			}
+		}
+	}
 	return smokeTestsJobState{
 		Path:       path,
 		Buildable:  true,
-		BuildCount: 0,
+		BuildCount: len(builds),
 	}, nil
 }
 

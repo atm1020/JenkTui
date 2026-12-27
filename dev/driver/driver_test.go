@@ -1300,3 +1300,41 @@ func TestDoctorCancellation(t *testing.T) {
 		t.Errorf("Doctor(mid-cancel) = %v, want context.DeadlineExceeded", err)
 	}
 }
+
+func TestAppCommandIsolateNotifications(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+
+	baseCfg := Config{
+		StateRoot:    filepath.Join(root, "state"),
+		EvidenceRoot: filepath.Join(root, "evidence"),
+	}
+	normalSess, err := NewSession(baseCfg, "norm-app-cmd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	normalCmd := strings.Join(normalSess.appCommand(), " ")
+	if strings.Contains(normalCmd, "-u DISPLAY") || strings.Contains(normalCmd, "DBUS_SESSION_BUS_ADDRESS") {
+		t.Errorf("default appCommand should not isolate notifications: %s", normalCmd)
+	}
+	if !strings.HasPrefix(normalCmd, "env HOME="+normalSess.home+" ") {
+		t.Errorf("unexpected default env prefix: %s", normalCmd)
+	}
+
+	isoCfg := baseCfg
+	isoCfg.IsolateNotifications = true
+	isoSess, err := NewSession(isoCfg, "iso-app-cmd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	isoCmd := strings.Join(isoSess.appCommand(), " ")
+	for _, want := range []string{
+		"env -u DISPLAY -u WAYLAND_DISPLAY",
+		"DBUS_SESSION_BUS_ADDRESS=unix:path=" + filepath.Join(isoSess.state, "no-notification-bus"),
+		"HOME=" + isoSess.home,
+	} {
+		if !strings.Contains(isoCmd, want) {
+			t.Errorf("isolated appCommand missing %q: %s", want, isoCmd)
+		}
+	}
+}
