@@ -195,6 +195,28 @@ Examples:
   jt attach demo
 `
 
+const helpWatch = `jt watch [--wait DUR] [--poll DUR] [--gap DUR]
+
+Follow the E2E runner by attaching read-only (no resize) to the newest live
+jtv-* tmux socket owned by the current user under ${TMUX_TMPDIR:-/tmp}/tmux-<uid>/.
+When a scenario ends and the next one starts, watch reattaches automatically
+until no next scenario appears within --gap or you press Ctrl+C.
+
+Detaching manually with Ctrl+b d while the same session is still alive stops
+watch cleanly. If no E2E run is active (and --wait expires or is 0), watch
+prints a clear message and exits 1. Never sends keys, creates, or kills servers.
+
+Flags:
+  --wait DUR   wait up to DUR for an initial E2E run (default 0 = exit immediately)
+  --poll DUR   poll interval while waiting for a jtv-* socket (default 250ms)
+  --gap DUR    wait up to DUR for the next scenario after one ends (default 15s)
+
+Examples:
+  jt watch
+  jt watch --wait 60s
+  jt watch --gap 30s
+`
+
 const helpDown = `jt down RUN
 
 Save the last screen, send ctrl+c, kill only the private tmux server, copy

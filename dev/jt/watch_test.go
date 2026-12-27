@@ -252,3 +252,23 @@ func TestAttachDispatch(t *testing.T) {
 		t.Errorf("attach missing socket: code=%d stderr=%q", code, stderr)
 	}
 }
+
+func TestWatchDispatch(t *testing.T) {
+	isolate(t)
+	if code, out, _ := runJT(t, "watch", "--help"); code != 0 || !strings.HasPrefix(out, "jt watch ") || !strings.Contains(out, "--gap") {
+		t.Errorf("watch --help: code=%d out=%q", code, out)
+	}
+	if code, _, stderr := runJT(t, "watch", "extra"); code != 2 || !strings.Contains(stderr, "no positional arguments") {
+		t.Errorf("watch extra arg: code=%d stderr=%q", code, stderr)
+	}
+	if code, _, stderr := runJT(t, "watch", "--poll", "0s"); code != 2 || !strings.Contains(stderr, "--poll must be positive") {
+		t.Errorf("watch bad poll: code=%d stderr=%q", code, stderr)
+	}
+	if code, _, stderr := runJT(t, "watch", "--wait", "-1s"); code != 2 || !strings.Contains(stderr, "--wait must be non-negative") {
+		t.Errorf("watch bad wait: code=%d stderr=%q", code, stderr)
+	}
+	t.Setenv("TMUX_TMPDIR", t.TempDir())
+	if code, _, stderr := runJT(t, "watch"); code != 1 || !strings.Contains(stderr, "no active E2E run found") {
+		t.Errorf("watch no active run: code=%d stderr=%q", code, stderr)
+	}
+}

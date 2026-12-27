@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -45,6 +46,7 @@ one isolated $HOME (config, runs.db, logs, cache) + one private tmux socket.
   jt log     RUN [N]        tail the instance's jenktui.log (default 40 lines)
   jt down    RUN            stop instance, copy logs+db into evidence, delete state
   jt attach  RUN            attach read-only to a live RUN's tmux session (no resize)
+  jt watch   [FLAGS]        follow the E2E runner across jtv-* tmux sessions (read-only)
   jt list                   list RUNs that still have state (candidates for down)
   jt inspect BUNDLE FLAGS   inspect a saved v1 failure bundle without a live RUN
   jt repro FLAGS            validate and replay a CI failure bundle in isolation
@@ -146,6 +148,9 @@ func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	}
 	if name == "repro" {
 		return cmdRepro(ctx, rest, stdout, stderr)
+	}
+	if name == "watch" {
+		return cmdWatch(ctx, rest, stdout, stderr)
 	}
 	if name == "list" {
 		if len(rest) > 0 && isHelp(rest[0]) {
@@ -388,6 +393,43 @@ func cmdAttach(ctx context.Context, s *driver.Session, _ []string, _, stderr io.
 		return err
 	}
 	return env.attachToSocket(ctx, s.SocketName())
+}
+
+func cmdWatch(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	if len(args) > 0 && isHelp(args[0]) {
+		fmt.Fprint(stdout, helpWatch)
+		return nil
+	}
+	fs := flag.NewFlagSet("watch", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var opts watchOptions
+	fs.DurationVar(&opts.wait, "wait", 0, "how long to wait for an initial E2E run before exiting 1")
+	fs.DurationVar(&opts.poll, "poll", defaultWatchPoll, "poll interval while waiting for a jtv-* socket")
+	fs.DurationVar(&opts.gap, "gap", defaultWatchGap, "how long to wait for the next scenario after one ends")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fmt.Fprint(stdout, helpWatch)
+			return nil
+		}
+		return usageErr(err.Error(), exampleOf(helpWatch))
+	}
+	if fs.NArg() != 0 {
+		return usageErr(fmt.Sprintf("watch takes no positional arguments (got %d)", fs.NArg()), exampleOf(helpWatch))
+	}
+	if opts.wait < 0 {
+		return usageErr("--wait must be non-negative", "jt watch --wait 30s")
+	}
+	if opts.poll <= 0 {
+		return usageErr("--poll must be positive", "jt watch --poll 250ms")
+	}
+	if opts.gap <= 0 {
+		return usageErr("--gap must be positive", "jt watch --gap 15s")
+	}
+	env, err := defaultWatchEnv(stderr)
+	if err != nil {
+		return err
+	}
+	return env.watch(ctx, opts)
 }
 
 func cmdDown(ctx context.Context, s *driver.Session, _ []string, stdout, stderr io.Writer) error {
