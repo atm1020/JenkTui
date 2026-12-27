@@ -36,3 +36,7 @@ Verified 2026-11-20 with published gojenkins `.15` on Docker Jenkins 2.568.2 (`d
 - `JT_JENKINS_TOKEN` defaults to the local account password, not a generated API token. Set it explicitly for this recipe; keep the same environment for `up`, `doctor`, and Jenkins probes.
 - Match test paths exactly. Prefix matches accept the malformed `/crumbIssuer/api/json/api/json` URL and hide this regression.
 - Successful replay returns HTML after its redirect; that response is not a JSON-decoding failure.
+
+## Automated E2E scenario
+
+`crumb-preflight-flows` (suite `full`, [`dev/e2e/crumb_preflight_scenario.go`](../../../../dev/e2e/crumb_preflight_scenario.go)) covers `crumb-preflight/trigger-from-job` (normal issuer returning HTTP 200) and `crumb-preflight/replay-from-job` (synthetic unavailable HTML 404 issuer) through `FaultProxy`, recording only non-sensitive metadata (`Method`, `Path`, `Status`, `HasAuthHeader`, `HasCrumbHeader`; no tokens, headers, or bodies). It asserts exact `/crumbIssuer/api/json` routing (rejecting `/crumbIssuer/api/json/api/json`), crumb presence on normal trigger POST `/build`, crumbless replay POST `/replay/run`, build completion on Jenkins, and 2 persisted `trigger_intents` rows. The `*-from-build` and `*-from-my-runs` entry points remain gaps. Run with `task test:e2e -- -scenario crumb-preflight-flows`.

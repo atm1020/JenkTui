@@ -32,3 +32,7 @@ Verified 2026-12-21 (`dist/verify/maint-err/`): disposable `html-copy-diagnostic
 - The runtime capability uses `errors.As`, so `%w` wrappers preserve copying; errors recreated with `%v` do not.
 - Capture applies to HTML JSON-decoding failures; it does not change successful HTML replay responses or imply that every HTTP failure retains a body.
 - Clipboard support depends on the terminal's OSC 52 policy. `y` sends a request; it cannot verify the host clipboard.
+
+## Automated E2E scenario
+
+`error-details-dialogs` (suite `full`, [`dev/e2e/error_details_scenario.go`](../../../../dev/e2e/error_details_scenario.go)) covers `error-details/open-deleted-build`, `error-details/ordinary-error`, `error-details/copy-html`, and `error-details/close` using `FaultProxy.SetPathResponse` with synthetic HTML/plain-text bodies and isolated display/clipboard settings (never real Jenkins HTML). It verifies the framed `error` subtitle, 404 HTML warning without rendering the body marker, `y` copy confirmation keeping the dialog open, `Escape` dismissal, and a non-HTML 500 trigger error without warning or `copy HTML`. `error-details/trigger-error` and `error-details/replay-error` remain gaps because `job.InvokeSimple` does not retain an HTML body on HTTP 500 `/build`. Run with `task test:e2e -- -scenario error-details-dialogs`.

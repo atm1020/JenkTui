@@ -28,3 +28,7 @@ Preconditions: local seeded Jenkins; a fresh isolated RUN. This recipe deliberat
 - `ackCallback` releases and signals redelivery immediately without backoff before `completionDeliveryDoneMsg` is processed; retries log at `WARN` (not `ERRO`) rapidly while unacknowledged, and an async race with `forgetCompletionNotification` can occasionally acknowledge `delivered_at` early on desktop failure.
 - `TestCompletionRetryDoesNotRepeatFooter` covers both desktop and acknowledgement failures, plus recovery, without requiring a broken host service.
 - Verified footer expiry/no reappearance against local Jenkins in `dist/verify/footer-retry-live/` (mobile-app #95) and re-verified 2026-12-21 in `dist/verify/maint-comp/` (mobile-app #124, forced D-Bus failure, `WARN` retries logged, toast stayed absent over 11s post-expiry). This proves the footer behavior, not outbox acknowledgement semantics.
+
+## Automated E2E scenario
+
+`completion-footer-retry` (suite `full`, [`dev/e2e/completion_scenario.go`](../../../../dev/e2e/completion_scenario.go)) covers `completion-footer/trigger-from-job` and `completion-footer/delivery-retry` with `WithIsolatedNotifications()` (`DISPLAY`/`WAYLAND_DISPLAY` unset, `DBUS_SESSION_BUS_ADDRESS` pointed at a nonexistent per-scenario socket), verifying ANSI-styled footer toast placement left of `? help`, TTL expiry, `completion delivery was not acknowledged` retry warning, 10s post-expiry absence, and Jenkins/SQLite agreement (`runs`, `trigger_intents`, `completion_outbox`). Run with `task test:e2e -- -scenario completion-footer-retry`.
