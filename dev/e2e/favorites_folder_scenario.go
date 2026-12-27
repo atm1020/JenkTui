@@ -283,16 +283,16 @@ func checkFavoriteNamesAligned(frame *driver.Frame, nameA, nameB string) error {
 		return fmt.Errorf("locating Favorites dialog for alignment check: %w", err)
 	}
 	colA, colB := -1, -1
-	for _, line := range strings.Split(frame.RectText(region.Inner), "\n") {
+	for line := range strings.SplitSeq(frame.RectText(region.Inner), "\n") {
 		plain := ansi.Strip(line)
 		if colA < 0 {
-			if idx := strings.Index(plain, nameA); idx >= 0 {
-				colA = ansi.StringWidth(plain[:idx])
+			if before, _, ok := strings.Cut(plain, nameA); ok {
+				colA = ansi.StringWidth(before)
 			}
 		}
 		if colB < 0 {
-			if idx := strings.Index(plain, nameB); idx >= 0 {
-				colB = ansi.StringWidth(plain[:idx])
+			if before, _, ok := strings.Cut(plain, nameB); ok {
+				colB = ansi.StringWidth(before)
 			}
 		}
 	}
@@ -300,7 +300,7 @@ func checkFavoriteNamesAligned(frame *driver.Frame, nameA, nameB string) error {
 		return fmt.Errorf("could not locate both %q (col %d) and %q (col %d) in Favorites dialog", nameA, colA, nameB, colB)
 	}
 	if colA != colB {
-		return fmt.Errorf("Favorites names are misaligned: %q at col %d, %q at col %d", nameA, colA, nameB, colB)
+		return fmt.Errorf("favorites names are misaligned: %q at col %d, %q at col %d", nameA, colA, nameB, colB)
 	}
 	return nil
 }
