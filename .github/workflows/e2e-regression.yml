@@ -45,8 +45,6 @@ jobs:
     name: terminal E2E regression (advisory)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    permissions:
-      contents: read
     steps:
       - name: Resolve suite selection
         id: select
@@ -63,6 +61,10 @@ jobs:
           fi
           if [[ $suite != full && $suite != smoke ]]; then
             echo "invalid suite '$suite' (expected full or smoke)" >&2
+            exit 2
+          fi
+          if [[ $INPUT_REF == *$'\n'* || $INPUT_REF == *$'\r'* ]]; then
+            echo "invalid ref: must not contain newlines" >&2
             exit 2
           fi
           printf 'suite=%s\n' "$suite" >> "$GITHUB_OUTPUT"
