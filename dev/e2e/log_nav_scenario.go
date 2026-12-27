@@ -21,12 +21,12 @@ var (
 	logHeavyJobCrumbRe = regexp.MustCompile(`│\s+` + regexp.QuoteMeta("DevTeam  Backend  log-heavy-job") + `\s+(?:│\s+)?\? help\s*$`)
 	logHeavyConsoleRe  = regexp.MustCompile(`log-heavy-job.*console`)
 	logScrollBottomRe  = regexp.MustCompile(`Scroll:\s*100%`)
-	logScrollTopRe    = regexp.MustCompile(`Line:\s*1\s*\|.*Scroll:\s*0%`)
-	logLineNumberRe   = regexp.MustCompile(`Line:\s*([0-9]+)`)
-	logWrapOffHintRe  = regexp.MustCompile(`\[w\]\s*□\s*wrap`)
-	logWrapOnHintRe   = regexp.MustCompile(`\[w\]\s*■\s*wrap`)
-	logLoadedTailFmt  = `Loaded:\s*[0-9]+-%d/%d\b`
-	logCursorSearchRe = regexp.MustCompile(`^\s*[1-9][0-9]*\s*│›.*` + regexp.QuoteMeta(logHeavySearchQuery))
+	logScrollTopRe     = regexp.MustCompile(`Line:\s*1\s*\|.*Scroll:\s*0%`)
+	logLineNumberRe    = regexp.MustCompile(`Line:\s*([0-9]+)`)
+	logWrapOffHintRe   = regexp.MustCompile(`\[w\]\s*□\s*wrap`)
+	logWrapOnHintRe    = regexp.MustCompile(`\[w\]\s*■\s*wrap`)
+	logLoadedTailFmt   = `Loaded:\s*[0-9]+-%d/%d\b`
+	logCursorSearchRe  = regexp.MustCompile(`^\s*[1-9][0-9]*\s*│›.*` + regexp.QuoteMeta(logHeavySearchQuery))
 )
 
 func matchCounterRe(n, total int) *regexp.Regexp {
