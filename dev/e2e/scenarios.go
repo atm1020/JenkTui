@@ -76,6 +76,16 @@ func registerDefaultScenarios(reg *Registry) error {
 		SeedProfile: SeedProfileSmoke,
 		Description: "Cancel the default trigger, confirm once, follow the correlated build in My Runs and SQLite, then verify the row's re-trigger feedback without submitting again",
 		Run:         runTriggerMyRuns,
+	}, {
+		ID: scenarioSearchShortcutsPaletteScope,
+		Routes: []string{
+			"search-and-browse/open-palette", "search-and-browse/query-folder", "search-and-browse/scope-to-jenkins",
+			"favorites/open-key", "favorites/open-palette", "favorites/open-scope-switch",
+		},
+		Suite:       "full",
+		SeedProfile: SeedProfileSmoke,
+		Description: "Direct shortcuts, command palette entry points, scope switching with preserved queries, Ctrl+R clear, empty results, focus toggle, and selection without accidental navigation",
+		Run:         runSearchShortcutsPaletteScope,
 	}} {
 		if err := reg.Register(sc); err != nil {
 			return err

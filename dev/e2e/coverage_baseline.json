@@ -57,6 +57,18 @@
       ]
     },
     {
+      "scenario": "search-shortcuts-palette-scope",
+      "suite": "full",
+      "routes": [
+        "favorites/open-key",
+        "favorites/open-palette",
+        "favorites/open-scope-switch",
+        "search-and-browse/open-palette",
+        "search-and-browse/query-folder",
+        "search-and-browse/scope-to-jenkins"
+      ]
+    },
+    {
       "scenario": "trigger-my-runs",
       "suite": "smoke",
       "routes": [
@@ -106,8 +118,6 @@
     "error-details/ordinary-error",
     "error-details/copy-html",
     "error-details/close",
-    "favorites/open-palette",
-    "favorites/open-scope-switch",
     "favorites/remove-from-job",
     "favorites/toggle-from-folder",
     "favorites/open-result",
@@ -149,9 +159,6 @@
     "log-viewer/visual-yank",
     "log-viewer/live-follow",
     "log-viewer/retry",
-    "search-and-browse/open-palette",
-    "search-and-browse/query-folder",
-    "search-and-browse/scope-to-jenkins",
     "search-and-browse/folder-from-search",
     "search-and-browse/folder-from-favorites",
     "search-and-browse/folder-from-folder",
