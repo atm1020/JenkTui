@@ -30,13 +30,13 @@ func TestSelectSmokeFixturesExactSelection(t *testing.T) {
 	for _, f := range sel.folders {
 		gotFolders = append(gotFolders, folderPath(f))
 	}
-	wantFolders := []string{"DevTeam", "DevTeam/Frontend", "QA", "Dynamic", "DevTeam/Backend", "Ops", "Ops/Monitoring"}
+	wantFolders := []string{"DevTeam", "DevTeam/Frontend", "QA", "DevTeam/Backend", "Dynamic", "Ops", "Ops/Monitoring"}
 	if !slices.Equal(gotFolders, wantFolders) {
 		t.Fatalf("smoke folders = %v, want %v", gotFolders, wantFolders)
 	}
 
-	if len(sel.jobs) != 8 {
-		t.Fatalf("smoke jobs count = %d, want 8", len(sel.jobs))
+	if len(sel.jobs) != 9 {
+		t.Fatalf("smoke jobs count = %d, want 9", len(sel.jobs))
 	}
 
 	mobile := sel.jobs[0]
@@ -79,33 +79,33 @@ func TestSelectSmokeFixturesExactSelection(t *testing.T) {
 		t.Fatalf("quick-health-check smoke builds = %d, want 0", len(health.def.builds))
 	}
 
-	allParam := sel.jobs[4]
+	allParam := sel.jobs[5]
 	if got := jobPath(allParam.def); got != smokeAllParamTypesPath {
-		t.Fatalf("fifth smoke job = %q, want %s", got, smokeAllParamTypesPath)
+		t.Fatalf("sixth smoke job = %q, want %s", got, smokeAllParamTypesPath)
 	}
 	if len(allParam.def.builds) != 0 {
 		t.Fatalf("all-param-types smoke builds = %d, want 0", len(allParam.def.builds))
 	}
 
-	dynRef := sel.jobs[5]
+	dynRef := sel.jobs[6]
 	if got := jobPath(dynRef.def); got != smokeDynamicRefSummaryPath {
-		t.Fatalf("sixth smoke job = %q, want %s", got, smokeDynamicRefSummaryPath)
+		t.Fatalf("seventh smoke job = %q, want %s", got, smokeDynamicRefSummaryPath)
 	}
 	if len(dynRef.def.builds) != 0 {
 		t.Fatalf("dynamic-reference-summary smoke builds = %d, want 0", len(dynRef.def.builds))
 	}
 
-	artifact := sel.jobs[6]
+	artifact := sel.jobs[7]
 	if got := jobPath(artifact.def); got != smokeArtifactGeneratorPath {
-		t.Fatalf("seventh smoke job = %q, want %s", got, smokeArtifactGeneratorPath)
+		t.Fatalf("eighth smoke job = %q, want %s", got, smokeArtifactGeneratorPath)
 	}
 	if len(artifact.def.builds) != 1 {
 		t.Fatalf("artifact-generator smoke builds = %d, want 1", len(artifact.def.builds))
 	}
 
-	longScan := sel.jobs[7]
+	longScan := sel.jobs[8]
 	if got := jobPath(longScan.def); got != smokeLongRunningScanPath {
-		t.Fatalf("eighth smoke job = %q, want %s", got, smokeLongRunningScanPath)
+		t.Fatalf("ninth smoke job = %q, want %s", got, smokeLongRunningScanPath)
 	}
 	if len(longScan.def.builds) != 0 {
 		t.Fatalf("long-running-scan smoke builds = %d, want 0", len(longScan.def.builds))
@@ -192,8 +192,8 @@ func TestSelectSmokeFixturesIgnoresUnrelatedMobileApp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("selectSmokeFixtures failed with unrelated mobile-app jobs: %v", err)
 	}
-	if len(sel.jobs) != 8 {
-		t.Fatalf("selected %d jobs, want 8", len(sel.jobs))
+	if len(sel.jobs) != 9 {
+		t.Fatalf("selected %d jobs, want 9", len(sel.jobs))
 	}
 	if got := jobPath(sel.jobs[0].def); got != smokeMobileAppPath {
 		t.Fatalf("selected %q, want %s", got, smokeMobileAppPath)
@@ -337,8 +337,8 @@ func TestSeedSmokeFoldersOnlyCreatesRequiredFolders(t *testing.T) {
 		"/job/DevTeam",
 		"/job/DevTeam/job/Frontend",
 		"/job/QA",
-		"/job/Dynamic",
 		"/job/DevTeam/job/Backend",
+		"/job/Dynamic",
 		"/job/Ops",
 		"/job/Ops/job/Monitoring",
 	}
@@ -867,7 +867,7 @@ func TestPrepareSmokeFixturesColdAndIdempotentRepeat(t *testing.T) {
 	if fake.triggers["/job/QA/job/smoke-tests"] != 0 {
 		t.Fatalf("cold smoke-tests triggers = %d, want 0", fake.triggers["/job/QA/job/smoke-tests"])
 	}
-	wantFolders := []string{"/job/DevTeam", "/job/DevTeam/job/Frontend", "/job/QA", "/job/Dynamic", "/job/DevTeam/job/Backend", "/job/Ops", "/job/Ops/job/Monitoring"}
+	wantFolders := []string{"/job/DevTeam", "/job/DevTeam/job/Frontend", "/job/QA", "/job/DevTeam/job/Backend", "/job/Dynamic", "/job/Ops", "/job/Ops/job/Monitoring"}
 	if !slices.Equal(fake.createdFolders, wantFolders) {
 		t.Fatalf("created folders = %v, want %v", fake.createdFolders, wantFolders)
 	}
