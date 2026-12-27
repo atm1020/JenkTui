@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/atm1020/jenktui/dev/driver"
@@ -111,7 +112,7 @@ func runBuildActionsArtifacts(ctx context.Context, sc *ScenarioContext) error {
 		return err
 	}
 	// Move down to coverage.csv and select it.
-	if err := selectArtifactInDialog(ctx, sess, dlg, coverageArt.FileName, len(artifacts)); err != nil {
+	if err := selectArtifactInDialog(ctx, sess, dlg, artifacts, coverageArt.FileName); err != nil {
 		return err
 	}
 	if err := snap(ctx, sess, "artifacts-selected"); err != nil {
@@ -167,30 +168,39 @@ func findArtifactByName(artifacts []jenkinsArtifact, name string) (jenkinsArtifa
 	return jenkinsArtifact{}, false
 }
 
-func selectArtifactInDialog(ctx context.Context, sess DriverSession, dlg driver.RegionSpec, fileName string, total int) error {
-	rowRe := regexp.MustCompile(`\[\s\]\s+` + regexp.QuoteMeta(fileName))
-	steps := make([]int, total+1)
-	for range steps {
-		_, err := sess.AssertNow(ctx, driver.CheckSpec{
-			Region:  dlg,
-			Clauses: []driver.Clause{driver.SelectedRegex(rowRe)},
-		})
-		if err == nil {
-			if err := sess.SendKeys(ctx, "Space"); err != nil {
-				return fmt.Errorf("toggling artifact %s: %w", fileName, err)
-			}
-			checkedRe := regexp.MustCompile(`\[x\]\s+` + regexp.QuoteMeta(fileName))
-			if err := mustWait(ctx, sess, "waiting for checked "+fileName, dlg,
-				driver.PresentRegex(checkedRe)); err != nil {
-				return err
-			}
-			return waitDialogRightMeta(ctx, sess, "Download artifacts", fmt.Sprintf("1 of %d selected", total), driver.DefaultWaitTimeout)
+func selectArtifactInDialog(ctx context.Context, sess DriverSession, dlg driver.RegionSpec, artifacts []jenkinsArtifact, fileName string) error {
+	names := make([]string, len(artifacts))
+	for i, a := range artifacts {
+		names[i] = a.FileName
+	}
+	slices.Sort(names)
+	targetIdx := slices.Index(names, fileName)
+	if targetIdx < 0 {
+		return fmt.Errorf("artifact %q not found in %v", fileName, names)
+	}
+	// Step one row at a time and wait for the cursor to land on each expected row
+	// before sending the next key, so we cannot overshoot.
+	for i, name := range names[:targetIdx+1] {
+		rowRe := regexp.MustCompile(`\[\s\]\s+` + regexp.QuoteMeta(name))
+		if err := mustWait(ctx, sess, fmt.Sprintf("waiting for artifact %s selected", name), dlg,
+			driver.SelectedRegex(rowRe)); err != nil {
+			return err
 		}
-		if err := sess.SendKeys(ctx, "j"); err != nil {
-			return fmt.Errorf("moving down in Download artifacts dialog: %w", err)
+		if i < targetIdx {
+			if err := sess.SendKeys(ctx, "j"); err != nil {
+				return fmt.Errorf("moving down in Download artifacts dialog: %w", err)
+			}
 		}
 	}
-	return fmt.Errorf("artifact %q was not selectable in Download artifacts dialog", fileName)
+	if err := sess.SendKeys(ctx, "Space"); err != nil {
+		return fmt.Errorf("toggling artifact %s: %w", fileName, err)
+	}
+	checkedRe := regexp.MustCompile(`\[x\]\s+` + regexp.QuoteMeta(fileName))
+	if err := mustWait(ctx, sess, "waiting for checked "+fileName, dlg,
+		driver.PresentRegex(checkedRe)); err != nil {
+		return err
+	}
+	return waitDialogRightMeta(ctx, sess, "Download artifacts", fmt.Sprintf("1 of %d selected", len(artifacts)), driver.DefaultWaitTimeout)
 }
 
 func waitAndDismissDownloadConfirm(ctx context.Context, sess DriverSession, count int, snapName string) error {
