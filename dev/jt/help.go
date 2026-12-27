@@ -213,6 +213,23 @@ Examples:
   jt inspect ./failure-bundle --event 17
 `
 
+const helpSnapshot = `jt snapshot RUN NAME --dir DIR [FLAGS...]
+
+Compare the current rendered ANSI frame (or a scoped region) against a saved
+cell-aware visual baseline in DIR (NAME.meta.json, NAME.ansi, NAME.txt).
+Checks exact geometry, border glyphs, text, wide-character placement, and SGR
+style. Behavioral assertions remain mandatory.
+
+Baseline updates require explicit --update and are forbidden in CI.
+On mismatch, expected, actual, highlighted diff, and summary.json are written
+to --evidence (default: $JT_EVIDENCE_ROOT/RUN/snapshot-diff/NAME).
+
+Examples:
+  jt snapshot demo favorites-160x45 --dir dev/e2e/baselines/favorites --dialog Favorites
+  jt snapshot demo favorites-160x45 --dir dev/e2e/baselines/favorites --dialog Favorites --update
+  jt snapshot demo fav-dynamic --dir baselines --dialog Favorites --mask 15,2,7,1:"relative clock"
+`
+
 const helpList = `jt list
 
 List RUNs that still have state under $JT_STATE_ROOT (leftovers to down).
