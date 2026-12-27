@@ -467,13 +467,12 @@ func runLogLiveFollowMyRuns(ctx context.Context, sc *ScenarioContext) error {
 	if !strings.Contains(string(consoleRaw), finalMarker) {
 		return fmt.Errorf("Jenkins consoleText for %s #%d missing %q", navJobPath, build.Number, finalMarker)
 	}
-	// Verify positive final content: badge cleared, final Jenkins marker visible,
-	// and live log grew beyond initial snapshot to match final consoleText (±2).
-	if err := mustWait(waitCtx, sess, "verifying live badge clears and final Jenkins output drained",
+	// Verify positive final content: live/paused badge cleared, total grew to
+	// match Jenkins consoleText (±2), and jumping to tail reveals Finished: SUCCESS.
+	if err := mustWait(waitCtx, sess, "verifying live badge clears after build completes",
 		driver.ScreenRegion(),
 		driver.AbsentRegex(liveBadgeRe),
 		driver.AbsentRegex(pausedBadgeRe),
-		driver.Present(finalMarker),
 	); err != nil {
 		return err
 	}
@@ -486,6 +485,15 @@ func runLogLiveFollowMyRuns(ctx context.Context, sc *ScenarioContext) error {
 	}
 	if !withinLineTolerance(finalDisplayedTotal, finalJenkinsLines, 2) {
 		return fmt.Errorf("final log total %d does not match Jenkins consoleText line count %d (±2)", finalDisplayedTotal, finalJenkinsLines)
+	}
+	if err := sess.SendKeys(waitCtx, "G"); err != nil {
+		return fmt.Errorf("jumping to final tail with G: %w", err)
+	}
+	if err := mustWait(waitCtx, sess, "verifying final Jenkins completion marker on screen",
+		logPane,
+		driver.Present(finalMarker),
+	); err != nil {
+		return err
 	}
 	if err := sess.Note(fmt.Sprintf("live-follow verified: initial=%d pausedLine=%d final=%d (jenkins=%d) marker=%q",
 		initialTotal, pausedLine, finalDisplayedTotal, finalJenkinsLines, finalMarker)); err != nil {

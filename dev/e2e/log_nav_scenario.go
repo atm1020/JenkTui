@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -79,11 +80,11 @@ func runLogHeavyNavSearchWrap(ctx context.Context, sc *ScenarioContext) error {
 	if expectedMatches < 4 {
 		return fmt.Errorf("expected at least 4 %q matches in %s #%d consoleText, got %d", logHeavySearchQuery, logHeavyJobURLPath, buildInfo.Number, expectedMatches)
 	}
-	stages, err := fetchFixtureStages(ctx, sess, logHeavyJobURLPath, buildInfo.Number)
+	stageName, err := fetchFirstFixtureStage(ctx, sess, logHeavyJobURLPath, buildInfo.Number)
 	if err != nil {
 		return err
 	}
-	if err := sess.Note(fmt.Sprintf("Jenkins %s #%d consoleText lines=%d matches=%d stages=%d", logHeavyJobURLPath, buildInfo.Number, jenkinsLines, expectedMatches, len(stages))); err != nil {
+	if err := sess.Note(fmt.Sprintf("Jenkins %s #%d consoleText lines=%d matches=%d firstStage=%q", logHeavyJobURLPath, buildInfo.Number, jenkinsLines, expectedMatches, stageName)); err != nil {
 		return err
 	}
 
@@ -112,14 +113,11 @@ func runLogHeavyNavSearchWrap(ctx context.Context, sc *ScenarioContext) error {
 	}
 
 	// Verify at least one stage boundary line from the Jenkins build is rendered on screen.
-	if len(stages) > 0 {
-		stageBoundary := stages[0].Name
-		if err := mustWait(ctx, sess, fmt.Sprintf("verifying Jenkins stage boundary %q visible on screen", stageBoundary),
-			logPane,
-			driver.Present(stageBoundary),
-		); err != nil {
-			return err
-		}
+	if err := mustWait(ctx, sess, fmt.Sprintf("verifying Jenkins stage boundary %q visible on screen", stageName),
+		logPane,
+		driver.Present(stageName),
+	); err != nil {
+		return err
 	}
 
 	displayedTotal, err := extractLoadedTotal(ctx, sess)
@@ -301,4 +299,20 @@ func parseLogLineNumber(screen string) (int, bool) {
 		return 0, false
 	}
 	return n, true
+}
+
+func fetchFirstFixtureStage(ctx context.Context, sess DriverSession, jobURLPath string, buildNum int) (string, error) {
+	apiPath := fmt.Sprintf("%s/%d/wfapi/describe", strings.TrimRight(jobURLPath, "/"), buildNum)
+	raw, err := sess.Jenkins(ctx, apiPath)
+	if err != nil {
+		return "", fmt.Errorf("fetching fixture stages from %s: %w", apiPath, err)
+	}
+	var desc fixtureRunDescribe
+	if err := json.Unmarshal(raw, &desc); err != nil {
+		return "", fmt.Errorf("parsing fixture stages from %s: %w", apiPath, err)
+	}
+	if len(desc.Stages) == 0 || strings.TrimSpace(desc.Stages[0].Name) == "" {
+		return "", fmt.Errorf("fixture %s #%d returned no named stages", jobURLPath, buildNum)
+	}
+	return desc.Stages[0].Name, nil
 }

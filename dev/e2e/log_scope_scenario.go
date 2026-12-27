@@ -115,9 +115,10 @@ func verifyLogSidebarLifecycle(ctx context.Context, sess DriverSession, buildNum
 	if err := sess.SendKeys(ctx, `\`); err != nil {
 		return fmt.Errorf("opening zoomed log sidebar: %w", err)
 	}
-	if err := mustWait(ctx, sess, fmt.Sprintf("waiting for zoomed log sidebar with %q selected", stages[0].Name),
+	if err := mustWait(ctx, sess, fmt.Sprintf("waiting for zoomed log sidebar with expanded %q and first step selected", stages[0].Name),
 		sidebarPane,
-		selectedStage(stages[0].Name),
+		driver.Present(stages[0].Name),
+		driver.Selected("Print Message"),
 	); err != nil {
 		return err
 	}
@@ -125,20 +126,20 @@ func verifyLogSidebarLifecycle(ctx context.Context, sess DriverSession, buildNum
 		return err
 	}
 
-	// Move down inside the sidebar and assert selection actually moved to stages[1].
+	// Move down inside the sidebar and assert selection actually moved to the next row.
 	if err := sess.SendKeys(ctx, "j"); err != nil {
 		return fmt.Errorf("moving down in zoomed log sidebar: %w", err)
 	}
-	if err := mustWait(ctx, sess, fmt.Sprintf("verifying sidebar selection moved to %q after j", stages[1].Name),
+	if err := mustWait(ctx, sess, "verifying sidebar selection moved to Shell Script after j",
 		sidebarPane,
-		selectedStage(stages[1].Name),
+		driver.Selected("Shell Script"),
 	); err != nil {
 		return err
 	}
 
 	// Return focus to the log pane with Enter while keeping the sidebar visible.
 	// Prove focus moved to the log pane by sending j and confirming the log cursor
-	// advances while the sidebar selection stays on stages[1].
+	// advances while the sidebar selection stays on Shell Script.
 	if err := sess.SendKeys(ctx, "Enter"); err != nil {
 		return fmt.Errorf("focusing log from sidebar with Enter: %w", err)
 	}
@@ -159,9 +160,9 @@ func verifyLogSidebarLifecycle(ctx context.Context, sess DriverSession, buildNum
 	if _, err := waitLogLinePredicate(ctx, sess, func(n int) bool { return n > lineBefore }); err != nil {
 		return fmt.Errorf("expected log cursor line > %d after Enter->j (proving Enter focused log): %w", lineBefore, err)
 	}
-	if err := mustWait(ctx, sess, fmt.Sprintf("verifying sidebar selection stayed on %q after Enter->j", stages[1].Name),
+	if err := mustWait(ctx, sess, "verifying sidebar selection stayed on Shell Script after Enter->j",
 		sidebarPane,
-		selectedStage(stages[1].Name),
+		driver.Selected("Shell Script"),
 	); err != nil {
 		return err
 	}
