@@ -236,16 +236,19 @@ version, fixture digest when not checked locally, and v1 plugin digests), or
 mismatches mark identity as non-exact (exact: false) and require --allow-mismatch
 before replay runs. Both evidence sets (ci-bundle/ and replay-evidence/) and
 repro-report.json are preserved under --output (default
-dist/ci-repro/run-<run>-a<attempt>-<sha8>). Partial output from an earlier
---dry-run, identity-mismatch stop, archive failure, or interrupted replay is
-cleared and reused on retry; completed runs and unrelated non-empty directories
-are refused. On handled cancellation, jt sends SIGTERM to the replay process
-group and waits a bounded grace period (12s) so dev/e2e's cleanup handler can
-release its tmux server, state, Docker container, and volume before escalating
-to SIGKILL; jt then cleans up owned jtv-* tmux servers (when TMUX_TMPDIR fits
-Unix socket limits), the detached worktree, and disposable state. SIGKILL of
-jt itself cannot be caught and relies on the next non---dry-run stale sweep
-(scoped to jt-owned ci-repro-state-* dirs older than 24h).
+dist/ci-repro/run-<run>-a<attempt>-<sha8>). Partial output from an earlier --dry-run, identity-mismatch stop, archive
+failure, infrastructure failure, or interrupted replay is cleared and reused on
+retry; completed runs, partial dirs with unknown entries, and unrelated
+non-empty directories are refused without deletion. On Unix, handled
+cancellation sends SIGTERM to the replay process group and waits a bounded grace
+period (60s, exceeding dev/e2e's 45s teardown window) to give dev/e2e's cleanup
+handler a chance to release its tmux server, state, Docker container, and volume
+before escalating to SIGKILL; cleanup is best-effort and not guaranteed if
+teardown hangs or exceeds the grace period. jt then cleans up owned jtv-* tmux
+servers (when TMUX_TMPDIR fits Unix socket limits), the detached worktree, and
+disposable state. SIGKILL of jt itself cannot be caught and relies on the next
+non---dry-run stale sweep (scoped to jt-owned ci-repro-state-* dirs older than
+24h).
 
 Examples:
   jt repro --repo owner/repo --run 12345 --attempt 1 --rev <40-hex-sha> --archive ./failure.zip --dry-run

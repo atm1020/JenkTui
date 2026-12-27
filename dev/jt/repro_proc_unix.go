@@ -11,8 +11,6 @@ import (
 	"time"
 )
 
-const reproCancelGrace = 12 * time.Second
-
 func newProcessGroupCmd(ctx context.Context, name string, args ...string) (*exec.Cmd, func()) {
 	return newProcessGroupCmdWithGrace(ctx, reproCancelGrace, name, args...)
 }

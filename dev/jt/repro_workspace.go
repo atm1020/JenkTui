@@ -279,6 +279,9 @@ func prepareEvidenceDir(evidenceDir string) error {
 			}
 		}
 		for _, entry := range entries {
+			if entry.Name() == reproInProgressMarker {
+				continue // keep marker until all other artifacts are cleared so retries remain safe
+			}
 			if err := os.RemoveAll(filepath.Join(evidenceDir, entry.Name())); err != nil {
 				return fmt.Errorf("clear partial output artifact %q in %q: %w", entry.Name(), evidenceDir, err)
 			}
@@ -297,6 +300,7 @@ func markReproComplete(evidenceDir string) error {
 	if err := os.WriteFile(filepath.Join(evidenceDir, reproCompleteMarker), []byte("complete\n"), 0o600); err != nil {
 		return fmt.Errorf("write output complete marker: %w", err)
 	}
+	// Safe to ignore: once .repro-complete exists, retries are refused regardless.
 	_ = os.Remove(filepath.Join(evidenceDir, reproInProgressMarker))
 	return nil
 }

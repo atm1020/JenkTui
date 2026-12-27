@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -87,5 +88,26 @@ func TestNewProcessGroupCmdRunsSIGTERMHandlerBeforeSIGKILL(t *testing.T) {
 	}
 	if elapsed >= 4*time.Second {
 		t.Fatalf("expected graceful SIGTERM exit before grace period, took %v", elapsed)
+	}
+}
+
+func TestReproCancelGraceCoversE2ETeardownWindow(t *testing.T) {
+	suitePath := filepath.Join("..", "e2e", "suite.go")
+	data, err := os.ReadFile(suitePath)
+	if err != nil {
+		t.Fatalf("read %s: %v", suitePath, err)
+	}
+	re := regexp.MustCompile(`defaultTeardownWindow\s*=\s*(\d+)\s*\*\s*time\.Second`)
+	match := re.FindSubmatch(data)
+	if len(match) != 2 {
+		t.Fatalf("could not find defaultTeardownWindow in %s", suitePath)
+	}
+	secs, err := strconv.Atoi(string(match[1]))
+	if err != nil {
+		t.Fatalf("parse defaultTeardownWindow %q: %v", match[1], err)
+	}
+	teardownWindow := time.Duration(secs) * time.Second
+	if reproCancelGrace <= teardownWindow {
+		t.Fatalf("reproCancelGrace (%v) must exceed dev/e2e defaultTeardownWindow (%v)", reproCancelGrace, teardownWindow)
 	}
 }

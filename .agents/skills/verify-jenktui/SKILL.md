@@ -370,9 +370,10 @@ Jenkins as described below; offline inspection is not live proof. For exported C
 (or `--trust-pr-code --allow-mismatch` to replay in an isolated checkout; v1
 manifests do not record plugin digests, so `--allow-mismatch` is required for
 local replay). Partial output from an earlier `--dry-run`, identity-mismatch
-stop, archive failure, or interrupted replay can be retried with the same
-`--output` dir, while completed runs and unrelated non-empty `--output` dirs are
-refused; see [docs/e2e.md](../../../docs/e2e.md).
+stop, archive failure, infrastructure failure, or interrupted replay can be
+retried with the same `--output` dir, while completed runs, partial dirs with
+unknown entries, and unrelated non-empty `--output` dirs are refused without
+deletion; see [docs/e2e.md](../../../docs/e2e.md).
 
 ## Cleanup
 

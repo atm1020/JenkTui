@@ -16,7 +16,12 @@ import (
 	"time"
 )
 
-const reproUsage = "jt repro --repo OWNER/REPO --run ID [--attempt N] --rev SHA [--scenario ID] [--artifact ID] [--archive PATH] [--output DIR] [--trust-pr-code] [--allow-mismatch] [--dry-run] [--format text|json]"
+const (
+	reproUsage = "jt repro --repo OWNER/REPO --run ID [--attempt N] --rev SHA [--scenario ID] [--artifact ID] [--archive PATH] [--output DIR] [--trust-pr-code] [--allow-mismatch] [--dry-run] [--format text|json]"
+	// reproCancelGrace exceeds dev/e2e's 45s defaultTeardownWindow with headroom
+	// so Docker/volume/tmux teardown can finish before SIGKILL escalation.
+	reproCancelGrace = 60 * time.Second
+)
 
 // ReplayStepSummary mirrors the original/observed step metadata in ATM-49 replay.json.
 type ReplayStepSummary struct {
