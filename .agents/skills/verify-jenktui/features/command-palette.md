@@ -73,3 +73,9 @@ navigation alone should not write to Jenkins or add rows. Run `jt down`.
 For rebinding, repeat `up` with `JT_CONFIG_JSON` setting
 `key_map.global.command_palette` to `alt+k` and `key_map.dialogs.command_palette.close`
 to `ctrl+q`. Check `M-k` opens and `C-q` dismisses; snap both states and `down`.
+
+## Automated E2E scenarios
+
+- `help-palette-controls` (full): `command-palette/open-key`, `command-palette/input-capture`, `command-palette/empty-filter`, `command-palette/notification-style`, `home-theme-help/help-palette` (plus transparency and `RegionGone` dismissal checks).
+- `theme-selector-controls` (full): `command-palette/open-key`, `home-theme-help/theme-palette`.
+- Remaining recipe-only gaps: `command-palette/open-custom-key`, `command-palette/copy-node-from-job`, `command-palette/copy-node-from-build`.

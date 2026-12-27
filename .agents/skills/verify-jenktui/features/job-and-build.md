@@ -320,9 +320,15 @@ destinations.
 - Named evidence snaps: `nav-03-job-page`, `nav-04-build-page`,
   `nav-05-build-stage-selected`, `nav-07-back-build`, `nav-08-back-job`.
 
+`help-palette-controls` in `dev/e2e/help_palette_scenario.go` (suite `full`)
+covers `job-and-build/build-help` by opening a build page and verifying
+pane-sensitive help (`zoom stages` on `[1] stages` vs `zoom log` on `[3] log`,
+with mutual negative checks).
+
 ```bash
 task test:e2e -- -scenario search-job-build-log
 task test:e2e -- -scenario search-job-build-log,home-authenticated
+task test:e2e -- -scenario help-palette-controls
 ```
 
 ### Live replay control

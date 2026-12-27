@@ -115,6 +115,15 @@ func registerDefaultScenarios(reg *Registry) error {
 		}
 	}
 	registerReplayBuild(reg)
+	if err := registerHomeLayoutScenarios(reg); err != nil {
+		return err
+	}
+	if err := registerThemeScenarios(reg); err != nil {
+		return err
+	}
+	if err := registerHelpPaletteScenarios(reg); err != nil {
+		return err
+	}
 	return nil
 }
 
