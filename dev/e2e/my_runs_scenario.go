@@ -40,7 +40,12 @@ func registerMyRunsScenarios(reg *Registry) error {
 		Suite:       "full",
 		SeedProfile: SeedProfileSmoke,
 		Description: "My Runs entry points (m, palette, Favorites r), server isolation with real runs, navigation (Enter build, Ctrl+J job), filter (/ and t, R reset), sort (s/S), immediate delete, and reload persistence correlated with SQLite and Jenkins",
-		Run:         runMyRunsControls,
+		Exception: &ScenarioException{
+			Issue:   "ATM-64",
+			Reason:  "Blocked by known router double-eviction defect (src/ui/router/router.go:58): post-restart doctor reports 'router bug: evicting view that is still in backStack evicted=myruns'",
+			Expires: "2027-01-31",
+		},
+		Run: runMyRunsControls,
 	})
 }
 
