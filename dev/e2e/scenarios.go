@@ -91,6 +91,9 @@ func registerDefaultScenarios(reg *Registry) error {
 	if err := registerHelpPaletteScenarios(reg); err != nil {
 		return err
 	}
+	if err := registerJobBuildNavScenarios(reg); err != nil {
+		return err
+	}
 	return nil
 }
 
