@@ -50,6 +50,7 @@ func TestSuiteExceptionVerdicts(t *testing.T) {
 		change func(*ScenarioException, *driver.AssertError)
 	}{
 		{name: "known failure", status: coverageExpectedFailure},
+		{name: "joined assert failure", status: coverageExpectedFailure},
 		{name: "unexpected pass", status: coverageUnexpectedPass},
 		{name: "different check", status: coverageFailed},
 		{name: "cleanup error", status: coverageFailed},
@@ -81,6 +82,8 @@ func TestSuiteExceptionVerdicts(t *testing.T) {
 					switch tc.name {
 					case "unexpected pass":
 						return atScenarioCheck(check.Check, nil)
+					case "joined assert failure":
+						return atScenarioCheck(check.Check, errors.Join(assertion, nil))
 					case "different check":
 						return atScenarioCheck("different-check", assertion)
 					case "unrelated error text":

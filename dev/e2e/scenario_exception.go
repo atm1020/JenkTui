@@ -87,13 +87,20 @@ func atScenarioCheck(check string, err error) error {
 func (x ExpectedAssertion) matches(err error) bool {
 	// Lifecycle joins the body and cleanup errors. Only a single chain can
 	// qualify; finding the assertion somewhere in a multi-error isn't enough.
+	// driver.Session.Assert also wraps its error via errors.Join(ae, tErr).
+	inCheck := false
 	for err != nil {
 		switch e := err.(type) {
 		case *scenarioCheckError:
-			a, ok := e.err.(*driver.AssertError)
-			return ok && e.check == x.Check && (a.Err == driver.ErrAssertionFailed || a.Err == driver.ErrTimeout) &&
-				a.SecondaryErr == nil && a.CaptureErr == nil && a.ResolvedRect != nil && a.FramesChecked > 0 &&
-				a.Spec.Region.String() == x.Region && len(a.Failures) == 1 && a.Failures[0].Clause == x.Clause
+			if inCheck || e.check != x.Check {
+				return false
+			}
+			inCheck = true
+			err = e.err
+		case *driver.AssertError:
+			return inCheck && (e.Err == driver.ErrAssertionFailed || e.Err == driver.ErrTimeout) &&
+				e.SecondaryErr == nil && e.CaptureErr == nil && e.ResolvedRect != nil && e.FramesChecked > 0 &&
+				e.Spec.Region.String() == x.Region && len(e.Failures) == 1 && e.Failures[0].Clause == x.Clause
 		case interface{ Unwrap() []error }:
 			if children := e.Unwrap(); len(children) == 1 {
 				err = children[0]
