@@ -189,6 +189,35 @@ ABORTED. Re-verified 2026-12-21 (`dist/verify/maint-main/`).
 Cancel from the build page (#119) and My Runs (#120) verified 2026-12-22
 (`dist/verify/abort-entry/`).
 
+## Automated E2E scenarios
+
+- `param-builds-ordinary` (`full` suite, `smoke` seed profile): drives
+  `QA/all-param-types` from the job page (`build-actions/params-from-job`),
+  verifies defaults and cancels via `Escape` without Jenkins or `trigger_intents`
+  side effects (`build-actions/params-cancel`), fills string/text/bool/choice/password
+  fields with non-sensitive synthetic values (verifying password masking), injects
+  a controlled HTTP 500 via `FaultProxy` on `buildWithParameters` to verify the
+  error dialog without creating a build, then submits cleanly through the UI
+  (`build-actions/params-submit`) and verifies submitted parameters, queue-ID
+  correlation, final `SUCCESS` status in Jenkins and `runs.db`, and opening the
+  form from the build page (`build-actions/params-from-build`) and My Runs
+  (`build-actions/params-from-my-runs`).
+- `param-builds-dynamic` (`full` suite, `smoke` seed profile): drives
+  `Dynamic/dynamic-reference-summary` (`trigger-and-my-runs/dynamic-params`),
+  verifies read-only `omitValueField` reference parameters show
+  `display-only; not sent with the build` and are omitted from Jenkins build
+  parameters, selects `search-v2` under `ENV=dev`, switches `ENV` to
+  `production`, verifies the dependent refresh removes `search-v2` (both in the
+  form and in the picker) without accepting the obsolete option, submits with
+  `dark-mode`, and verifies parameters and final `SUCCESS` status in Jenkins
+  and `runs.db`.
+
+Run both with:
+
+```bash
+task test:e2e -- -scenario param-builds-ordinary,param-builds-dynamic
+```
+
 ## Gotchas
 
 - **App bugs in `buildparams.go`:**
