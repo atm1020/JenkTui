@@ -15,7 +15,7 @@ const (
 	favBackendFolderName          = "Backend"
 	favBackendFolderParent        = "DevTeam"
 	favBackendFolderURLPath       = "/job/DevTeam/job/Backend/"
-	favFolderIcon                 = ""
+	favFolderIcon                 = "\uea83"
 	favJobIcon                    = "⚙"
 )
 
@@ -90,7 +90,7 @@ func runFavoritesFolderAndJob(ctx context.Context, sc *ScenarioContext) error {
 	if err := openMobileAppViaGlobalSearch(ctx, sess); err != nil {
 		return err
 	}
-	if err := toggleJobFavoriteAddRemoveReadd(ctx, sess, baseURL+favoritesJobURLPath); err != nil {
+	if err := toggleJobFavoriteAddRemoveReadd(ctx, sess, baseURL+favBackendFolderURLPath, baseURL+favoritesJobURLPath); err != nil {
 		return err
 	}
 
@@ -166,7 +166,7 @@ func restartForRouterDoubleEvictionException(ctx context.Context, sc *ScenarioCo
 	return nil
 }
 
-func toggleJobFavoriteAddRemoveReadd(ctx context.Context, sess DriverSession, wantJobURL string) error {
+func toggleJobFavoriteAddRemoveReadd(ctx context.Context, sess DriverSession, wantFolderURL, wantJobURL string) error {
 	// Add job.
 	if err := sess.SendKeys(ctx, "F"); err != nil {
 		return fmt.Errorf("pressing F to add mobile-app favorite: %w", err)
@@ -214,8 +214,10 @@ func toggleJobFavoriteAddRemoveReadd(ctx context.Context, sess DriverSession, wa
 		driver.Present(favoritesBookmarkIcon)); err != nil {
 		return err
 	}
-	_ = wantJobURL
-	return nil
+	return verifyFavoriteDBRows(ctx, sess, []favoriteDBExpectation{
+		{serverID: favoritesServerID, url: wantFolderURL, kind: "folder"},
+		{serverID: favoritesServerID, url: wantJobURL, kind: favoritesJobKind},
+	})
 }
 
 func verifyMixedFavoritesIconsAndAlignment(ctx context.Context, sess DriverSession, baseURL string) error {
@@ -279,7 +281,11 @@ func verifyFavoriteDBRows(ctx context.Context, sess DriverSession, want []favori
 			return fmt.Errorf("row %d: expected 3 columns, got %d: %v", i, len(fields), fields)
 		}
 		if fields[0] != w.serverID || fields[1] != w.url || fields[2] != w.kind {
-			return fmt.Errorf("row %d mismatch: got (%q, %q, %q), want (%q, %q, %q)",
+			if len(want) == 1 {
+				return fmt.Errorf("favorites row mismatch: got (server_id=%q url=%q kind=%q), want (server_id=%q url=%q kind=%q)",
+					fields[0], fields[1], fields[2], w.serverID, w.url, w.kind)
+			}
+			return fmt.Errorf("favorites row %d mismatch: got (server_id=%q url=%q kind=%q), want (server_id=%q url=%q kind=%q)",
 				i, fields[0], fields[1], fields[2], w.serverID, w.url, w.kind)
 		}
 	}

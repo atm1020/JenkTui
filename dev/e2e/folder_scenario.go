@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"regexp"
 	"time"
@@ -49,27 +48,9 @@ func readyFolderCheck(clauses ...driver.Clause) driver.CheckSpec {
 }
 
 func waitPaneRightMeta(ctx context.Context, sess DriverSession, paneRe, wantRightRe *regexp.Regexp, timeout time.Duration) error {
-	spec := driver.PaneRegionRegex(paneRe)
-	var lastErr error
-	err := driver.PollObservation(ctx, timeout, 50*time.Millisecond, func(ctx context.Context) (bool, error) {
-		ansi, err := sess.ScreenANSI(ctx)
-		if err != nil {
-			return false, err
-		}
-		region, locErr := driver.LocateRegion(driver.ParseFrame(ansi), spec)
-		if locErr != nil {
-			lastErr = locErr
-		} else if wantRightRe.MatchString(region.Right) {
-			return true, nil
-		} else {
-			lastErr = fmt.Errorf("pane(%s) top-border right metadata = %q, want match %s", paneRe, region.Right, wantRightRe)
-		}
-		return false, nil
-	})
-	if err != nil {
-		return fmt.Errorf("waiting for pane(%s) metadata %s: %w", paneRe, wantRightRe, errors.Join(err, lastErr))
-	}
-	return nil
+	return waitRegionRightMeta(ctx, sess, driver.PaneRegionRegex(paneRe),
+		wantRightRe.MatchString,
+		fmt.Sprintf("match %s", wantRightRe), timeout)
 }
 
 // runFolderNestedNavigation exercises opening a folder from Global Search,

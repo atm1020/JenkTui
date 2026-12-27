@@ -21,9 +21,9 @@ func TestDefaultCoverageRouteExamples(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		route   string
-		wantIDs []string
-		suite0  string
+		route     string
+		wantIDs   []string
+		wantSuite string
 	}{
 		{"favorites/open-key", []string{"favorites-lifecycle", "search-shortcuts-palette-scope"}, "smoke"},
 		{"favorites/open-palette", []string{"search-shortcuts-palette-scope"}, "full"},
@@ -42,8 +42,8 @@ func TestDefaultCoverageRouteExamples(t *testing.T) {
 				t.Errorf("%s[%d].ID = %q, want %q", tc.route, i, got[i].ID, wantID)
 			}
 		}
-		if len(got) > 0 && got[0].Suite != tc.suite0 {
-			t.Errorf("%s[0].Suite = %q, want %q", tc.route, got[0].Suite, tc.suite0)
+		if len(got) > 0 && got[0].Suite != tc.wantSuite {
+			t.Errorf("%s[0].Suite = %q, want %q", tc.route, got[0].Suite, tc.wantSuite)
 		}
 	}
 }
