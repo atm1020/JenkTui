@@ -269,3 +269,61 @@ func TestCreateIsolatedWorkspaceRefusesNonEmptyOutputDir(t *testing.T) {
 		t.Fatalf("expected non-empty output dir error, got %v", err)
 	}
 }
+
+func TestOwnedTmuxDirAndKillServers(t *testing.T) {
+	stateDir, err := os.MkdirTemp("/tmp", "jt-tx-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(stateDir) })
+
+	ws := &IsolatedWorkspace{StateDir: stateDir}
+	env := ws.DisposableEnv([]string{"PATH=" + os.Getenv("PATH")})
+	wantTmuxDir := filepath.Join(stateDir, "tmux")
+	gotTmuxDir := ""
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "TMUX_TMPDIR="); ok {
+			gotTmuxDir = v
+		}
+	}
+	if gotTmuxDir != wantTmuxDir {
+		t.Fatalf("TMUX_TMPDIR = %q, want %q", gotTmuxDir, wantTmuxDir)
+	}
+	if _, err := os.Stat(wantTmuxDir); err != nil {
+		t.Fatalf("expected TMUX_TMPDIR %s to exist: %v", wantTmuxDir, err)
+	}
+
+	sockDir := filepath.Join(wantTmuxDir, "tmux-1000")
+	if err := os.MkdirAll(sockDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ownedSock := filepath.Join(sockDir, "jtv-owned1")
+	otherSock := filepath.Join(sockDir, "other-server")
+	for _, p := range []string{ownedSock, otherSock} {
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	fakeBin := t.TempDir()
+	logFile := filepath.Join(t.TempDir(), "tmux.log")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"" + logFile + "\"\n"
+	if err := os.WriteFile(filepath.Join(fakeBin, "tmux"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	killOwnedTmuxServers(context.Background(), stateDir)
+
+	logged, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatalf("expected fake tmux log: %v", err)
+	}
+	wantLine := "-S " + ownedSock + " kill-server"
+	if !strings.Contains(string(logged), wantLine) {
+		t.Fatalf("tmux log = %q, want %q", string(logged), wantLine)
+	}
+	if strings.Contains(string(logged), otherSock) {
+		t.Fatalf("tmux kill-server must not target non-jtv socket %s, got %q", otherSock, string(logged))
+	}
+}

@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-func newProcessGroupCmd(ctx context.Context, name string, args ...string) *exec.Cmd {
+func newProcessGroupCmd(ctx context.Context, name string, args ...string) (*exec.Cmd, func()) {
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.WaitDelay = 5 * time.Second
-	return cmd
+	cmd.WaitDelay = 12 * time.Second
+	return cmd, func() {}
 }

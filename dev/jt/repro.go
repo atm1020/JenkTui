@@ -354,7 +354,8 @@ func cleanupWorkspace(ws *IsolatedWorkspace) error {
 }
 
 func defaultReplayRunner(ctx context.Context, checkoutDir, ciBundleDir, replayOutDir string, env []string) (ReplayResult, error) {
-	cmd := newProcessGroupCmd(ctx, "go", "run", "./dev/e2e", "-replay", ciBundleDir)
+	cmd, stop := newProcessGroupCmd(ctx, "go", "run", "./dev/e2e", "-replay", ciBundleDir)
+	defer stop()
 	cmd.Dir = checkoutDir
 	cmd.Env = env
 	var stdout, stderr bytes.Buffer
