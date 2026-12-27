@@ -461,15 +461,53 @@ func runLogLiveFollowMyRuns(ctx context.Context, sc *ScenarioContext) error {
 	); err != nil {
 		return err
 	}
+	pausedTotal, err := extractLoadedTotal(waitCtx, sess)
+	if err != nil {
+		return fmt.Errorf("reading loaded total while paused: %w", err)
+	}
 	pausedLine, err := waitLogLinePredicate(waitCtx, sess, func(n int) bool { return n >= 1 })
 	if err != nil {
 		return fmt.Errorf("reading cursor line while paused: %w", err)
+	}
+	// Wait for new live output to arrive while paused and prove the cursor stays frozen.
+	var grewWhilePausedTotal int
+	if err := driver.PollObservation(waitCtx, driver.DefaultWaitTimeout, driver.DefaultPollInterval, func(pctx context.Context) (bool, error) {
+		screen, err := sess.Screen(pctx)
+		if err != nil {
+			return false, err
+		}
+		m := loadedTotalRe.FindStringSubmatch(screen)
+		if len(m) < 2 {
+			return false, nil
+		}
+		n, err := strconv.Atoi(m[1])
+		if err != nil || n <= pausedTotal {
+			return false, nil
+		}
+		grewWhilePausedTotal = n
+		return true, nil
+	}); err != nil {
+		return fmt.Errorf("waiting for log total to grow above %d while paused: %w", pausedTotal, err)
+	}
+	if err := mustWait(waitCtx, sess, "verifying pause badge remained active after new output arrived",
+		driver.ScreenRegion(),
+		driver.PresentRegex(pausedBadgeRe),
+	); err != nil {
+		return err
+	}
+	pausedLineAfterGrowth, err := waitLogLinePredicate(waitCtx, sess, func(n int) bool { return n >= 1 })
+	if err != nil {
+		return fmt.Errorf("reading cursor line after paused growth: %w", err)
+	}
+	if pausedLineAfterGrowth != pausedLine {
+		return fmt.Errorf("cursor moved while PAUSED as total grew (%d -> %d): line %d -> %d",
+			pausedTotal, grewWhilePausedTotal, pausedLine, pausedLineAfterGrowth)
 	}
 	if err := snap(waitCtx, sess, "log-live-02-paused"); err != nil {
 		return err
 	}
 
-	// Resume follow with F.
+	// Resume follow with F and verify cursor jumps back to the live tail.
 	if err := sess.SendKeys(waitCtx, "F"); err != nil {
 		return fmt.Errorf("resuming live follow with F: %w", err)
 	}
@@ -484,6 +522,27 @@ func runLogLiveFollowMyRuns(ctx context.Context, sc *ScenarioContext) error {
 		driver.PresentRegex(followOnHintRe),
 	); err != nil {
 		return err
+	}
+	var resumedLine, resumedTotal int
+	if err := driver.PollObservation(waitCtx, driver.DefaultWaitTimeout, driver.DefaultPollInterval, func(pctx context.Context) (bool, error) {
+		screen, err := sess.Screen(pctx)
+		if err != nil {
+			return false, err
+		}
+		tm := loadedTotalRe.FindStringSubmatch(screen)
+		line, ok := parseLogLineNumber(screen)
+		if len(tm) < 2 || !ok {
+			return false, nil
+		}
+		total, err1 := strconv.Atoi(tm[1])
+		if err1 != nil || total < grewWhilePausedTotal || line != total || line <= pausedLine {
+			return false, nil
+		}
+		resumedTotal = total
+		resumedLine = line
+		return true, nil
+	}); err != nil {
+		return fmt.Errorf("expected F to return cursor to live tail (>=%d, >%d): %w", grewWhilePausedTotal, pausedLine, err)
 	}
 
 	// Wait for the build to complete on Jenkins and drain cleanly (badge clears).
@@ -505,7 +564,8 @@ func runLogLiveFollowMyRuns(ctx context.Context, sc *ScenarioContext) error {
 		return fmt.Errorf("Jenkins consoleText for %s #%d missing %q", navJobPath, build.Number, finalMarker)
 	}
 	// Verify positive final content: live/paused badge cleared, total grew to
-	// match Jenkins consoleText (±2), and jumping to tail reveals Finished: SUCCESS.
+	// match Jenkins consoleText (±2), and LIVE follow tracked the cursor all the
+	// way to the final line with Finished: SUCCESS visible without pressing G.
 	if err := mustWait(waitCtx, sess, "verifying live badge clears after build completes",
 		driver.ScreenRegion(),
 		driver.AbsentRegex(liveBadgeRe),
@@ -517,23 +577,25 @@ func runLogLiveFollowMyRuns(ctx context.Context, sc *ScenarioContext) error {
 	if err != nil {
 		return fmt.Errorf("reading final drained log total: %w", err)
 	}
-	if finalDisplayedTotal <= initialTotal {
-		return fmt.Errorf("expected live log to grow while following: initial=%d final=%d", initialTotal, finalDisplayedTotal)
+	if finalDisplayedTotal <= initialTotal || finalDisplayedTotal <= grewWhilePausedTotal {
+		return fmt.Errorf("expected live log to grow while following: initial=%d pausedGrowth=%d final=%d", initialTotal, grewWhilePausedTotal, finalDisplayedTotal)
 	}
 	if !withinLineTolerance(finalDisplayedTotal, finalJenkinsLines, 2) {
 		return fmt.Errorf("final log total %d does not match Jenkins consoleText line count %d (±2)", finalDisplayedTotal, finalJenkinsLines)
 	}
-	if err := sess.SendKeys(waitCtx, "G"); err != nil {
-		return fmt.Errorf("jumping to final tail with G: %w", err)
+	finalLine, err := waitLogLinePredicate(waitCtx, sess, func(n int) bool { return n == finalDisplayedTotal })
+	if err != nil {
+		return fmt.Errorf("expected LIVE follow to track cursor to final line %d without pressing G: %w", finalDisplayedTotal, err)
 	}
-	if err := mustWait(waitCtx, sess, "verifying final Jenkins completion marker on screen",
+	if err := mustWait(waitCtx, sess, "verifying final Jenkins completion marker on screen without G",
 		logPane,
 		driver.Present(finalMarker),
 	); err != nil {
 		return err
 	}
-	if err := sess.Note(fmt.Sprintf("live-follow verified: initial=%d pausedLine=%d final=%d (jenkins=%d) marker=%q",
-		initialTotal, pausedLine, finalDisplayedTotal, finalJenkinsLines, finalMarker)); err != nil {
+	if err := sess.Note(fmt.Sprintf("live-follow verified: initial=%d paused=%d/%d->%d/%d resumed=%d/%d final=%d/%d (jenkins=%d) marker=%q",
+		initialTotal, pausedLine, pausedTotal, pausedLineAfterGrowth, grewWhilePausedTotal,
+		resumedLine, resumedTotal, finalLine, finalDisplayedTotal, finalJenkinsLines, finalMarker)); err != nil {
 		return err
 	}
 	return snap(waitCtx, sess, "log-live-03-drained")
