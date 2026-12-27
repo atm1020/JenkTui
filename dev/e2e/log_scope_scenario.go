@@ -411,14 +411,31 @@ func verifyFullLogScopeCycling(ctx context.Context, sess DriverSession, buildNum
 	if err != nil {
 		return fmt.Errorf("reading full-scope loaded total: %w", err)
 	}
+	stageHeader := fmt.Sprintf("[Pipeline] { (%s)", stages[0].Name)
+	const (
+		startPipelineMarker = "[Pipeline] Start of Pipeline"
+		preStageHeader      = "── Pre-stage"
+		stepEchoMarker      = "[Pipeline] echo"
+		stepShellMarker     = "[Pipeline] sh"
+	)
+	for _, marker := range []string{stageHeader, startPipelineMarker, stepEchoMarker, stepShellMarker} {
+		if !strings.Contains(consoleText, marker) {
+			return fmt.Errorf("Jenkins consoleText missing expected marker %q", marker)
+		}
+	}
 
 	// Cycle: full -> stage
 	if err := sess.SendKeys(ctx, "s"); err != nil {
 		return fmt.Errorf("cycling log scope full->stage: %w", err)
 	}
-	if err := mustWait(ctx, sess, "waiting for stage scope border note and settled load",
+	if err := mustWait(ctx, sess, "waiting for stage scope border note, content, and settled load",
 		logPane,
 		driver.BorderNoteRegex(logScopeStageNoteRe),
+		driver.Present(stageHeader),
+		driver.Present(stepEchoMarker),
+		driver.Present(stepShellMarker),
+		driver.Absent(startPipelineMarker),
+		driver.Absent(preStageHeader),
 		driver.AbsentRegex(fullNoteRe),
 		driver.AbsentRegex(navLogPendingRe),
 	); err != nil {
@@ -439,10 +456,14 @@ func verifyFullLogScopeCycling(ctx context.Context, sess DriverSession, buildNum
 	if err := sess.SendKeys(ctx, "s"); err != nil {
 		return fmt.Errorf("cycling log scope stage->step: %w", err)
 	}
-	if err := mustWait(ctx, sess, "waiting for step scope border note and settled load",
+	if err := mustWait(ctx, sess, "waiting for step scope border note, narrowed content, and settled load",
 		logPane,
 		driver.BorderNoteRegex(logScopeStepNoteRe),
 		driver.Present("Loaded:"),
+		driver.Present(stepEchoMarker),
+		driver.Absent(stageHeader),
+		driver.Absent(stepShellMarker),
+		driver.Absent(preStageHeader),
 		driver.AbsentRegex(navLogPendingRe),
 	); err != nil {
 		return err
@@ -451,8 +472,8 @@ func verifyFullLogScopeCycling(ctx context.Context, sess DriverSession, buildNum
 	if err != nil {
 		return fmt.Errorf("reading step-scope loaded total: %w", err)
 	}
-	if stepTotal > stageTotal || stepTotal >= fullTotal {
-		return fmt.Errorf("step scope did not narrow/stay within stage output: step=%d stage=%d full=%d", stepTotal, stageTotal, fullTotal)
+	if stepTotal >= stageTotal || stepTotal >= fullTotal {
+		return fmt.Errorf("step scope did not strictly narrow stage output: step=%d stage=%d full=%d", stepTotal, stageTotal, fullTotal)
 	}
 	if err := snap(ctx, sess, "log-scope-06-scope-step"); err != nil {
 		return err
@@ -462,10 +483,15 @@ func verifyFullLogScopeCycling(ctx context.Context, sess DriverSession, buildNum
 	if err := sess.SendKeys(ctx, "s"); err != nil {
 		return fmt.Errorf("cycling log scope step->outside: %w", err)
 	}
-	if err := mustWait(ctx, sess, "waiting for outside scope border note and settled load",
+	if err := mustWait(ctx, sess, "waiting for outside scope border note, pre-stage content, and settled load",
 		logPane,
 		driver.BorderNoteRegex(logScopeOutsideNoteRe),
 		driver.Present("Loaded:"),
+		driver.Present(preStageHeader),
+		driver.Present(startPipelineMarker),
+		driver.Absent(stageHeader),
+		driver.Absent(stepEchoMarker),
+		driver.Absent(stepShellMarker),
 		driver.AbsentRegex(navLogPendingRe),
 	); err != nil {
 		return err
@@ -474,8 +500,8 @@ func verifyFullLogScopeCycling(ctx context.Context, sess DriverSession, buildNum
 	if err != nil {
 		return fmt.Errorf("reading outside-scope loaded total: %w", err)
 	}
-	if outsideTotal >= fullTotal {
-		return fmt.Errorf("outside scope did not narrow full log output: outside=%d full=%d", outsideTotal, fullTotal)
+	if outsideTotal >= fullTotal || outsideTotal == stageTotal || outsideTotal == stepTotal {
+		return fmt.Errorf("outside scope total did not change distinctly from full/stage/step: outside=%d stage=%d step=%d full=%d", outsideTotal, stageTotal, stepTotal, fullTotal)
 	}
 	if err := snap(ctx, sess, "log-scope-07-scope-outside"); err != nil {
 		return err
