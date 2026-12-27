@@ -24,13 +24,23 @@ Preconditions:
 - Private Docker Jenkins is running on `$JT_JENKINS_URL` with `QA` jobs seeded (`QA/smoke-tests` and `QA/integration-suite`).
 - `J=dist/bin/jt`, `RUN` is a fresh slug (e.g. `cli-proof`), and `EVID="dist/verify/$RUN"`.
 - Doctor checks in [SKILL.md](../SKILL.md#doctor) pass.
-- Record the tested commit: `mkdir -p "$EVID" && git rev-parse HEAD > "$EVID/commit.txt"`.
+- Record the tested commit: `git rev-parse HEAD > "$EVID/commit.txt"` (using the exclusive `$EVID` reserved in [SKILL.md](../SKILL.md#launch)).
 
 - **Usage error.** Omit `<job>`. Run `$J cli "$RUN" trigger >"$EVID/usage-error.json" 2>"$EVID/usage-error.stderr"; echo $? >"$EVID/usage-error.exit"`. Exit is `2`, stderr is empty, and JSON matches `.ok == false and .status == "usage_error" and .error.code == "usage_error"`.
 - **Missing job.** Trigger a nonexistent job. Run `$J cli "$RUN" trigger QA/does-not-exist >"$EVID/missing-job.json" 2>"$EVID/missing-job.stderr"; echo $? >"$EVID/missing-job.exit"`. Exit is `1`, stderr is empty, and JSON matches `.ok == false and .status == "error" and .error.code == "job_lookup_failed"`.
 - **Plain trigger.** Record baseline `BASE_PLAIN=$($J jenkins "$RUN" '/job/QA/job/smoke-tests/api/json?tree=nextBuildNumber' | jq -r '.nextBuildNumber')`, then run `$J cli "$RUN" trigger QA/smoke-tests >"$EVID/trigger-plain.json" 2>"$EVID/trigger-plain.stderr"; echo $? >"$EVID/trigger-plain.exit"`. Exit is `0`, JSON has `ok: true`, `status: "triggered"`, `server_id: "local"`, `actor: "agent"`, `queue_id > 0`, and non-empty `intent_id` and `job_url`.
 - **Parameterized trigger.** Record baseline `BASE_PARAMS=$($J jenkins "$RUN" '/job/QA/job/integration-suite/api/json?tree=nextBuildNumber' | jq -r '.nextBuildNumber')`, then run `$J cli "$RUN" trigger --param BROWSER=firefox --param HEADLESS=true QA/integration-suite >"$EVID/trigger-params.json" 2>"$EVID/trigger-params.stderr"; echo $? >"$EVID/trigger-params.exit"`. Exit is `0` with the same success fields.
-- **Verify `runs.db`.** Run `$J db "$RUN" "SELECT intent_id, server_id, queue_id, state, actor, baseline_build FROM trigger_intents ORDER BY created_at" >"$EVID/db-trigger-intents.txt"` and `$J db "$RUN" "SELECT count(*) AS count FROM completion_outbox" >"$EVID/db-completion-outbox.txt"`. Both `intent_id`s appear with `server_id=local`, `state=accepted`, `actor=agent`, and matching `queue_id`; `completion_outbox` count is `0`.
+- **Verify `runs.db`.** Run `$J db "$RUN" "SELECT intent_id, server_id, queue_id, state, actor, baseline_build FROM trigger_intents ORDER BY created_at" >"$EVID/db-trigger-intents.txt"` and `$J db "$RUN" "SELECT count(*) AS count FROM completion_outbox" >"$EVID/db-completion-outbox.txt"`. Assert the exact persisted row `(intent_id, server_id, queue_id, state="accepted", actor="agent")` for each receipt and strict zero outbox count (missing/empty/non-zero result fails):
+  ```bash
+  for f in "$EVID/trigger-plain.json" "$EVID/trigger-params.json"; do
+    ID=$(jq -r '.intent_id' "$f"); SRV=$(jq -r '.server_id' "$f"); Q=$(jq -r '.queue_id' "$f"); AC=$(jq -r '.actor' "$f")
+    awk -v id="$ID" -v srv="$SRV" -v q="$Q" -v ac="$AC" \
+      'NR>=3 && NF>=5 && $1==id && $2==srv && $3==q && $4=="accepted" && $5==ac {n++} END{exit (n==1?0:1)}' \
+      "$EVID/db-trigger-intents.txt"
+  done
+  awk 'BEGIN{s=0;b=0;v=""} NR==3 && NF==1 && $1~/^[0-9]+$/ {s++;v=$1} NR==3 && !(NF==1 && $1~/^[0-9]+$/){b=1} NR>3 && NF>0 {b=1} END{exit (s==1 && !b && v=="0"?0:1)}' \
+    "$EVID/db-completion-outbox.txt"
+  ```
 - **Verify Jenkins builds.** Poll `$J jenkins "$RUN" '/job/QA/job/smoke-tests/api/json?tree=builds[number,queueId,result,building]' >"$EVID/jenkins-plain.json"` until `.builds | any(.queueId == Q_PLAIN and .number >= BASE_PLAIN)`. Poll `$J jenkins "$RUN" '/job/QA/job/integration-suite/api/json?tree=builds[number,queueId,result,building,actions[parameters[name,value]]]' >"$EVID/jenkins-params.json"` until the matching build appears and verify `BROWSER == "firefox"` and `HEADLESS == "true"`.
 - **Clean up and verify retention.** Run `$J down "$RUN"` and `docker rm -f "$CONTAINER"`. Confirm `$EVID` still contains `commit.txt`, `transcript.log`, `runs.db`, `trigger-plain.json`, `trigger-params.json`, `db-trigger-intents.txt`, `db-completion-outbox.txt`, `jenkins-plain.json`, `jenkins-params.json`, and no `server.json`.
 

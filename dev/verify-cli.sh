@@ -10,26 +10,65 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$REPO_ROOT"
 
-for cmd in docker go jq curl; do
+for cmd in docker go jq curl python3; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
     echo "verify-cli: missing required command: $cmd" >&2
     exit 2
   fi
 done
 
-RUN_ID="${RUN_ID:-cli-e2e-$(date -u +%Y%m%d-%H%M%S)}"
+RUN_ID="${RUN_ID:-cli-e2e-$(date -u +%Y%m%d-%H%M%S)-$$}"
+if [[ ! "$RUN_ID" =~ ^[A-Za-z0-9_-]+$ ]]; then
+  echo "verify-cli: invalid RUN_ID '$RUN_ID' (expected [A-Za-z0-9_-]+)" >&2
+  exit 2
+fi
+
 JENKINS_IMAGE="${JENKINS_IMAGE:-docker-jenkins-lts:latest}"
 JENKINS_USER="${JT_JENKINS_USER:-admin}"
 JENKINS_TOKEN="${JT_JENKINS_TOKEN:-admin}"
 JT_STATE_ROOT="${JT_STATE_ROOT:-${TMPDIR:-/tmp}/jenktui-verify}"
 JT_EVIDENCE_ROOT="${JT_EVIDENCE_ROOT:-${REPO_ROOT}/dist/verify}"
+STATE_DIR="${JT_STATE_ROOT}/${RUN_ID}"
 EVID_DIR="${JT_EVIDENCE_ROOT}/${RUN_ID}"
 JT_BIN="${REPO_ROOT}/dist/bin/jt"
 CONTAINER_NAME="jenktui-cli-verify-${RUN_ID}"
 READY_TIMEOUT="${READY_TIMEOUT:-120}"
 BUILD_TIMEOUT="${BUILD_TIMEOUT:-60}"
+
+OWNED_STATE=0
+OWNED_EVID=0
+JT_USED=0
 CREATED_CONTAINER=0
 CLEANED_UP=0
+
+cleanup() {
+  if [ "$CLEANED_UP" -eq 1 ]; then
+    return
+  fi
+  CLEANED_UP=1
+  if [ "$OWNED_STATE" -eq 1 ]; then
+    if [ "$JT_USED" -eq 1 ] && [ -x "$JT_BIN" ]; then
+      "$JT_BIN" down "$RUN_ID" || true
+    else
+      rmdir "$STATE_DIR" 2>/dev/null || true
+    fi
+  fi
+  if [ "$CREATED_CONTAINER" -eq 1 ]; then
+    docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
+  fi
+}
+trap cleanup EXIT
+
+if ! docker image inspect "$JENKINS_IMAGE" >/dev/null 2>&1; then
+  echo "verify-cli: Docker image '$JENKINS_IMAGE' not found." >&2
+  echo "Build it first: docker build -t $JENKINS_IMAGE dev/docker" >&2
+  exit 1
+fi
+
+if docker container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
+  echo "verify-cli: container '$CONTAINER_NAME' already exists; refusing to reuse or remove it." >&2
+  exit 1
+fi
 
 pick_free_port() {
   python3 - <<'PY'
@@ -49,27 +88,23 @@ export JT_JENKINS_TOKEN="$JENKINS_TOKEN"
 export JT_STATE_ROOT
 export JT_EVIDENCE_ROOT
 
-cleanup() {
-  if [ "$CLEANED_UP" -eq 1 ]; then
-    return
-  fi
-  CLEANED_UP=1
-  if [ -x "$JT_BIN" ]; then
-    "$JT_BIN" down "$RUN_ID" || true
-  fi
-  if [ "$CREATED_CONTAINER" -eq 1 ]; then
-    docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
-  fi
-}
-trap cleanup EXIT
-
-if ! docker image inspect "$JENKINS_IMAGE" >/dev/null 2>&1; then
-  echo "verify-cli: Docker image '$JENKINS_IMAGE' not found." >&2
-  echo "Build it first: docker build -t $JENKINS_IMAGE dev/docker" >&2
+# Atomically reserve exclusive per-run state and evidence directories so
+# collisions fail loudly without deleting preexisting state or overwriting evidence.
+mkdir -p "$JT_STATE_ROOT"
+if ! mkdir -m 0700 "$STATE_DIR" 2>/dev/null; then
+  echo "verify-cli: state directory already exists: $STATE_DIR (refusing to touch preexisting jt state)" >&2
   exit 1
 fi
+OWNED_STATE=1
 
-mkdir -p "$EVID_DIR" "${REPO_ROOT}/dist/bin"
+mkdir -p "$JT_EVIDENCE_ROOT"
+if ! mkdir "$EVID_DIR" 2>/dev/null; then
+  echo "verify-cli: evidence directory already exists: $EVID_DIR (refusing to overwrite existing evidence)" >&2
+  exit 1
+fi
+OWNED_EVID=1
+
+mkdir -p "${REPO_ROOT}/dist/bin"
 {
   git rev-parse HEAD
   git describe --always --dirty
@@ -115,6 +150,7 @@ run_cli_capture() {
   local stderr_file="${EVID_DIR}/${label}.stderr"
   local exit_file="${EVID_DIR}/${label}.exit"
   local actual_exit=0
+  JT_USED=1
   "$JT_BIN" cli "$RUN_ID" "$@" >"$stdout_file" 2>"$stderr_file" || actual_exit=$?
   echo "$actual_exit" >"$exit_file"
   if [ "$actual_exit" -ne "$expected_exit" ]; then
@@ -142,6 +178,39 @@ assert_jq() {
   fi
 }
 
+assert_intent_row() {
+  local label="$1"
+  local file="$2"
+  local intent_id="$3"
+  local server_id="$4"
+  local queue_id="$5"
+  local state="$6"
+  local actor="$7"
+  if ! awk -v id="$intent_id" -v srv="$server_id" -v q="$queue_id" -v st="$state" -v ac="$actor" '
+    NR >= 3 && NF >= 5 && $1 == id && $2 == srv && $3 == q && $4 == st && $5 == ac { found++ }
+    END { exit (found == 1 ? 0 : 1) }
+  ' "$file"; then
+    echo "verify-cli: FAIL [$label] missing exact trigger_intents row ($intent_id, $server_id, $queue_id, $state, $actor):" >&2
+    cat "$file" >&2
+    exit 1
+  fi
+}
+
+assert_outbox_zero() {
+  local file="$1"
+  if ! awk '
+    BEGIN { seen = 0; bad = 0; val = "" }
+    NR == 3 && NF == 1 && $1 ~ /^[0-9]+$/ { seen++; val = $1 }
+    NR == 3 && !(NF == 1 && $1 ~ /^[0-9]+$/) { bad = 1 }
+    NR > 3 && NF > 0 { bad = 1 }
+    END { exit (seen == 1 && !bad && val == "0" ? 0 : 1) }
+  ' "$file"; then
+    echo "verify-cli: FAIL completion_outbox is not strictly zero:" >&2
+    cat "$file" >&2
+    exit 1
+  fi
+}
+
 echo "verify-cli: running CLI scenarios (RUN_ID=$RUN_ID)"
 
 run_cli_capture "version" 0 version
@@ -164,9 +233,13 @@ assert_jq "trigger-params" "${EVID_DIR}/trigger-params.json" \
   '.ok == true and .status == "triggered" and .server_id == "local" and .actor == "agent" and (.queue_id > 0) and (.intent_id | length > 0) and (.job_url | length > 0)'
 
 plain_intent="$(jq -r '.intent_id' "${EVID_DIR}/trigger-plain.json")"
+plain_server="$(jq -r '.server_id' "${EVID_DIR}/trigger-plain.json")"
 plain_queue="$(jq -r '.queue_id' "${EVID_DIR}/trigger-plain.json")"
+plain_actor="$(jq -r '.actor' "${EVID_DIR}/trigger-plain.json")"
 params_intent="$(jq -r '.intent_id' "${EVID_DIR}/trigger-params.json")"
+params_server="$(jq -r '.server_id' "${EVID_DIR}/trigger-params.json")"
 params_queue="$(jq -r '.queue_id' "${EVID_DIR}/trigger-params.json")"
+params_actor="$(jq -r '.actor' "${EVID_DIR}/trigger-params.json")"
 
 echo "verify-cli: verifying saved trigger_intents and empty completion_outbox in runs.db"
 "$JT_BIN" db "$RUN_ID" \
@@ -176,16 +249,10 @@ echo "verify-cli: verifying saved trigger_intents and empty completion_outbox in
   "SELECT count(*) AS count FROM completion_outbox" \
   >"${EVID_DIR}/db-completion-outbox.txt"
 
-grep -q "$plain_intent" "${EVID_DIR}/db-trigger-intents.txt"
-grep -q "$params_intent" "${EVID_DIR}/db-trigger-intents.txt"
-grep -q "agent" "${EVID_DIR}/db-trigger-intents.txt"
-grep -q "accepted" "${EVID_DIR}/db-trigger-intents.txt"
-if ! awk 'NR==3 {exit ($1 == 0 ? 0 : 1)}' "${EVID_DIR}/db-completion-outbox.txt"; then
-  echo "verify-cli: FAIL completion_outbox is not empty:" >&2
-  cat "${EVID_DIR}/db-completion-outbox.txt" >&2
-  exit 1
-fi
-echo "verify-cli: ok   [runs.db] both intents saved as accepted/agent; completion_outbox=0"
+assert_intent_row "trigger-plain" "${EVID_DIR}/db-trigger-intents.txt" "$plain_intent" "$plain_server" "$plain_queue" "accepted" "$plain_actor"
+assert_intent_row "trigger-params" "${EVID_DIR}/db-trigger-intents.txt" "$params_intent" "$params_server" "$params_queue" "accepted" "$params_actor"
+assert_outbox_zero "${EVID_DIR}/db-completion-outbox.txt"
+echo "verify-cli: ok   [runs.db] exact rows matched for both intents (accepted/agent); completion_outbox=0"
 
 wait_for_jenkins_build() {
   local label="$1"

@@ -23,13 +23,22 @@ For the full automated pass (private Jenkins lifecycle, seeding, assertions, evi
 
 ## Launch
 
-Prerequisites: `docker`, `go`, `jq`, `curl`, and the local image `docker-jenkins-lts:latest` (build if missing: `docker build -t docker-jenkins-lts:latest dev/docker`).
+Prerequisites: `docker`, `go`, `jq`, `curl`, `python3`, and the local image `docker-jenkins-lts:latest` (build if missing: `docker build -t docker-jenkins-lts:latest dev/docker`).
 
-Start a **private, disposable** Jenkins container on a free loopback port with no shared volumes. Never reuse a shared or developer container (`jenkins-lts`, `jenkins-tls`, etc.):
+Start a **private, disposable** Jenkins container on a free loopback port with no shared volumes. Reserve exclusive per-run state/evidence directories and fail on any collision so preexisting `jt` state or evidence is never deleted or overwritten. Never reuse a shared or developer container (`jenkins-lts`, `jenkins-tls`, etc.):
 
 ```bash
-RUN=cli-proof
+RUN="cli-proof-$(date -u +%Y%m%d-%H%M%S)-$$"
+STATE_ROOT="${JT_STATE_ROOT:-${TMPDIR:-/tmp}/jenktui-verify}"
+EVID_ROOT="${JT_EVIDENCE_ROOT:-$PWD/dist/verify}"
+EVID="$EVID_ROOT/$RUN"
 CONTAINER="jenktui-cli-verify-$RUN"
+
+mkdir -p "$STATE_ROOT" "$EVID_ROOT"
+mkdir -m 0700 "$STATE_ROOT/$RUN"   # fails if state for RUN already exists
+mkdir "$EVID"                      # fails if evidence for RUN already exists
+docker container inspect "$CONTAINER" >/dev/null 2>&1 && { echo "container $CONTAINER already exists" >&2; exit 1; }
+
 PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 export JT_JENKINS_URL="http://127.0.0.1:$PORT"
 export JT_JENKINS_USER=admin
@@ -100,7 +109,7 @@ Proof standards:
 
 ## Cleanup
 
-Tear down after every run, including failed attempts:
+Tear down only the run state and container created by this session, including after failed attempts:
 
 ```bash
 $J down "$RUN"
