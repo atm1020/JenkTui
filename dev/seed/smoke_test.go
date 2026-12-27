@@ -35,8 +35,8 @@ func TestSelectSmokeFixturesExactSelection(t *testing.T) {
 		t.Fatalf("smoke folders = %v, want %v", gotFolders, wantFolders)
 	}
 
-	if len(sel.jobs) != 4 {
-		t.Fatalf("smoke jobs count = %d, want 4", len(sel.jobs))
+	if len(sel.jobs) != 6 {
+		t.Fatalf("smoke jobs count = %d, want 6", len(sel.jobs))
 	}
 
 	mobile := sel.jobs[0]
@@ -55,17 +55,33 @@ func TestSelectSmokeFixturesExactSelection(t *testing.T) {
 		t.Fatalf("smoke-tests smoke builds = %d, want 0", len(smoke.def.builds))
 	}
 
-	logHeavy := sel.jobs[2]
+	webapp := sel.jobs[2]
+	if got := jobPath(webapp.def); got != smokeWebappBuildPath {
+		t.Fatalf("third smoke job = %q, want %s", got, smokeWebappBuildPath)
+	}
+	if len(webapp.def.builds) != 2 {
+		t.Fatalf("webapp-build smoke builds = %d, want 2", len(webapp.def.builds))
+	}
+
+	health := sel.jobs[3]
+	if got := jobPath(health.def); got != smokeQuickHealthCheckPath {
+		t.Fatalf("fourth smoke job = %q, want %s", got, smokeQuickHealthCheckPath)
+	}
+	if len(health.def.builds) != 0 {
+		t.Fatalf("quick-health-check smoke builds = %d, want 0", len(health.def.builds))
+	}
+
+	logHeavy := sel.jobs[4]
 	if got := jobPath(logHeavy.def); got != smokeLogHeavyPath {
-		t.Fatalf("third smoke job = %q, want %s", got, smokeLogHeavyPath)
+		t.Fatalf("fifth smoke job = %q, want %s", got, smokeLogHeavyPath)
 	}
 	if len(logHeavy.def.builds) != 1 {
 		t.Fatalf("log-heavy-job smoke builds = %d, want 1", len(logHeavy.def.builds))
 	}
 
-	tsFormats := sel.jobs[3]
+	tsFormats := sel.jobs[5]
 	if got := jobPath(tsFormats.def); got != smokeTimestampFormatsLogPath {
-		t.Fatalf("fourth smoke job = %q, want %s", got, smokeTimestampFormatsLogPath)
+		t.Fatalf("sixth smoke job = %q, want %s", got, smokeTimestampFormatsLogPath)
 	}
 	if len(tsFormats.def.builds) != 1 {
 		t.Fatalf("timestamp-formats-log smoke builds = %d, want 1", len(tsFormats.def.builds))
@@ -92,6 +108,16 @@ func TestSelectSmokeFixturesReusesCatalogDefinitions(t *testing.T) {
 		}
 		if selected.def.config != orig.config {
 			t.Fatalf("job %q config diverged from catalog definition", path)
+		}
+
+		if path == smokeQuickHealthCheckPath {
+			var project struct {
+				XMLName xml.Name `xml:"project"`
+			}
+			if err := xml.Unmarshal([]byte(selected.def.config), &project); err != nil {
+				t.Fatalf("job %q freestyle config is invalid XML: %v", path, err)
+			}
+			continue
 		}
 
 		var flow struct {
@@ -142,8 +168,8 @@ func TestSelectSmokeFixturesIgnoresUnrelatedMobileApp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("selectSmokeFixtures failed with unrelated mobile-app jobs: %v", err)
 	}
-	if len(sel.jobs) != 4 {
-		t.Fatalf("selected %d jobs, want 4", len(sel.jobs))
+	if len(sel.jobs) != 6 {
+		t.Fatalf("selected %d jobs, want 6", len(sel.jobs))
 	}
 	if got := jobPath(sel.jobs[0].def); got != smokeMobileAppPath {
 		t.Fatalf("selected %q, want %s", got, smokeMobileAppPath)
@@ -491,7 +517,7 @@ func (f *fakeSmokeJenkins) handler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.triggers[jobPath]++
-		if f.triggerLeavesInQueueFalse {
+		if f.triggerLeavesInQueueFalse && jobPath == smokeMobileAppCanonicalURL {
 			f.postTriggerPending = true
 			j.inQueue = false
 		} else {
@@ -590,6 +616,7 @@ func (f *fakeSmokeJenkins) handler(w http.ResponseWriter, r *http.Request) {
 			}
 			resp := map[string]any{
 				"name":      p[strings.LastIndex(p, "/")+1:],
+				"url":       "http://" + r.Host + p,
 				"buildable": j.buildable,
 				"inQueue":   j.inQueue,
 				"allBuilds": allBuilds,
@@ -633,6 +660,8 @@ func defaultSmokeStages(path string) []gojenkins.PipelineNode {
 			"Syslog, CLF & Structured JSON",
 			"Double-Timestamped (Timestamper + Tool)",
 		}
+	case "/job/DevTeam/job/Frontend/job/webapp-build":
+		return defaultWebappBuildStages()
 	default:
 		return defaultMobileAppStages()
 	}
@@ -653,14 +682,36 @@ func defaultSmokeLog(path string) string {
 		return "[INFO] Processing batch 0: Initializing data pipeline workers...\n"
 	case "/job/DevTeam/job/Backend/job/timestamp-formats-log":
 		return "2026-12-05T09:13:47Z INFO  [ci-runner] Starting build job #412\nTomcat started on port 8080\n"
+	case "/job/DevTeam/job/Frontend/job/webapp-build":
+		return defaultWebappBuildLog
 	default:
 		return ""
 	}
 }
 
+func defaultWebappBuildStages() []gojenkins.PipelineNode {
+	names := []string{"Install", "Parallel Tests", "Unit", "Integration", "Lint", "Bundle"}
+	out := make([]gojenkins.PipelineNode, len(names))
+	for i, name := range names {
+		out[i] = gojenkins.PipelineNode{
+			ID:     strconv.Itoa(i + 1),
+			Name:   name,
+			Status: "SUCCESS",
+		}
+	}
+	return out
+}
+
+const defaultWebappBuildLog = "Installing dependencies...\nRunning unit tests...\nRunning integration tests...\nNo linting errors found.\nBundle size: 1.2MB\nFinished: SUCCESS\n"
+
 func (f *fakeSmokeJenkins) advanceMobileAppLocked(path string, j *fakeJob) {
 	if path != smokeMobileAppCanonicalURL {
-		if (path == "/job/DevTeam/job/Backend/job/log-heavy-job" || path == "/job/DevTeam/job/Backend/job/timestamp-formats-log") &&
+		if f.stayQueued {
+			return
+		}
+		if (path == "/job/DevTeam/job/Frontend/job/webapp-build" ||
+			path == "/job/DevTeam/job/Backend/job/log-heavy-job" ||
+			path == "/job/DevTeam/job/Backend/job/timestamp-formats-log") &&
 			(j.inQueue || (f.triggers[path] > 0 && len(j.builds) == 0)) {
 			j.inQueue = false
 			j.builds = append(j.builds, &fakeBuild{
@@ -815,11 +866,25 @@ func TestPrepareSmokeFixturesColdAndIdempotentRepeat(t *testing.T) {
 	wantJobs := []string{
 		smokeMobileAppCanonicalURL,
 		"/job/QA/job/smoke-tests",
+		"/job/DevTeam/job/Frontend/job/webapp-build",
+		"/job/quick-health-check",
 		"/job/DevTeam/job/Backend/job/log-heavy-job",
 		"/job/DevTeam/job/Backend/job/timestamp-formats-log",
 	}
 	if !slices.Equal(fake.createdJobs, wantJobs) {
 		t.Fatalf("created jobs = %v, want %v", fake.createdJobs, wantJobs)
+	}
+	if prov1.WebappBuild == nil || !prov1.WebappBuild.TriggeredByRun || prov1.WebappBuild.BuildNumber != 2 || prov1.WebappBuild.Result != "SUCCESS" {
+		t.Fatalf("unexpected cold webapp-build provenance: %+v", prov1.WebappBuild)
+	}
+	if fake.triggers["/job/DevTeam/job/Frontend/job/webapp-build"] != 2 {
+		t.Fatalf("cold webapp-build triggers = %d, want 2", fake.triggers["/job/DevTeam/job/Frontend/job/webapp-build"])
+	}
+	if prov1.QuickHealthCheck == nil || !prov1.QuickHealthCheck.Buildable || prov1.QuickHealthCheck.BuildCount != 0 {
+		t.Fatalf("unexpected cold quick-health-check provenance: %+v", prov1.QuickHealthCheck)
+	}
+	if fake.triggers["/job/quick-health-check"] != 0 {
+		t.Fatalf("cold quick-health-check triggers = %d, want 0", fake.triggers["/job/quick-health-check"])
 	}
 
 	// Repeat preparation must NOT enqueue another build.
@@ -1226,6 +1291,28 @@ func seedReadySmokeState(fake *fakeSmokeJenkins) {
 		}},
 	}
 	fake.jobs["/job/QA/job/smoke-tests"] = &fakeJob{buildable: true}
+	fake.jobs["/job/DevTeam/job/Frontend/job/webapp-build"] = &fakeJob{
+		buildable: true,
+		builds: []*fakeBuild{
+			{
+				number:      1,
+				building:    false,
+				result:      "SUCCESS",
+				wfapiStatus: "SUCCESS",
+				stages:      defaultWebappBuildStages(),
+				consoleText: defaultWebappBuildLog,
+			},
+			{
+				number:      2,
+				building:    false,
+				result:      "SUCCESS",
+				wfapiStatus: "SUCCESS",
+				stages:      defaultWebappBuildStages(),
+				consoleText: defaultWebappBuildLog,
+			},
+		},
+	}
+	fake.jobs["/job/quick-health-check"] = &fakeJob{buildable: true}
 	for _, p := range []string{"/job/DevTeam/job/Backend/job/log-heavy-job", "/job/DevTeam/job/Backend/job/timestamp-formats-log"} {
 		fake.jobs[p] = &fakeJob{
 			buildable: true,

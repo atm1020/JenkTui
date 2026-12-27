@@ -79,7 +79,7 @@ func runLogScopeFocusControls(ctx context.Context, sc *ScenarioContext) error {
 	if err := verifyLogInlineFocusAndSearchBridge(ctx, sess, stages); err != nil {
 		return err
 	}
-	return verifyLogScopeCycling(ctx, sess, buildInfo.Number, stages, consoleText)
+	return verifyFullLogScopeCycling(ctx, sess, buildInfo.Number, stages, consoleText)
 }
 
 func verifyLogOpenFromJob(ctx context.Context, sess DriverSession, buildNum int) error {
@@ -252,7 +252,7 @@ func verifyLogInlineFocusAndSearchBridge(ctx context.Context, sess DriverSession
 	)
 }
 
-func verifyLogScopeCycling(ctx context.Context, sess DriverSession, buildNum int, stages []fixtureStage, consoleText string) error {
+func verifyFullLogScopeCycling(ctx context.Context, sess DriverSession, buildNum int, stages []fixtureStage, consoleText string) error {
 	logPane := driver.PaneRegionRegex(navLogRe)
 	fullNoteRe := regexp.MustCompile(fmt.Sprintf(`^Full Console \(#%d\)(?:$| · )`, buildNum))
 

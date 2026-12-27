@@ -28,6 +28,8 @@ const (
 	smokeMobileAppPath           = "DevTeam/Frontend/mobile-app"
 	smokeMobileAppCanonicalURL   = "/job/DevTeam/job/Frontend/job/mobile-app"
 	smokeTestsPath               = "QA/smoke-tests"
+	smokeWebappBuildPath         = "DevTeam/Frontend/webapp-build"
+	smokeQuickHealthCheckPath    = "quick-health-check"
 	smokeLogHeavyPath            = "DevTeam/Backend/log-heavy-job"
 	smokeTimestampFormatsLogPath = "DevTeam/Backend/timestamp-formats-log"
 	startupDemoMobileAppURLPath  = "/job/frontend/job/mobile-app"
@@ -90,14 +92,16 @@ func (e *preconditionError) Unwrap() error {
 
 // smokeProvenance captures resolved Jenkins runtime and verified fixture details.
 type smokeProvenance struct {
-	PreparedAt      string               `json:"prepared_at"`
-	JenkinsURL      string               `json:"jenkins_url"`
-	JenkinsVersion  string               `json:"jenkins_version"`
-	Plugins         []smokePluginInfo    `json:"plugins"`
-	FixtureRevision smokeFixtureRevision `json:"fixture_revision"`
-	Folders         []string             `json:"folders"`
-	MobileApp       smokeMobileAppState  `json:"mobile_app"`
-	SmokeTests      smokeTestsJobState   `json:"smoke_tests"`
+	PreparedAt       string               `json:"prepared_at"`
+	JenkinsURL       string               `json:"jenkins_url"`
+	JenkinsVersion   string               `json:"jenkins_version"`
+	Plugins          []smokePluginInfo    `json:"plugins"`
+	FixtureRevision  smokeFixtureRevision `json:"fixture_revision"`
+	Folders          []string             `json:"folders"`
+	MobileApp        smokeMobileAppState  `json:"mobile_app"`
+	SmokeTests       smokeTestsJobState   `json:"smoke_tests"`
+	WebappBuild      *smokeMobileAppState `json:"webapp_build,omitempty"`
+	QuickHealthCheck *smokeTestsJobState  `json:"quick_health_check,omitempty"`
 }
 
 type smokePluginInfo struct {
@@ -151,6 +155,29 @@ func smokeFixtureSpecs() []smokeJobSpec {
 		},
 		{
 			path:           smokeTestsPath,
+			requiredBuilds: 0,
+		},
+		{
+			path:           smokeWebappBuildPath,
+			requiredBuilds: 2,
+			expectedStages: []string{
+				"Install",
+				"Parallel Tests",
+				"Unit",
+				"Integration",
+				"Lint",
+				"Bundle",
+			},
+			expectedLogs: []string{
+				"Installing dependencies...",
+				"Running unit tests...",
+				"Running integration tests...",
+				"No linting errors found.",
+				"Bundle size: 1.2MB",
+			},
+		},
+		{
+			path:           smokeQuickHealthCheckPath,
 			requiredBuilds: 0,
 		},
 		{
@@ -335,6 +362,7 @@ func prepareSmokeFixtures(ctx context.Context, httpClient *http.Client, opts smo
 
 	triggeredByPath := make(map[string]bool)
 	preTriggerByPath := make(map[string]int64)
+	triggeredWebappBuild := false
 	if !opts.verifyOnly {
 		if err := seedFolderList(ctx, jenkins, sel.folders); err != nil {
 			return smokeProvenance{}, &preconditionError{
@@ -352,6 +380,17 @@ func prepareSmokeFixtures(ctx context.Context, httpClient *http.Client, opts smo
 				continue
 			}
 
+			if selected.spec.requiredBuilds > 1 {
+				triggered, err := ensureAdditionalSmokeBuilds(ctx, httpClient, job, selected.spec, opts)
+				if err != nil {
+					return smokeProvenance{}, err
+				}
+				if selected.spec.path == smokeWebappBuildPath && triggered {
+					triggeredWebappBuild = true
+				}
+				continue
+			}
+
 			triggered, priorBuild, err := ensureRequiredSmokeBuild(ctx, httpClient, job, selected.spec, opts)
 			if err != nil {
 				return smokeProvenance{}, err
@@ -361,7 +400,7 @@ func prepareSmokeFixtures(ctx context.Context, httpClient *http.Client, opts smo
 		}
 	}
 
-	prov, err := waitAndVerifySmokeFixtures(ctx, httpClient, jenkins, sel, opts, triggeredByPath, preTriggerByPath)
+	prov, err := waitAndVerifySmokeFixtures(ctx, httpClient, jenkins, sel, opts, triggeredByPath, preTriggerByPath, triggeredWebappBuild)
 	if err != nil {
 		return smokeProvenance{}, err
 	}
@@ -515,8 +554,13 @@ func normalizeJenkinsJobURL(baseURL, raw string) string {
 func ensureSmokeJob(ctx context.Context, jenkins *gojenkins.Jenkins, def jobDef, out io.Writer) (*gojenkins.Job, error) {
 	path := jobPath(def)
 	precond := "mobile-app-job"
-	if path == smokeTestsPath {
+	switch path {
+	case smokeTestsPath:
 		precond = "smoke-tests-job"
+	case smokeWebappBuildPath:
+		precond = "webapp-build-job"
+	case smokeQuickHealthCheckPath:
+		precond = "quick-health-check-job"
 	}
 
 	job, err := jenkins.GetJob(ctx, def.name, slices.Clone(def.parents)...)
@@ -623,6 +667,64 @@ func ensureRequiredSmokeBuild(
 	return true, preTriggerBuild, nil
 }
 
+func ensureAdditionalSmokeBuilds(
+	ctx context.Context,
+	httpClient *http.Client,
+	job *gojenkins.Job,
+	spec smokeJobSpec,
+	opts smokeOptions,
+) (bool, error) {
+	if _, err := job.Poll(ctx); err != nil {
+		return false, &preconditionError{
+			precondition: "webapp-build-job",
+			detail:       fmt.Sprintf("polling %s", spec.path),
+			cause:        err,
+		}
+	}
+	ids, err := job.GetAllBuildIds(ctx)
+	if err != nil {
+		return false, &preconditionError{
+			precondition: "webapp-build-completed-build",
+			detail:       fmt.Sprintf("listing builds for %s", spec.path),
+			cause:        err,
+		}
+	}
+	haveCompleted := 0
+	inFlight := job.Raw != nil && job.Raw.InQueue
+	for _, id := range ids {
+		build, err := job.GetBuild(ctx, id.Number)
+		if err != nil {
+			fmt.Fprintf(opts.out, "Transient error inspecting build #%d for %s (%v); retrying verification without enqueuing a build.\n", id.Number, spec.path, err)
+			return false, nil
+		}
+		if build.IsRunning(ctx) {
+			inFlight = true
+			continue
+		}
+		if build.GetResult() == "SUCCESS" {
+			haveCompleted++
+		}
+	}
+	missing := spec.requiredBuilds - haveCompleted
+	if missing <= 0 {
+		fmt.Fprintf(opts.out, "Reusing %d verified completed build(s) for %s.\n", haveCompleted, spec.path)
+		return false, nil
+	}
+	if inFlight {
+		fmt.Fprintf(opts.out, "Build already queued or in progress for %s (%d/%d complete); waiting without enqueuing another.\n", spec.path, haveCompleted, spec.requiredBuilds)
+		return false, nil
+	}
+	fmt.Fprintf(opts.out, "Triggering build %d/%d for %s...\n", haveCompleted+1, spec.requiredBuilds, spec.path)
+	if _, err := job.InvokeSimple(ctx, map[string]string{}); err != nil {
+		return false, &preconditionError{
+			precondition: "webapp-build-completed-build",
+			detail:       fmt.Sprintf("triggering build for %s", spec.path),
+			cause:        err,
+		}
+	}
+	return true, nil
+}
+
 func waitAndVerifySmokeFixtures(
 	ctx context.Context,
 	httpClient *http.Client,
@@ -631,6 +733,7 @@ func waitAndVerifySmokeFixtures(
 	opts smokeOptions,
 	triggeredByPath map[string]bool,
 	preTriggerByPath map[string]int64,
+	triggeredWebappBuild bool,
 ) (smokeProvenance, error) {
 	// Verify required folders exist at exact canonical paths.
 	folderPaths := make([]string, 0, len(sel.folders))
@@ -651,32 +754,47 @@ func waitAndVerifySmokeFixtures(
 	}
 
 	var (
-		mobileState   smokeMobileAppState
-		smokeJobState smokeTestsJobState
+		mobileState    smokeMobileAppState
+		smokeJobState  smokeTestsJobState
+		healthJobState *smokeTestsJobState
+		webappState    *smokeMobileAppState
 	)
 	for _, selected := range sel.jobs {
-		if selected.spec.path == smokeTestsPath {
+		switch selected.spec.path {
+		case smokeTestsPath:
 			state, err := verifySmokeTestsJob(ctx, jenkins, selected.def)
 			if err != nil {
 				return smokeProvenance{}, err
 			}
 			smokeJobState = state
-			continue
-		}
-		state, err := waitForRequiredSmokeJob(
-			ctx,
-			httpClient,
-			jenkins,
-			selected,
-			opts,
-			triggeredByPath[selected.spec.path],
-			preTriggerByPath[selected.spec.path],
-		)
-		if err != nil {
-			return smokeProvenance{}, err
-		}
-		if selected.spec.path == smokeMobileAppPath {
-			mobileState = state
+		case smokeQuickHealthCheckPath:
+			state, err := verifyEmptySmokeJob(ctx, jenkins, selected.def, smokeQuickHealthCheckPath, "quick-health-check-job")
+			if err != nil {
+				return smokeProvenance{}, err
+			}
+			healthJobState = &state
+		case smokeWebappBuildPath:
+			state, err := waitAndVerifyMultiBuildJob(ctx, httpClient, jenkins, selected.def, selected.spec, opts, triggeredWebappBuild)
+			if err != nil {
+				return smokeProvenance{}, err
+			}
+			webappState = &state
+		default:
+			state, err := waitForRequiredSmokeJob(
+				ctx,
+				httpClient,
+				jenkins,
+				selected,
+				opts,
+				triggeredByPath[selected.spec.path],
+				preTriggerByPath[selected.spec.path],
+			)
+			if err != nil {
+				return smokeProvenance{}, err
+			}
+			if selected.spec.path == smokeMobileAppPath {
+				mobileState = state
+			}
 		}
 	}
 
@@ -701,9 +819,11 @@ func waitAndVerifySmokeFixtures(
 			GitCommit: gitCommit,
 			GitDirty:  gitDirty,
 		},
-		Folders:    folderPaths,
-		MobileApp:  mobileState,
-		SmokeTests: smokeJobState,
+		Folders:          folderPaths,
+		MobileApp:        mobileState,
+		SmokeTests:       smokeJobState,
+		WebappBuild:      webappState,
+		QuickHealthCheck: healthJobState,
 	}, nil
 }
 
@@ -798,47 +918,167 @@ func waitForRequiredSmokeJob(
 	}
 }
 
+func waitAndVerifyMultiBuildJob(
+	ctx context.Context,
+	httpClient *http.Client,
+	jenkins *gojenkins.Jenkins,
+	def jobDef,
+	spec smokeJobSpec,
+	opts smokeOptions,
+	triggered bool,
+) (smokeMobileAppState, error) {
+	job, err := jenkins.GetJob(ctx, def.name, slices.Clone(def.parents)...)
+	if err != nil {
+		return smokeMobileAppState{}, &preconditionError{
+			precondition: "webapp-build-job",
+			detail:       fmt.Sprintf("required job %q is missing", spec.path),
+			cause:        err,
+		}
+	}
+	if !job.Raw.Buildable {
+		return smokeMobileAppState{}, &preconditionError{
+			precondition: "webapp-build-job",
+			detail:       fmt.Sprintf("required job %q is not buildable (disabled)", spec.path),
+		}
+	}
+
+	var lastVerifyErr error
+	for {
+		if _, err := job.Poll(ctx); err != nil {
+			if ctx.Err() != nil && lastVerifyErr != nil {
+				return smokeMobileAppState{}, lastVerifyErr
+			}
+			lastVerifyErr = &preconditionError{
+				precondition: "webapp-build-job",
+				detail:       fmt.Sprintf("polling %s", spec.path),
+				cause:        err,
+			}
+			if sleepErr := sleepWithContext(ctx, opts.pollInterval); sleepErr != nil {
+				return smokeMobileAppState{}, lastVerifyErr
+			}
+			continue
+		}
+
+		ids, err := job.GetAllBuildIds(ctx)
+		if err != nil {
+			lastVerifyErr = &preconditionError{
+				precondition: "webapp-build-completed-build",
+				detail:       fmt.Sprintf("listing builds for %s", spec.path),
+				cause:        err,
+			}
+		} else {
+			completedSuccess := 0
+			inFlight := job.Raw != nil && job.Raw.InQueue
+			var buildErr error
+			for _, id := range ids {
+				b, berr := job.GetBuild(ctx, id.Number)
+				if berr != nil {
+					buildErr = berr
+					break
+				}
+				if b.IsRunning(ctx) {
+					inFlight = true
+					continue
+				}
+				if b.GetResult() == "SUCCESS" {
+					completedSuccess++
+				}
+			}
+			if buildErr != nil {
+				lastVerifyErr = &preconditionError{
+					precondition: "webapp-build-completed-build",
+					detail:       fmt.Sprintf("inspecting builds for %s", spec.path),
+					cause:        buildErr,
+				}
+			} else if completedSuccess >= spec.requiredBuilds && !inFlight {
+				state, outcome, verifyErr := verifyMobileAppState(ctx, httpClient, job, spec, opts, 0, false)
+				if outcome == mobileAppReady {
+					state.TriggeredByRun = triggered
+					return state, nil
+				}
+				lastVerifyErr = verifyErr
+				if outcome != mobileAppTransientError && outcome != mobileAppPending {
+					return smokeMobileAppState{}, verifyErr
+				}
+			} else if opts.verifyOnly && !inFlight {
+				return smokeMobileAppState{}, &preconditionError{
+					precondition: "webapp-build-completed-build",
+					detail:       fmt.Sprintf("%s has %d completed SUCCESS build(s), need %d", spec.path, completedSuccess, spec.requiredBuilds),
+				}
+			} else if !opts.verifyOnly && !inFlight {
+				fmt.Fprintf(opts.out, "Triggering build %d/%d for %s...\n", completedSuccess+1, spec.requiredBuilds, spec.path)
+				if _, trigErr := job.InvokeSimple(ctx, map[string]string{}); trigErr != nil {
+					return smokeMobileAppState{}, &preconditionError{
+						precondition: "webapp-build-completed-build",
+						detail:       fmt.Sprintf("triggering build for %s", spec.path),
+						cause:        trigErr,
+					}
+				}
+				triggered = true
+				lastVerifyErr = &preconditionError{
+					precondition: "webapp-build-completed-build",
+					detail:       fmt.Sprintf("%s waiting for %d/%d completed SUCCESS builds (inFlight=true)", spec.path, completedSuccess, spec.requiredBuilds),
+				}
+			} else {
+				lastVerifyErr = &preconditionError{
+					precondition: "webapp-build-completed-build",
+					detail:       fmt.Sprintf("%s waiting for %d/%d completed SUCCESS builds (inFlight=%t)", spec.path, completedSuccess, spec.requiredBuilds, inFlight),
+				}
+			}
+		}
+
+		if err := sleepWithContext(ctx, opts.pollInterval); err != nil {
+			return smokeMobileAppState{}, lastVerifyErr
+		}
+	}
+}
+
 func verifySmokeTestsJob(ctx context.Context, jenkins *gojenkins.Jenkins, def jobDef) (smokeTestsJobState, error) {
+	return verifyEmptySmokeJob(ctx, jenkins, def, smokeTestsPath, "smoke-tests-job")
+}
+
+func verifyEmptySmokeJob(ctx context.Context, jenkins *gojenkins.Jenkins, def jobDef, path, precond string) (smokeTestsJobState, error) {
 	job, err := jenkins.GetJob(ctx, def.name, slices.Clone(def.parents)...)
 	if err != nil {
 		return smokeTestsJobState{}, &preconditionError{
-			precondition: "smoke-tests-job",
-			detail:       fmt.Sprintf("required job %q is missing", smokeTestsPath),
+			precondition: precond,
+			detail:       fmt.Sprintf("required job %q is missing", path),
 			cause:        err,
 		}
 	}
 	if !job.Raw.Buildable {
 		return smokeTestsJobState{}, &preconditionError{
-			precondition: "smoke-tests-job",
-			detail:       fmt.Sprintf("required job %q is not buildable (disabled)", smokeTestsPath),
+			precondition: precond,
+			detail:       fmt.Sprintf("required job %q is not buildable (disabled)", path),
 		}
 	}
 	if job.Raw.InQueue {
 		return smokeTestsJobState{}, &preconditionError{
-			precondition: "smoke-tests-job",
-			detail:       fmt.Sprintf("required job %q unexpectedly has a queued build", smokeTestsPath),
+			precondition: precond,
+			detail:       fmt.Sprintf("required job %q unexpectedly has a queued build", path),
 		}
 	}
 	builds, err := job.GetAllBuildIds(ctx)
 	if err != nil {
 		return smokeTestsJobState{}, &preconditionError{
-			precondition: "smoke-tests-job",
-			detail:       fmt.Sprintf("listing builds for %s", smokeTestsPath),
+			precondition: precond,
+			detail:       fmt.Sprintf("listing builds for %s", path),
 			cause:        err,
 		}
 	}
 	if len(builds) > 0 {
 		return smokeTestsJobState{}, &preconditionError{
-			precondition: "smoke-tests-job",
+			precondition: precond,
 			detail: fmt.Sprintf(
-				"required job %q has %d unnecessary historical build(s); expected 0 (once QA/smoke-tests has a build, up and verify fail on purpose until you reset disposable storage with `down` then `up`, or `up -fresh`)",
-				smokeTestsPath,
+				"required job %q has %d unnecessary historical build(s); expected 0 (once %s has a build, up and verify fail on purpose until you reset disposable storage with `down` then `up`, or `up -fresh`)",
+				path,
 				len(builds),
+				path,
 			),
 		}
 	}
 	return smokeTestsJobState{
-		Path:       smokeTestsPath,
+		Path:       path,
 		Buildable:  true,
 		BuildCount: 0,
 	}, nil
