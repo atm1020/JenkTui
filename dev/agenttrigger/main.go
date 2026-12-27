@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/atm1020/gojenkins"
 	"github.com/atm1020/jenktui/src/core"
 	"github.com/atm1020/jenktui/src/jenkinshttp"
 	"github.com/atm1020/jenktui/src/poll"
 	"github.com/atm1020/jenktui/src/store"
-	"github.com/atm1020/gojenkins"
 )
 
 func main() {
