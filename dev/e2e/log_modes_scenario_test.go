@@ -45,14 +45,14 @@ func TestVerifyLiveLogFinalTailSkipScope(t *testing.T) {
 	logPane := driver.PaneRegion("[3] log")
 	skip := []SkippedCheck{{Check: logLiveTailTrackCheckID, Issue: "ATM-76", Reason: "race"}}
 
-	t.Run("skipped tail still checks marker, notes, and snaps", func(t *testing.T) {
+	t.Run("skipped tail skips both line and marker waits, still notes and snaps", func(t *testing.T) {
 		sc := &ScenarioContext{Scenario: Scenario{ID: "log-live-follow-and-my-runs", SkippedChecks: skip}}
 		sess := &finalTailStubSession{}
 		if err := verifyLiveLogFinalTail(t.Context(), sc, sess, logPane, 73, "Finished: SUCCESS", "partial", "verified"); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if len(sess.waits) != 1 || !strings.Contains(sess.waits[0], "Finished: SUCCESS") {
-			t.Fatalf("waits = %v, want only Finished: SUCCESS wait", sess.waits)
+		if len(sess.waits) != 0 {
+			t.Fatalf("waits = %v, want none when %s is skipped", sess.waits, logLiveTailTrackCheckID)
 		}
 		if len(sess.notes) != 1 || sess.notes[0] != "partial" {
 			t.Fatalf("notes = %v, want [partial]", sess.notes)
@@ -65,12 +65,16 @@ func TestVerifyLiveLogFinalTailSkipScope(t *testing.T) {
 		}
 	})
 
-	t.Run("skipped tail still fails if marker wait fails", func(t *testing.T) {
-		sc := &ScenarioContext{Scenario: Scenario{ID: "log-live-follow-and-my-runs", SkippedChecks: skip}}
+	t.Run("unskipped tail attributes marker wait failure to the same check", func(t *testing.T) {
+		sc := &ScenarioContext{Scenario: Scenario{ID: "log-live-follow-and-my-runs"}}
 		sess := &finalTailStubSession{failMatch: "Finished: SUCCESS"}
 		err := verifyLiveLogFinalTail(t.Context(), sc, sess, logPane, 73, "Finished: SUCCESS", "partial", "verified")
 		if err == nil || !strings.Contains(err.Error(), "Finished: SUCCESS") {
 			t.Fatalf("err = %v, want Finished: SUCCESS failure", err)
+		}
+		var ce *scenarioCheckError
+		if !errors.As(err, &ce) || ce.check != logLiveTailTrackCheckID {
+			t.Fatalf("err = %v, want *scenarioCheckError with check %q", err, logLiveTailTrackCheckID)
 		}
 		if len(sess.snaps) != 0 {
 			t.Fatalf("snaps = %v, want none on failure", sess.snaps)
@@ -93,6 +97,26 @@ func TestVerifyLiveLogFinalTailSkipScope(t *testing.T) {
 			t.Fatalf("snaps = %v, want [log-live-03-drained]", sess.snaps)
 		}
 	})
+}
+
+func TestLastNonEmptyConsoleLine(t *testing.T) {
+	cases := []struct {
+		name    string
+		console string
+		want    string
+	}{
+		{"trailing newlines", "line1\nFinished: SUCCESS\n\n  \n", "Finished: SUCCESS"},
+		{"crlf", "line1\r\nFinished: SUCCESS\r\n", "Finished: SUCCESS"},
+		{"marker not last", "Finished: SUCCESS\npost step\n", "post step"},
+		{"empty", "  \n\n", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := lastNonEmptyConsoleLine(tc.console); got != tc.want {
+				t.Fatalf("lastNonEmptyConsoleLine(%q) = %q, want %q", tc.console, got, tc.want)
+			}
+		})
+	}
 }
 
 func TestLogModesRegexes(t *testing.T) {

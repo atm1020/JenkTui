@@ -90,10 +90,13 @@ in coverage reports (unless the scenario fails, in which case the failure wins).
 A passing scenario with a declared `SkippedChecks` entry that was never consumed
 by `sc.SkipCheck` (typo or stale skip) fails the run.
 Remove the skip in the same change as the fix. Currently skipped:
-`log-live-follow-and-my-runs` / `log-live-tail-track` (skips only the
-`Line: <final>` tail-tracking assertion; `Finished: SUCCESS`, badge clearing,
-totals/content checks, and `log-live-03-drained` snapshot remain mandatory;
-route `log-viewer/live-follow`, `ATM-76`, expires `2027-01-31` UTC).
+`log-live-follow-and-my-runs` / `log-live-tail-track` (skips the
+`Line: <final>` tail-tracking assertion and the on-screen `Finished: SUCCESS`
+wait without `G`, because both depend on the tail being followed; pause freeze,
+`F` resume, badge clearing, `Loaded` total vs `consoleText` line count, final
+`consoleText` last line `== "Finished: SUCCESS"` via the Jenkins GET API, and
+`log-live-03-drained` snapshot remain mandatory; route
+`log-viewer/live-follow`, `ATM-76`, expires `2027-01-31` UTC).
 
 ## Route inventory and run evidence
 
