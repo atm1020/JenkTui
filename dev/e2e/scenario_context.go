@@ -123,6 +123,15 @@ func WithJenkinsURL(jenkinsURL string) StartOption {
 	}
 }
 
+// WithIsolatedNotifications strips DISPLAY/WAYLAND_DISPLAY and points
+// DBUS_SESSION_BUS_ADDRESS at a nonexistent per-scenario socket so host
+// notification services are never contacted.
+func WithIsolatedNotifications() StartOption {
+	return func(cfg *driver.Config) {
+		cfg.IsolateNotifications = true
+	}
+}
+
 // FaultProxy is a loopback reverse proxy forwarding to the suite Jenkins
 // controller that lets a scenario inject controlled HTTP errors on specific
 // paths and clear them to prove error recovery without touching shared Jenkins.

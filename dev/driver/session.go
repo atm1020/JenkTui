@@ -650,7 +650,15 @@ func backupDB(ctx context.Context, src, dst string) error {
 }
 
 func (s *Session) appCommand() []string {
-	cmd := []string{"env", "HOME=" + s.home, "TERM=xterm-256color", "COLORTERM=truecolor"}
+	cmd := []string{"env"}
+	if s.cfg.IsolateNotifications {
+		cmd = append(cmd,
+			"-u", "DISPLAY",
+			"-u", "WAYLAND_DISPLAY",
+			"DBUS_SESSION_BUS_ADDRESS=unix:path="+filepath.Join(s.state, "no-notification-bus"),
+		)
+	}
+	cmd = append(cmd, "HOME="+s.home, "TERM=xterm-256color", "COLORTERM=truecolor")
 	if s.cfg.Development {
 		cmd = append(cmd, "DEVELOPMENT=1")
 	}

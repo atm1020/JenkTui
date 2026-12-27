@@ -149,6 +149,14 @@
         "trigger-and-my-runs/my-runs-trigger-feedback",
         "trigger-and-my-runs/trigger-from-job"
       ]
+    },
+    {
+      "scenario": "completion-footer-retry",
+      "suite": "full",
+      "routes": [
+        "completion-footer/delivery-retry",
+        "completion-footer/trigger-from-job"
+      ]
     }
   ],
   "migration_gaps": [
@@ -170,8 +178,6 @@
     "command-palette/open-custom-key",
     "command-palette/copy-node-from-job",
     "command-palette/copy-node-from-build",
-    "completion-footer/trigger-from-job",
-    "completion-footer/delivery-retry",
     "crumb-preflight/trigger-from-job",
     "crumb-preflight/trigger-from-build",
     "crumb-preflight/trigger-from-my-runs",
