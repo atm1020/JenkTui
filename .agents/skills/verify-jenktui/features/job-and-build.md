@@ -332,6 +332,10 @@ filtering, `[2] stages` preview and stage drill-in (`build-from-job-stage`),
 empty `Build Parameters` overlay (`p`), zoomed stages (`z` → `Enter`), `Ctrl+J`
 return to the owning job, and Back/Forward (`b`/`]`).
 
+`job-build-master-detail` checks the empty-state `Build Parameters` overlay
+(`No parameters used for this build`); populated parameter rows are not
+covered by this scenario.
+
 - Named evidence snaps: `jb-01-webapp-job`, `jb-02-build-moved`,
   `jb-02b-build-filtered`, `jb-03-job-stage-focused`, `jb-04-build-from-stage`,
   `jb-05-build-params`, `jb-06-return-ctrl-j`, `jb-07-forward-job`.
