@@ -264,7 +264,8 @@ func verifyVisualSelectionNoYank(ctx context.Context, sess DriverSession, logPan
 	if rowsBefore[lineAfter] {
 		return fmt.Errorf("row %d was already highlighted before extending selection (before=%v after=%v)", lineAfter, rowsBefore, rowsAfter)
 	}
-	for r := lineBefore; r <= lineAfter; r++ {
+	for offset := range lineAfter - lineBefore + 1 {
+		r := lineBefore + offset
 		if !rowsAfter[r] {
 			return fmt.Errorf("visual selection did not stay highlighted across %d..%d: missing row %d (before=%v after=%v)", lineBefore, lineAfter, r, rowsBefore, rowsAfter)
 		}
@@ -293,7 +294,7 @@ var (
 // toolbar VISUAL badge line.
 func highlightedLogRows(screenANSI string) map[int]bool {
 	rows := make(map[int]bool)
-	for _, line := range strings.Split(screenANSI, "\n") {
+	for line := range strings.SplitSeq(screenANSI, "\n") {
 		if !strings.Contains(line, "\x1b[48;") || strings.Contains(line, " VISUAL ") {
 			continue
 		}
