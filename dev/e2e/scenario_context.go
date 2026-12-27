@@ -127,10 +127,10 @@ func WithJenkinsURL(jenkinsURL string) StartOption {
 // controller that lets a scenario inject controlled HTTP errors on specific
 // paths and clear them to prove error recovery without touching shared Jenkins.
 type FaultProxy struct {
-	mu          sync.Mutex
-	pathSubstr  string
-	statusCode  int
-	server      *httptest.Server
+	mu         sync.Mutex
+	pathSubstr string
+	statusCode int
+	server     *httptest.Server
 }
 
 // URL returns the loopback base URL of the proxy.

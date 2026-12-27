@@ -90,11 +90,11 @@ func (e *preconditionError) Unwrap() error {
 
 // smokeProvenance captures resolved Jenkins runtime and verified fixture details.
 type smokeProvenance struct {
-	PreparedAt      string               `json:"prepared_at"`
-	JenkinsURL      string               `json:"jenkins_url"`
-	JenkinsVersion  string               `json:"jenkins_version"`
-	Plugins         []smokePluginInfo    `json:"plugins"`
-	FixtureRevision smokeFixtureRevision `json:"fixture_revision"`
+	PreparedAt       string               `json:"prepared_at"`
+	JenkinsURL       string               `json:"jenkins_url"`
+	JenkinsVersion   string               `json:"jenkins_version"`
+	Plugins          []smokePluginInfo    `json:"plugins"`
+	FixtureRevision  smokeFixtureRevision `json:"fixture_revision"`
 	Folders          []string             `json:"folders"`
 	MobileApp        smokeMobileAppState  `json:"mobile_app"`
 	SmokeTests       smokeTestsJobState   `json:"smoke_tests"`
@@ -728,14 +728,14 @@ func waitAndVerifySmokeFixtures(
 	}
 
 	var (
-		mobileSpec  smokeJobSpec
-		mobileDef   jobDef
-		smokeDef    jobDef
-		webappSpec  smokeJobSpec
-		webappDef   jobDef
-		hasWebapp   bool
-		healthDef   jobDef
-		hasHealth   bool
+		mobileSpec smokeJobSpec
+		mobileDef  jobDef
+		smokeDef   jobDef
+		webappSpec smokeJobSpec
+		webappDef  jobDef
+		hasWebapp  bool
+		healthDef  jobDef
+		hasHealth  bool
 	)
 	for _, selected := range sel.jobs {
 		switch selected.spec.path {
