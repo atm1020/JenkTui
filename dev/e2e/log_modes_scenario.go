@@ -182,8 +182,13 @@ func verifyTimestampModeSearch(ctx context.Context, sess DriverSession, logPane 
 	if err := sess.SendKeys(ctx, "Enter"); err != nil {
 		return err
 	}
+	cursorMatchRe := regexp.MustCompile(`^\s*[1-9][0-9]*\s*│›.*` + regexp.QuoteMeta(query))
 	if err := mustWait(ctx, sess, "waiting for search matches for "+query,
-		logPane, driver.PresentRegex(tsMatchOneAnyRe), driver.AbsentRegex(navLogPendingRe)); err != nil {
+		logPane,
+		driver.PresentRegex(tsMatchOneAnyRe),
+		driver.PresentRegex(cursorMatchRe),
+		driver.AbsentRegex(navLogPendingRe),
+	); err != nil {
 		return err
 	}
 	if !step {
@@ -337,11 +342,16 @@ func runLogLiveFollowMyRuns(ctx context.Context, sc *ScenarioContext) error {
 		return fmt.Errorf("waiting for live console breadcrumb from My Runs->L: %w", err)
 	}
 	logPane := driver.PaneRegionRegex(navLogRe)
-	if err := mustWait(waitCtx, sess, "waiting for ● LIVE auto-follow badge",
-		logPane,
+	if err := mustWait(ctx, sess, "waiting for ● LIVE auto-follow badge",
+		driver.ScreenRegion(),
 		driver.PresentRegex(liveBadgeRe),
-		driver.PresentRegex(followOnHintRe),
 		driver.Present("zoomed"),
+	); err != nil {
+		return err
+	}
+	if err := mustWait(ctx, sess, "waiting for [F] ■ follow toolbar hint",
+		logPane,
+		driver.PresentRegex(followOnHintRe),
 	); err != nil {
 		return err
 	}
@@ -354,8 +364,13 @@ func runLogLiveFollowMyRuns(ctx context.Context, sc *ScenarioContext) error {
 		return fmt.Errorf("scrolling up with k to auto-pause follow: %w", err)
 	}
 	if err := mustWait(waitCtx, sess, "verifying auto-pause switched to ○ PAUSED",
-		logPane,
+		driver.ScreenRegion(),
 		driver.PresentRegex(pausedBadgeRe),
+	); err != nil {
+		return err
+	}
+	if err := mustWait(waitCtx, sess, "verifying [F] □ follow toolbar hint after pause",
+		logPane,
 		driver.PresentRegex(followOffHintRe),
 	); err != nil {
 		return err
@@ -369,8 +384,13 @@ func runLogLiveFollowMyRuns(ctx context.Context, sc *ScenarioContext) error {
 		return fmt.Errorf("resuming live follow with F: %w", err)
 	}
 	if err := mustWait(waitCtx, sess, "verifying F resumed ● LIVE follow",
-		logPane,
+		driver.ScreenRegion(),
 		driver.PresentRegex(liveBadgeRe),
+	); err != nil {
+		return err
+	}
+	if err := mustWait(waitCtx, sess, "verifying [F] ■ follow toolbar hint after resume",
+		logPane,
 		driver.PresentRegex(followOnHintRe),
 	); err != nil {
 		return err
@@ -385,7 +405,7 @@ func runLogLiveFollowMyRuns(ctx context.Context, sc *ScenarioContext) error {
 		return fmt.Errorf("live-follow build #%d finished with %s, want SUCCESS", build.Number, build.Result)
 	}
 	if err := mustWait(waitCtx, sess, "verifying live badge clears after build completes",
-		logPane,
+		driver.ScreenRegion(),
 		driver.AbsentRegex(liveBadgeRe),
 		driver.AbsentRegex(pausedBadgeRe),
 	); err != nil {

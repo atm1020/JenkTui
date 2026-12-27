@@ -76,7 +76,7 @@ func runLogScopeFocusControls(ctx context.Context, sc *ScenarioContext) error {
 	if err := verifyLogSidebarLifecycle(ctx, sess, buildInfo.Number, stages); err != nil {
 		return err
 	}
-	if err := verifyLogInlineFocusAndSearchBridge(ctx, sess, buildInfo.Number); err != nil {
+	if err := verifyLogInlineFocusAndSearchBridge(ctx, sess, stages); err != nil {
 		return err
 	}
 	return verifyLogScopeCycling(ctx, sess, buildInfo.Number, stages, consoleText)
@@ -95,8 +95,13 @@ func verifyLogOpenFromJob(ctx context.Context, sess DriverSession, buildNum int)
 		logPane,
 		driver.BorderNoteRegex(regexp.MustCompile(fmt.Sprintf(`^Full Console \(#%d\)(?:$| · )`, buildNum))),
 		driver.Present("Loaded:"),
-		driver.Present("zoomed"),
 		driver.AbsentRegex(navLogPendingRe),
+	); err != nil {
+		return err
+	}
+	if err := mustWait(ctx, sess, "waiting for zoomed border indicator from Job->L",
+		driver.ScreenRegion(),
+		driver.Present("zoomed"),
 	); err != nil {
 		return err
 	}
@@ -169,36 +174,63 @@ func verifyLogSidebarLifecycle(ctx context.Context, sess DriverSession, buildNum
 	)
 }
 
-func verifyLogInlineFocusAndSearchBridge(ctx context.Context, sess DriverSession, buildNum int) error {
-	buildOnlyCrumb := navCrumbRegex(fmt.Sprintf("  %d", buildNum))
-	consoleCrumb := navCrumbRegex(fmt.Sprintf("  %d  console", buildNum))
+func verifyLogInlineFocusAndSearchBridge(ctx context.Context, sess DriverSession, stages []fixtureStage) error {
+	stagesPane := driver.PaneRegionRegex(navStagesRe)
+	stepsPane := driver.PaneRegionRegex(navStepsRe)
+	logPane := driver.PaneRegionRegex(navLogRe)
 
-	// Focus [1] stages -> footer drops "/console" suffix in full mode.
+	// Focus [1] stages -> verify j moves stage selection and updates [2] steps.
 	if err := sess.SendKeys(ctx, "1"); err != nil {
 		return fmt.Errorf("focusing [1] stages: %w", err)
 	}
-	if _, err := sess.WaitCrumb(ctx, buildOnlyCrumb, driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("expected build crumb (without /console) when [1] stages focused: %w", err)
+	if err := mustWait(ctx, sess, fmt.Sprintf("verifying initial stage %q selected in [1] stages", stages[0].Name),
+		stagesPane, selectedStage(stages[0].Name)); err != nil {
+		return err
+	}
+	if err := sess.SendKeys(ctx, "j"); err != nil {
+		return fmt.Errorf("moving down in focused [1] stages: %w", err)
+	}
+	if err := mustWait(ctx, sess, fmt.Sprintf("verifying stage selection moved to %q after 1->j", stages[1].Name),
+		stagesPane, selectedStage(stages[1].Name)); err != nil {
+		return err
+	}
+	if err := mustWait(ctx, sess, fmt.Sprintf("verifying [2] steps reflects %q", stages[1].Name),
+		stepsPane, driver.Present("Stage: "+stages[1].Name)); err != nil {
+		return err
 	}
 
-	// Focus [3] log directly with 3 -> footer restores "/console" suffix.
+	// Focus [3] log directly with 3 -> verify j moves the log cursor without changing stage selection.
 	if err := sess.SendKeys(ctx, "3"); err != nil {
 		return fmt.Errorf("focusing [3] log via 3: %w", err)
 	}
-	if _, err := sess.WaitCrumb(ctx, consoleCrumb, driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("expected /console crumb when [3] log focused via 3: %w", err)
+	lineBefore, err := waitLogLinePredicate(ctx, sess, func(n int) bool { return n >= 1 })
+	if err != nil {
+		return fmt.Errorf("reading initial log line after focusing [3] log: %w", err)
+	}
+	if err := sess.SendKeys(ctx, "j"); err != nil {
+		return fmt.Errorf("moving down in focused [3] log: %w", err)
+	}
+	if _, err := waitLogLinePredicate(ctx, sess, func(n int) bool { return n > lineBefore }); err != nil {
+		return fmt.Errorf("expected log cursor line > %d after 3->j: %w", lineBefore, err)
+	}
+	if err := mustWait(ctx, sess, "verifying stage selection stayed on "+stages[1].Name+" during log scroll",
+		stagesPane, selectedStage(stages[1].Name)); err != nil {
+		return err
 	}
 
-	// Tab from [3] log wraps back to [1] stages.
+	// Tab from [3] log wraps back to [1] stages -> k moves selection back to stages[0].
 	if err := sess.SendKeys(ctx, "Tab"); err != nil {
 		return fmt.Errorf("cycling focus via Tab from [3] log: %w", err)
 	}
-	if _, err := sess.WaitCrumb(ctx, buildOnlyCrumb, driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("expected build crumb after Tab from [3] log to [1] stages: %w", err)
+	if err := sess.SendKeys(ctx, "k"); err != nil {
+		return fmt.Errorf("moving up in [1] stages after Tab: %w", err)
+	}
+	if err := mustWait(ctx, sess, fmt.Sprintf("verifying Tab returned focus to [1] stages (k selected %q)", stages[0].Name),
+		stagesPane, selectedStage(stages[0].Name)); err != nil {
+		return err
 	}
 
 	// Search bridge: press `/` from [1] stages -> opens search input inside [3] log.
-	logPane := driver.PaneRegionRegex(navLogRe)
 	if err := sess.SendKeys(ctx, "/"); err != nil {
 		return fmt.Errorf("invoking search bridge / from [1] stages: %w", err)
 	}

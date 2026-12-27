@@ -88,8 +88,13 @@ func runLogHeavyNavSearchWrap(ctx context.Context, sc *ScenarioContext) error {
 	if err := mustWait(ctx, sess, "waiting for heavy console log to load",
 		logPane,
 		driver.Present("Loaded:"),
-		driver.Present("zoomed"),
 		driver.AbsentRegex(navLogPendingRe),
+	); err != nil {
+		return err
+	}
+	if err := mustWait(ctx, sess, "waiting for zoomed border indicator on heavy console log",
+		driver.ScreenRegion(),
+		driver.Present("zoomed"),
 	); err != nil {
 		return err
 	}
