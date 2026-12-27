@@ -87,8 +87,12 @@ func runErrorDetailsDialogs(ctx context.Context, sc *ScenarioContext) error {
 }
 
 func verifyMissingBuildHTMLError(ctx context.Context, sc *ScenarioContext, sess DriverSession, proxy *FaultProxy, buildNum int64) error {
-	buildPath := fmt.Sprintf("%s/%d/", navJobURLPath, buildNum)
-	proxy.SetPathResponse(buildPath, 404, "text/html; charset=utf-8", syntheticMissingBuildHTML)
+	// Target only the build details API request rather than every subpath under
+	// /<build>/: loadBuild runs fetchBuildDetails and run.GetNode concurrently
+	// under one cancellable context, so failing both triggers a product race
+	// (ATM-75) where the stage-details error can preempt "Failed to fetch build #<id>".
+	buildAPIPath := fmt.Sprintf("%s/%d/api/json", navJobURLPath, buildNum)
+	proxy.SetPathResponse(buildAPIPath, 404, "text/html; charset=utf-8", syntheticMissingBuildHTML)
 	defer proxy.Clear()
 
 	if err := sess.SendKeys(ctx, "Enter"); err != nil {

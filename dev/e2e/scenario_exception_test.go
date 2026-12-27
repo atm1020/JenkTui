@@ -84,6 +84,8 @@ func TestSuiteExceptionVerdicts(t *testing.T) {
 						return atScenarioCheck(check.Check, errors.Join(assertion, nil))
 					case "unexpected pass":
 						return atScenarioCheck(check.Check, nil)
+					case "joined assert failure":
+						return atScenarioCheck(check.Check, errors.Join(assertion, nil))
 					case "different check":
 						return atScenarioCheck("different-check", assertion)
 					case "unrelated error text":

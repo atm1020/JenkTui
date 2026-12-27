@@ -30,13 +30,13 @@ func TestSelectSmokeFixturesExactSelection(t *testing.T) {
 	for _, f := range sel.folders {
 		gotFolders = append(gotFolders, folderPath(f))
 	}
-	wantFolders := []string{"DevTeam", "DevTeam/Frontend", "QA", "DevTeam/Backend", "Ops", "Ops/Monitoring"}
+	wantFolders := []string{"DevTeam", "DevTeam/Frontend", "QA", "DevTeam/Backend", "Dynamic", "Ops", "Ops/Monitoring"}
 	if !slices.Equal(gotFolders, wantFolders) {
 		t.Fatalf("smoke folders = %v, want %v", gotFolders, wantFolders)
 	}
 
-	if len(sel.jobs) != 9 {
-		t.Fatalf("smoke jobs count = %d, want 9", len(sel.jobs))
+	if len(sel.jobs) != 11 {
+		t.Fatalf("smoke jobs count = %d, want 11", len(sel.jobs))
 	}
 
 	mobile := sel.jobs[0]
@@ -95,17 +95,33 @@ func TestSelectSmokeFixturesExactSelection(t *testing.T) {
 		t.Fatalf("timestamp-formats-log smoke builds = %d, want 1", len(tsFormats.def.builds))
 	}
 
-	artifact := sel.jobs[7]
+	allParam := sel.jobs[7]
+	if got := jobPath(allParam.def); got != smokeAllParamTypesPath {
+		t.Fatalf("eighth smoke job = %q, want %s", got, smokeAllParamTypesPath)
+	}
+	if len(allParam.def.builds) != 0 {
+		t.Fatalf("all-param-types smoke builds = %d, want 0", len(allParam.def.builds))
+	}
+
+	dynRef := sel.jobs[8]
+	if got := jobPath(dynRef.def); got != smokeDynamicRefSummaryPath {
+		t.Fatalf("ninth smoke job = %q, want %s", got, smokeDynamicRefSummaryPath)
+	}
+	if len(dynRef.def.builds) != 0 {
+		t.Fatalf("dynamic-reference-summary smoke builds = %d, want 0", len(dynRef.def.builds))
+	}
+
+	artifact := sel.jobs[9]
 	if got := jobPath(artifact.def); got != smokeArtifactGeneratorPath {
-		t.Fatalf("eighth smoke job = %q, want %s", got, smokeArtifactGeneratorPath)
+		t.Fatalf("tenth smoke job = %q, want %s", got, smokeArtifactGeneratorPath)
 	}
 	if len(artifact.def.builds) != 1 {
 		t.Fatalf("artifact-generator smoke builds = %d, want 1", len(artifact.def.builds))
 	}
 
-	longScan := sel.jobs[8]
+	longScan := sel.jobs[10]
 	if got := jobPath(longScan.def); got != smokeLongRunningScanPath {
-		t.Fatalf("ninth smoke job = %q, want %s", got, smokeLongRunningScanPath)
+		t.Fatalf("eleventh smoke job = %q, want %s", got, smokeLongRunningScanPath)
 	}
 	if len(longScan.def.builds) != 0 {
 		t.Fatalf("long-running-scan smoke builds = %d, want 0", len(longScan.def.builds))
@@ -192,8 +208,8 @@ func TestSelectSmokeFixturesIgnoresUnrelatedMobileApp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("selectSmokeFixtures failed with unrelated mobile-app jobs: %v", err)
 	}
-	if len(sel.jobs) != 9 {
-		t.Fatalf("selected %d jobs, want 9", len(sel.jobs))
+	if len(sel.jobs) != 11 {
+		t.Fatalf("selected %d jobs, want 11", len(sel.jobs))
 	}
 	if got := jobPath(sel.jobs[0].def); got != smokeMobileAppPath {
 		t.Fatalf("selected %q, want %s", got, smokeMobileAppPath)
@@ -338,6 +354,7 @@ func TestSeedSmokeFoldersOnlyCreatesRequiredFolders(t *testing.T) {
 		"/job/DevTeam/job/Frontend",
 		"/job/QA",
 		"/job/DevTeam/job/Backend",
+		"/job/Dynamic",
 		"/job/Ops",
 		"/job/Ops/job/Monitoring",
 	}
@@ -914,7 +931,7 @@ func TestPrepareSmokeFixturesColdAndIdempotentRepeat(t *testing.T) {
 	if fake.triggers["/job/QA/job/smoke-tests"] != 0 {
 		t.Fatalf("cold smoke-tests triggers = %d, want 0", fake.triggers["/job/QA/job/smoke-tests"])
 	}
-	wantFolders := []string{"/job/DevTeam", "/job/DevTeam/job/Frontend", "/job/QA", "/job/DevTeam/job/Backend", "/job/Ops", "/job/Ops/job/Monitoring"}
+	wantFolders := []string{"/job/DevTeam", "/job/DevTeam/job/Frontend", "/job/QA", "/job/DevTeam/job/Backend", "/job/Dynamic", "/job/Ops", "/job/Ops/job/Monitoring"}
 	if !slices.Equal(fake.createdFolders, wantFolders) {
 		t.Fatalf("created folders = %v, want %v", fake.createdFolders, wantFolders)
 	}
@@ -926,6 +943,8 @@ func TestPrepareSmokeFixturesColdAndIdempotentRepeat(t *testing.T) {
 		"/job/quick-health-check",
 		"/job/DevTeam/job/Backend/job/log-heavy-job",
 		"/job/DevTeam/job/Backend/job/timestamp-formats-log",
+		"/job/QA/job/all-param-types",
+		"/job/Dynamic/job/dynamic-reference-summary",
 		"/job/DevTeam/job/Backend/job/artifact-generator",
 		"/job/Ops/job/Monitoring/job/long-running-scan",
 	}
@@ -966,6 +985,7 @@ func TestPrepareSmokeFixturesDoesNotDuplicateInFlightBuild(t *testing.T) {
 	fake.folders["/job/DevTeam"] = true
 	fake.folders["/job/DevTeam/job/Frontend"] = true
 	fake.folders["/job/QA"] = true
+	fake.folders["/job/Dynamic"] = true
 	fake.folders["/job/DevTeam/job/Backend"] = true
 	fake.folders["/job/Ops"] = true
 	fake.folders["/job/Ops/job/Monitoring"] = true
@@ -1067,6 +1087,7 @@ func TestPrepareSmokeFixturesFailureReporting(t *testing.T) {
 		fake.folders["/job/DevTeam"] = true
 		fake.folders["/job/DevTeam/job/Frontend"] = true
 		fake.folders["/job/QA"] = true
+		fake.folders["/job/Dynamic"] = true
 		fake.folders["/job/DevTeam/job/Backend"] = true
 		fake.folders["/job/Ops"] = true
 		fake.folders["/job/Ops/job/Monitoring"] = true
@@ -1106,6 +1127,7 @@ func TestPrepareSmokeFixturesFailureReporting(t *testing.T) {
 		fake.folders["/job/DevTeam"] = true
 		fake.folders["/job/DevTeam/job/Frontend"] = true
 		fake.folders["/job/QA"] = true
+		fake.folders["/job/Dynamic"] = true
 		fake.folders["/job/DevTeam/job/Backend"] = true
 		fake.folders["/job/Ops"] = true
 		fake.folders["/job/Ops/job/Monitoring"] = true
@@ -1230,6 +1252,7 @@ func TestPrepareSmokeFixturesFailureReporting(t *testing.T) {
 		fake.folders["/job/DevTeam/job/Frontend"] = true
 		fake.folders["/job/DevTeam/job/Backend"] = true
 		fake.folders["/job/QA"] = true
+		fake.folders["/job/Dynamic"] = true
 		fake.folders["/job/DevTeam/job/Backend"] = true
 		fake.folders["/job/Ops"] = true
 		fake.folders["/job/Ops/job/Monitoring"] = true
@@ -1264,6 +1287,7 @@ func TestPrepareSmokeFixturesFailureReporting(t *testing.T) {
 		fake.folders["/job/DevTeam/job/Frontend"] = true
 		fake.folders["/job/DevTeam/job/Backend"] = true
 		fake.folders["/job/QA"] = true
+		fake.folders["/job/Dynamic"] = true
 		fake.folders["/job/DevTeam/job/Backend"] = true
 		fake.folders["/job/Ops"] = true
 		fake.folders["/job/Ops/job/Monitoring"] = true
@@ -1299,6 +1323,7 @@ func TestPrepareSmokeFixturesFailureReporting(t *testing.T) {
 		fake.folders["/job/DevTeam/job/Frontend"] = true
 		fake.folders["/job/DevTeam/job/Backend"] = true
 		fake.folders["/job/QA"] = true
+		fake.folders["/job/Dynamic"] = true
 		fake.folders["/job/DevTeam/job/Backend"] = true
 		fake.folders["/job/Ops"] = true
 		fake.folders["/job/Ops/job/Monitoring"] = true
@@ -1357,6 +1382,7 @@ func seedReadySmokeState(fake *fakeSmokeJenkins) {
 	fake.folders["/job/DevTeam/job/Frontend"] = true
 	fake.folders["/job/DevTeam/job/Backend"] = true
 	fake.folders["/job/QA"] = true
+	fake.folders["/job/Dynamic"] = true
 	fake.folders["/job/DevTeam/job/Backend"] = true
 	fake.folders["/job/Ops"] = true
 	fake.folders["/job/Ops/job/Monitoring"] = true
@@ -1408,6 +1434,8 @@ func seedReadySmokeState(fake *fakeSmokeJenkins) {
 			}},
 		}
 	}
+	fake.jobs["/job/QA/job/all-param-types"] = &fakeJob{buildable: true}
+	fake.jobs["/job/Dynamic/job/dynamic-reference-summary"] = &fakeJob{buildable: true}
 	fake.jobs["/job/DevTeam/job/Backend/job/artifact-generator"] = &fakeJob{
 		buildable: true,
 		builds: []*fakeBuild{
@@ -1509,6 +1537,7 @@ func TestPrepareSmokeFixturesPostTriggerWindow(t *testing.T) {
 		fake.folders["/job/DevTeam"] = true
 		fake.folders["/job/DevTeam/job/Frontend"] = true
 		fake.folders["/job/QA"] = true
+		fake.folders["/job/Dynamic"] = true
 		fake.folders["/job/DevTeam/job/Backend"] = true
 		fake.folders["/job/Ops"] = true
 		fake.folders["/job/Ops/job/Monitoring"] = true
@@ -1582,6 +1611,7 @@ func TestPrepareSmokeFixturesPostTriggerWindow(t *testing.T) {
 		fake.folders["/job/DevTeam"] = true
 		fake.folders["/job/DevTeam/job/Frontend"] = true
 		fake.folders["/job/QA"] = true
+		fake.folders["/job/Dynamic"] = true
 		fake.folders["/job/DevTeam/job/Backend"] = true
 		fake.folders["/job/Ops"] = true
 		fake.folders["/job/Ops/job/Monitoring"] = true
@@ -1625,6 +1655,7 @@ func TestPrepareSmokeFixturesPostTriggerWindow(t *testing.T) {
 		fake.folders["/job/DevTeam"] = true
 		fake.folders["/job/DevTeam/job/Frontend"] = true
 		fake.folders["/job/QA"] = true
+		fake.folders["/job/Dynamic"] = true
 		fake.folders["/job/DevTeam/job/Backend"] = true
 		fake.folders["/job/Ops"] = true
 		fake.folders["/job/Ops/job/Monitoring"] = true

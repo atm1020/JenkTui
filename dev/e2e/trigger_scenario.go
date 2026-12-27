@@ -86,8 +86,12 @@ func runTriggerMyRuns(ctx context.Context, sc *ScenarioContext) error {
 }
 
 func observeTriggerJob(ctx context.Context, sess DriverSession, label string) (triggerJob, error) {
+	return observeJobState(ctx, sess, triggerJobAPI, label)
+}
+
+func observeJobState(ctx context.Context, sess DriverSession, apiPath, label string) (triggerJob, error) {
 	var job triggerJob
-	body, err := sess.Jenkins(ctx, triggerJobAPI)
+	body, err := sess.Jenkins(ctx, apiPath)
 	if err != nil {
 		return job, fmt.Errorf("%s: %w", label, err)
 	}
@@ -243,9 +247,13 @@ func correlateTriggerBuild(baseline, current triggerJob, queueID int64) (trigger
 }
 
 func waitForTriggeredBuild(ctx context.Context, sess DriverSession, baseline triggerJob, queueID int64) (triggerBuild, error) {
+	return waitForJobBuild(ctx, sess, triggerJobAPI, baseline, queueID)
+}
+
+func waitForJobBuild(ctx context.Context, sess DriverSession, apiPath string, baseline triggerJob, queueID int64) (triggerBuild, error) {
 	var last triggerBuild
 	err := driver.PollObservation(ctx, triggerRunTimeout, time.Second, func(ctx context.Context) (bool, error) {
-		job, err := observeTriggerJob(ctx, sess, "Jenkins after confirmation")
+		job, err := observeJobState(ctx, sess, apiPath, "Jenkins after confirmation")
 		if err != nil {
 			return false, err
 		}

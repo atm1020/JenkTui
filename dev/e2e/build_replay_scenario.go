@@ -267,18 +267,6 @@ func waitReplayTriggeredToast(ctx context.Context, sess DriverSession) error {
 	return mustWait(ctx, sess, "waiting for replay trigger toast", driver.FooterRegion(), driver.PresentRegex(toast))
 }
 
-func observeJobState(ctx context.Context, sess DriverSession, apiPath, label string) (triggerJob, error) {
-	var job triggerJob
-	body, err := sess.Jenkins(ctx, apiPath)
-	if err != nil {
-		return job, fmt.Errorf("%s: %w", label, err)
-	}
-	if err := json.Unmarshal(body, &job); err != nil {
-		return job, fmt.Errorf("decoding %s: %w", label, err)
-	}
-	return job, sess.Note(fmt.Sprintf("%s: %+v", label, job))
-}
-
 func validateCompletedJobBaseline(job triggerJob, wantFullName string) error {
 	if job.FullName != wantFullName || !job.Buildable || job.InQueue || len(job.Builds) == 0 {
 		return fmt.Errorf("expected idle, buildable %s with build history: %+v", wantFullName, job)

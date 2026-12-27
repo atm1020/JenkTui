@@ -162,6 +162,9 @@ func registerDefaultScenarios(reg *Registry) error {
 	if err := registerLogModesScenarios(reg); err != nil {
 		return err
 	}
+	if err := registerParamBuildScenarios(reg); err != nil {
+		return err
+	}
 	if err := registerBuildReplayScenarios(reg); err != nil {
 		return err
 	}

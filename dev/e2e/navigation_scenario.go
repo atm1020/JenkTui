@@ -287,9 +287,19 @@ func buildLoadedCheck(buildNum int) driver.CheckSpec {
 }
 
 // The timeline highlights only the stage label, not a full row. Match its
-// selection caret together with the stage name inside the stages pane.
+// selection caret together with the stage name inside the stages pane. The
+// name column may be followed by the 0s grid line (│), a timeline bar starting
+// at column 0 (▄, ─, ╌, ┄, or running pulse blocks ▂▃▅), a duration, or EOL.
 func selectedStage(stageName string) driver.Clause {
-	return driver.PresentRegex(regexp.MustCompile(`^\s*▸\s+\S+\s+` + regexp.QuoteMeta(stageName) + `\s*(?:│|$)`))
+	return driver.PresentRegex(selectedStageRegex(stageName, false))
+}
+
+func selectedStageRegex(stageName string, allowTreePrefix bool) *regexp.Regexp {
+	prefix := ""
+	if allowTreePrefix {
+		prefix = `(?:[├└]─\s+)?`
+	}
+	return regexp.MustCompile(`^\s*▸\s+` + prefix + `(?:\S+\s+)?` + regexp.QuoteMeta(stageName) + `\s*(?:[│▂▃▄▅─╌┄]|\d+(?:ms|[hms])\b|$)`)
 }
 
 func backJobScreenCheck() driver.CheckSpec {

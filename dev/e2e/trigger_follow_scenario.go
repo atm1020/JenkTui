@@ -192,6 +192,10 @@ func validateTriggerPersistence(runs []observedTriggerRun, intents []observedTri
 	return validateTriggerPersistenceForJob(runs, intents, jobURL, triggerJobDisplay, build, 1, false)
 }
 
+func validateJobTriggerPersistence(runs []observedTriggerRun, intents []observedTriggerIntent, jobDisplay, jobURL string, build triggerBuild) error {
+	return validateTriggerPersistenceForJob(runs, intents, jobURL, jobDisplay, build, 1, false)
+}
+
 func validateTriggerPersistenceForJob(runs []observedTriggerRun, intents []observedTriggerIntent, jobURL, jobDisplay string, build triggerBuild, expectedCount int, allowZeroQueueID bool) error {
 	id := strconv.FormatInt(build.Number, 10)
 	if len(runs) != expectedCount {

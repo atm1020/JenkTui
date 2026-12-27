@@ -33,6 +33,8 @@ const (
 	smokeQuickHealthCheckPath    = "quick-health-check"
 	smokeLogHeavyPath            = "DevTeam/Backend/log-heavy-job"
 	smokeTimestampFormatsLogPath = "DevTeam/Backend/timestamp-formats-log"
+	smokeAllParamTypesPath       = "QA/all-param-types"
+	smokeDynamicRefSummaryPath   = "Dynamic/dynamic-reference-summary"
 	smokeArtifactGeneratorPath   = "DevTeam/Backend/artifact-generator"
 	smokeLongRunningScanPath     = "Ops/Monitoring/long-running-scan"
 	startupDemoMobileAppURLPath  = "/job/frontend/job/mobile-app"
@@ -105,6 +107,8 @@ type smokeProvenance struct {
 	SmokeTests        smokeTestsJobState   `json:"smoke_tests"`
 	WebappBuild       *smokeMobileAppState `json:"webapp_build,omitempty"`
 	QuickHealthCheck  *smokeTestsJobState  `json:"quick_health_check,omitempty"`
+	AllParamTypes     *smokeTestsJobState  `json:"all_param_types,omitempty"`
+	DynamicRefSum     *smokeTestsJobState  `json:"dynamic_reference_summary,omitempty"`
 	ArtifactGenerator *smokeMobileAppState `json:"artifact_generator,omitempty"`
 	LongRunningScan   *smokeTestsJobState  `json:"long_running_scan,omitempty"`
 }
@@ -213,6 +217,14 @@ func smokeFixtureSpecs() []smokeJobSpec {
 				"2026-12-05T09:13:47Z INFO  [ci-runner] Starting build job #412",
 				"Tomcat started on port 8080",
 			},
+		},
+		{
+			path:           smokeAllParamTypesPath,
+			requiredBuilds: 0,
+		},
+		{
+			path:           smokeDynamicRefSummaryPath,
+			requiredBuilds: 0,
 		},
 		{
 			path:           smokeArtifactGeneratorPath,
@@ -592,6 +604,10 @@ func ensureSmokeJob(ctx context.Context, jenkins *gojenkins.Jenkins, def jobDef,
 		precond = "webapp-build-job"
 	case smokeQuickHealthCheckPath:
 		precond = "quick-health-check-job"
+	case smokeAllParamTypesPath:
+		precond = "all-param-types-job"
+	case smokeDynamicRefSummaryPath:
+		precond = "dynamic-reference-summary-job"
 	}
 
 	job, err := jenkins.GetJob(ctx, def.name, slices.Clone(def.parents)...)
@@ -786,12 +802,14 @@ func waitAndVerifySmokeFixtures(
 	}
 
 	var (
-		mobileState    smokeMobileAppState
-		smokeJobState  smokeTestsJobState
-		healthJobState *smokeTestsJobState
-		longScanState  *smokeTestsJobState
-		webappState    *smokeMobileAppState
-		artifactState  *smokeMobileAppState
+		mobileState      smokeMobileAppState
+		smokeJobState    smokeTestsJobState
+		healthJobState   *smokeTestsJobState
+		allParamJobState *smokeTestsJobState
+		dynRefJobState   *smokeTestsJobState
+		longScanState    *smokeTestsJobState
+		webappState      *smokeMobileAppState
+		artifactState    *smokeMobileAppState
 	)
 	for _, selected := range sel.jobs {
 		switch selected.spec.path {
@@ -820,6 +838,18 @@ func waitAndVerifySmokeFixtures(
 				return smokeProvenance{}, err
 			}
 			healthJobState = &state
+		case smokeAllParamTypesPath:
+			state, err := verifyBuildableSmokeJob(ctx, jenkins, selected.def, smokeAllParamTypesPath, "all-param-types-job")
+			if err != nil {
+				return smokeProvenance{}, err
+			}
+			allParamJobState = &state
+		case smokeDynamicRefSummaryPath:
+			state, err := verifyBuildableSmokeJob(ctx, jenkins, selected.def, smokeDynamicRefSummaryPath, "dynamic-reference-summary-job")
+			if err != nil {
+				return smokeProvenance{}, err
+			}
+			dynRefJobState = &state
 		case smokeLongRunningScanPath:
 			state, err := verifyIdleSmokeJob(ctx, jenkins, selected.def, smokeLongRunningScanPath, "long-running-scan-job", true)
 			if err != nil {
@@ -883,6 +913,8 @@ func waitAndVerifySmokeFixtures(
 		SmokeTests:        smokeJobState,
 		WebappBuild:       webappState,
 		QuickHealthCheck:  healthJobState,
+		AllParamTypes:     allParamJobState,
+		DynamicRefSum:     dynRefJobState,
 		ArtifactGenerator: artifactState,
 		LongRunningScan:   longScanState,
 	}, nil
@@ -1158,6 +1190,38 @@ func verifyIdleSmokeJob(ctx context.Context, jenkins *gojenkins.Jenkins, def job
 					detail:       fmt.Sprintf("required job %q unexpectedly has a running build (#%d)", path, b.Number),
 				}
 			}
+		}
+	}
+	return smokeTestsJobState{
+		Path:       path,
+		Buildable:  true,
+		BuildCount: len(builds),
+	}, nil
+}
+
+// verifyBuildableSmokeJob verifies that a parameterized fixture job exists and
+// is buildable without failing if earlier scenarios already triggered builds.
+func verifyBuildableSmokeJob(ctx context.Context, jenkins *gojenkins.Jenkins, def jobDef, path, precond string) (smokeTestsJobState, error) {
+	job, err := jenkins.GetJob(ctx, def.name, slices.Clone(def.parents)...)
+	if err != nil {
+		return smokeTestsJobState{}, &preconditionError{
+			precondition: precond,
+			detail:       fmt.Sprintf("required job %q is missing", path),
+			cause:        err,
+		}
+	}
+	if !job.Raw.Buildable {
+		return smokeTestsJobState{}, &preconditionError{
+			precondition: precond,
+			detail:       fmt.Sprintf("required job %q is not buildable (disabled)", path),
+		}
+	}
+	builds, err := job.GetAllBuildIds(ctx)
+	if err != nil {
+		return smokeTestsJobState{}, &preconditionError{
+			precondition: precond,
+			detail:       fmt.Sprintf("listing builds for %s", path),
+			cause:        err,
 		}
 	}
 	return smokeTestsJobState{

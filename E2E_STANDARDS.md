@@ -1,6 +1,6 @@
 # E2E standards
 
-Rules for repeatable terminal scenarios. See the [design and roadmap](docs/e2e.md) for what exists and the [authoring skill](.agents/skills/jenktui-e2e-tests/SKILL.md) for execution. [Completion gates](CODING_STANDARDS.md#completion-gates), [verification maintenance](CODING_STANDARDS.md#verification-maintenance), and [live verification](CODING_STANDARDS.md#live-verification) still apply.
+Rules for repeatable terminal scenarios. See the [design and roadmap](docs/e2e.md) for what exists, the [authoring skill](.agents/skills/jenktui-e2e-tests/SKILL.md) for execution, and the [investigation skill](.agents/skills/investigate-jenktui-e2e/SKILL.md) for triaging failed runs. [Completion gates](CODING_STANDARDS.md#completion-gates), [verification maintenance](CODING_STANDARDS.md#verification-maintenance), and [live verification](CODING_STANDARDS.md#live-verification) still apply.
 
 ## Same-change coverage
 
