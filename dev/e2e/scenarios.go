@@ -121,6 +121,15 @@ func registerDefaultScenarios(reg *Registry) error {
 	if err := registerStoreSchemaScenarios(reg); err != nil {
 		return err
 	}
+	if err := registerCompletionScenarios(reg); err != nil {
+		return err
+	}
+	if err := registerErrorDetailsScenarios(reg); err != nil {
+		return err
+	}
+	if err := registerCrumbPreflightScenarios(reg); err != nil {
+		return err
+	}
 	return nil
 }
 

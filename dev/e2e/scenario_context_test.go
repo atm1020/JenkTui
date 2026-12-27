@@ -905,6 +905,40 @@ func TestFaultProxyAndWithJenkinsURL(t *testing.T) {
 			if err != nil || code != http.StatusOK || body != "upstream:/job/mobile-app/wfapi/runs" {
 				return fmt.Errorf("post-clear passthrough = (%d, %q, %v)", code, body, err)
 			}
+
+			// Synthetic HTML response and metadata recording without exposing header values.
+			fp.ResetRequests()
+			fp.SetPathResponse("/job/mobile-app/99/", http.StatusNotFound, "text/html; charset=utf-8", "<html><body>synthetic</body></html>")
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, proxyURL+"/job/mobile-app/99/api/json", nil)
+			if err != nil {
+				return err
+			}
+			req.Header.Set("Authorization", "Bearer super-secret-value")
+			req.Header.Set("Jenkins-Crumb", "crumb-secret-value")
+			resp, err := client.Do(req)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = resp.Body.Close() }()
+			respBody, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return err
+			}
+			if resp.StatusCode != http.StatusNotFound || resp.Header.Get("Content-Type") != "text/html; charset=utf-8" || !strings.Contains(string(respBody), "synthetic") {
+				return fmt.Errorf("unexpected synthetic HTML response: status=%d ct=%q body=%q", resp.StatusCode, resp.Header.Get("Content-Type"), string(respBody))
+			}
+			reqs := fp.Requests()
+			if len(reqs) != 1 {
+				return fmt.Errorf("expected 1 recorded request, got %d", len(reqs))
+			}
+			meta := reqs[0]
+			if meta.Method != http.MethodGet || meta.Path != "/job/mobile-app/99/api/json" || meta.Status != http.StatusNotFound || !meta.HasAuthHeader || !meta.HasCrumbHeader {
+				return fmt.Errorf("unexpected request metadata: %+v", meta)
+			}
+			if strings.Contains(fmt.Sprintf("%+v", meta), "super-secret-value") || strings.Contains(fmt.Sprintf("%+v", meta), "crumb-secret-value") {
+				return fmt.Errorf("metadata leaked secret header value: %+v", meta)
+			}
+			fp.Clear()
 			return nil
 		},
 	})

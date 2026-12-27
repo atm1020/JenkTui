@@ -127,14 +127,46 @@ func WithJenkinsURL(jenkinsURL string) StartOption {
 	}
 }
 
+// WithIsolatedNotifications strips DISPLAY/WAYLAND_DISPLAY and points
+// DBUS_SESSION_BUS_ADDRESS at a nonexistent per-scenario socket so host
+// notification services are never contacted.
+func WithIsolatedNotifications() StartOption {
+	return func(cfg *driver.Config) {
+		cfg.IsolateNotifications = true
+	}
+}
+
+// FaultProxyRequest captures non-sensitive request metadata observed by
+// FaultProxy without recording tokens, header values, or request/response bodies.
+type FaultProxyRequest struct {
+	Method         string
+	Path           string
+	Status         int
+	HasAuthHeader  bool
+	HasCrumbHeader bool
+}
+
+type statusRecordingWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusRecordingWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
 // FaultProxy is a loopback reverse proxy forwarding to the suite Jenkins
 // controller that lets a scenario inject controlled HTTP errors on specific
 // paths and clear them to prove error recovery without touching shared Jenkins.
 type FaultProxy struct {
-	mu         sync.Mutex
-	pathSubstr string
-	statusCode int
-	server     *httptest.Server
+	mu          sync.Mutex
+	pathSubstr  string
+	statusCode  int
+	contentType string
+	body        string
+	requests    []FaultProxyRequest
+	server      *httptest.Server
 }
 
 // URL returns the loopback base URL of the proxy.
@@ -144,10 +176,18 @@ func (p *FaultProxy) URL() string {
 
 // SetPathStatus causes requests whose URL path contains substr to return status.
 func (p *FaultProxy) SetPathStatus(substr string, status int) {
+	p.SetPathResponse(substr, status, "text/plain; charset=utf-8", fmt.Sprintf("controlled E2E fault HTTP %d", status))
+}
+
+// SetPathResponse causes requests whose URL path contains substr to return the
+// given HTTP status, Content-Type, and synthetic response body.
+func (p *FaultProxy) SetPathResponse(substr string, status int, contentType, body string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.pathSubstr = substr
 	p.statusCode = status
+	p.contentType = contentType
+	p.body = body
 }
 
 // Clear removes any active fault rule so all requests pass through to Jenkins.
@@ -156,6 +196,22 @@ func (p *FaultProxy) Clear() {
 	defer p.mu.Unlock()
 	p.pathSubstr = ""
 	p.statusCode = 0
+	p.contentType = ""
+	p.body = ""
+}
+
+// ResetRequests clears recorded request metadata.
+func (p *FaultProxy) ResetRequests() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.requests = nil
+}
+
+// Requests returns a snapshot of recorded non-sensitive request metadata.
+func (p *FaultProxy) Requests() []FaultProxyRequest {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.requests)
 }
 
 // StartFaultProxy launches a scenario-owned loopback proxy targeting
@@ -171,12 +227,30 @@ func (sc *ScenarioContext) StartFaultProxy() (*FaultProxy, error) {
 		fp.mu.Lock()
 		substr := fp.pathSubstr
 		status := fp.statusCode
+		contentType := fp.contentType
+		body := fp.body
 		fp.mu.Unlock()
+
+		rec := &statusRecordingWriter{ResponseWriter: w, status: http.StatusOK}
 		if substr != "" && status != 0 && strings.Contains(r.URL.Path, substr) {
-			http.Error(w, fmt.Sprintf("controlled E2E fault HTTP %d", status), status)
-			return
+			if contentType != "" {
+				rec.Header().Set("Content-Type", contentType)
+			}
+			rec.WriteHeader(status)
+			_, _ = io.WriteString(rec, body)
+		} else {
+			rp.ServeHTTP(rec, r)
 		}
-		rp.ServeHTTP(w, r)
+
+		fp.mu.Lock()
+		fp.requests = append(fp.requests, FaultProxyRequest{
+			Method:         r.Method,
+			Path:           r.URL.Path,
+			Status:         rec.status,
+			HasAuthHeader:  r.Header.Get("Authorization") != "",
+			HasCrumbHeader: r.Header.Get("Jenkins-Crumb") != "",
+		})
+		fp.mu.Unlock()
 	}))
 	sc.DeferCleanup(func(context.Context) error {
 		fp.server.Close()

@@ -226,6 +226,32 @@
         "build-actions/replay-from-my-runs",
         "build-actions/replay-submit"
       ]
+    },
+    {
+      "scenario": "completion-footer-retry",
+      "suite": "full",
+      "routes": [
+        "completion-footer/delivery-retry",
+        "completion-footer/trigger-from-job"
+      ]
+    },
+    {
+      "scenario": "error-details-dialogs",
+      "suite": "full",
+      "routes": [
+        "error-details/close",
+        "error-details/copy-html",
+        "error-details/open-deleted-build",
+        "error-details/ordinary-error"
+      ]
+    },
+    {
+      "scenario": "crumb-preflight-flows",
+      "suite": "full",
+      "routes": [
+        "crumb-preflight/replay-from-job",
+        "crumb-preflight/trigger-from-job"
+      ]
     }
   ],
   "migration_gaps": [
@@ -237,20 +263,12 @@
     "command-palette/open-custom-key",
     "command-palette/copy-node-from-job",
     "command-palette/copy-node-from-build",
-    "completion-footer/trigger-from-job",
-    "completion-footer/delivery-retry",
-    "crumb-preflight/trigger-from-job",
     "crumb-preflight/trigger-from-build",
     "crumb-preflight/trigger-from-my-runs",
-    "crumb-preflight/replay-from-job",
     "crumb-preflight/replay-from-build",
     "crumb-preflight/replay-from-my-runs",
-    "error-details/open-deleted-build",
     "error-details/trigger-error",
     "error-details/replay-error",
-    "error-details/ordinary-error",
-    "error-details/copy-html",
-    "error-details/close",
     "favorites/open-palette",
     "favorites/open-scope-switch",
     "favorites/remove-from-job",
