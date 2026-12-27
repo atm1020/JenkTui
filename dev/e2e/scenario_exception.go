@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -11,6 +12,17 @@ import (
 )
 
 var issueIDPattern = regexp.MustCompile(`^[A-Z][A-Z0-9]*-[1-9][0-9]*$`)
+
+// SkippedCheck declares a single assertion skipped inside a scenario that
+// continues executing its remaining mandatory checks. Routes lists any scenario
+// routes that must report skipped instead of passed while this check is skipped.
+type SkippedCheck struct {
+	Check   string   `json:"check"`
+	Issue   string   `json:"issue"`
+	Reason  string   `json:"reason"`
+	Expires string   `json:"expires,omitempty"`
+	Routes  []string `json:"routes,omitempty"`
+}
 
 // A nil Failure declares a skip; otherwise the scenario must reach and fail
 // the named terminal check. Expires is the first invalid date (UTC).
@@ -27,29 +39,33 @@ type ExpectedAssertion struct {
 	Clause string `json:"clause"`
 }
 
+func validateExceptionMeta(scenarioID, subject, issue, reason, expires string, requireExpiry bool, now time.Time) error {
+	if strings.TrimSpace(reason) == "" || !issueIDPattern.MatchString(issue) {
+		return fmt.Errorf("scenario %q %s requires a reason and a tracked issue ID (e.g. ATM-123)", scenarioID, subject)
+	}
+	if expires == "" && !requireExpiry {
+		return nil
+	}
+	parsed, err := time.Parse(time.DateOnly, expires)
+	if err != nil {
+		return fmt.Errorf("scenario %q %s requires a valid expiration date (YYYY-MM-DD UTC)", scenarioID, subject)
+	}
+	if !now.Before(parsed) {
+		return fmt.Errorf("scenario %q %s for %s expired on %s UTC; fix or review and renew it", scenarioID, subject, issue, expires)
+	}
+	return nil
+}
+
 func (s Scenario) validateException(now time.Time) error {
 	x := s.Exception
 	if x == nil {
 		return nil
 	}
-	if strings.TrimSpace(x.Reason) == "" || !issueIDPattern.MatchString(x.Issue) {
-		return fmt.Errorf("scenario %q exception requires a reason and a tracked issue ID (e.g. ATM-123)", s.ID)
-	}
 	if x.Failure != nil && (!scenarioIDPattern.MatchString(x.Failure.Check) || !exactRegionLabel(x.Failure.Region) ||
 		strings.TrimSpace(x.Failure.Clause) == "") {
 		return fmt.Errorf("scenario %q expected failure requires an exact check ID, region and clause", s.ID)
 	}
-	if x.Expires == "" && x.Failure == nil {
-		return nil
-	}
-	expires, err := time.Parse(time.DateOnly, x.Expires)
-	if err != nil {
-		return fmt.Errorf("scenario %q exception requires a valid expiration date (YYYY-MM-DD UTC)", s.ID)
-	}
-	if !now.Before(expires) {
-		return fmt.Errorf("scenario %q exception for %s expired on %s UTC; fix the scenario or review and renew the exception", s.ID, x.Issue, x.Expires)
-	}
-	return nil
+	return validateExceptionMeta(s.ID, "exception", x.Issue, x.Reason, x.Expires, x.Failure != nil, now)
 }
 
 func exactRegionLabel(region string) bool {
@@ -118,3 +134,35 @@ func (x ExpectedAssertion) matches(err error) bool {
 }
 
 func (s Scenario) skips() bool { return s.Exception != nil && s.Exception.Failure == nil }
+
+func (s Scenario) validateSkippedChecks(now time.Time) error {
+	seen := make(map[string]bool, len(s.SkippedChecks))
+	for _, skip := range s.SkippedChecks {
+		if !scenarioIDPattern.MatchString(skip.Check) {
+			return fmt.Errorf("scenario %q skipped check requires a valid check ID", s.ID)
+		}
+		if seen[skip.Check] {
+			return fmt.Errorf("scenario %q repeats skipped check %q", s.ID, skip.Check)
+		}
+		seen[skip.Check] = true
+		subject := fmt.Sprintf("skipped check %q", skip.Check)
+		if err := validateExceptionMeta(s.ID, subject, skip.Issue, skip.Reason, skip.Expires, false, now); err != nil {
+			return err
+		}
+		for _, route := range skip.Routes {
+			if !slices.Contains(s.Routes, route) {
+				return fmt.Errorf("scenario %q skipped check %q references route %q not owned by the scenario", s.ID, skip.Check, route)
+			}
+		}
+	}
+	return nil
+}
+
+func skippedCheckForRoute(checks []SkippedCheck, route string) *SkippedCheck {
+	for i := range checks {
+		if slices.Contains(checks[i].Routes, route) {
+			return &checks[i]
+		}
+	}
+	return nil
+}

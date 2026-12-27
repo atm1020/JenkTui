@@ -46,6 +46,9 @@ func validateDefaultRegistrations(repo fs.FS, reg *Registry) error {
 		if err := sc.validateException(now); err != nil {
 			return err
 		}
+		if err := sc.validateSkippedChecks(now); err != nil {
+			return err
+		}
 	}
 	if err := baseline.validate(repo, m, reg); err != nil {
 		return err

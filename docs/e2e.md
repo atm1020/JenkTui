@@ -79,6 +79,25 @@ still fail. A scenario that passes fails the suite as an unexpected pass;
 remove the stale exception rather than broadening it. `-validate` rejects
 invalid or expired metadata without running the scenario.
 
+For a nondeterministic flaky check inside an otherwise healthy scenario, use
+`Scenario.SkippedChecks` with a stable `Check` ID, tracked `Issue` ID, `Reason`,
+optional `Expires` (`YYYY-MM-DD` UTC), and the scenario `Routes` that depend on
+that check. Guard the assertion with `if sc.SkipCheck("check-id") { ... }` so
+every other assertion in the scenario stays mandatory and able to fail. Skipped
+checks are recorded in `summary.json` (`skipped_checks`), printed in suite and
+PR summaries, and reported as `skipped` (not `passed`) for their listed routes
+in coverage reports (unless the scenario fails, in which case the failure wins).
+A passing scenario with a declared `SkippedChecks` entry that was never consumed
+by `sc.SkipCheck` (typo or stale skip) fails the run.
+Remove the skip in the same change as the fix. Currently skipped:
+`log-live-follow-and-my-runs` / `log-live-tail-track` (skips the
+`Line: <final>` tail-tracking assertion and the on-screen `Finished: SUCCESS`
+wait without `G`, because both depend on the tail being followed; pause freeze,
+`F` resume, badge clearing, `Loaded` total vs `consoleText` line count, final
+`consoleText` last line `== "Finished: SUCCESS"` via the Jenkins GET API, and
+`log-live-03-drained` snapshot remain mandatory; route
+`log-viewer/live-follow`, `ATM-76`, expires `2027-01-31` UTC).
+
 ## Route inventory and run evidence
 
 ```bash

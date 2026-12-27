@@ -116,9 +116,16 @@ func buildCoverageReport(m coverageManifest, reg *Registry, run *SuiteReport) (c
 			}
 			for _, sc := range byRoute[id] {
 				result := coverageResult{ID: sc.ID, Suite: sc.Suite, Status: coverageNotRun, Exception: sc.Exception}
+				if skip := skippedCheckForRoute(sc.SkippedChecks, id); skip != nil && result.Exception == nil {
+					result.Exception = &ScenarioException{Issue: skip.Issue, Reason: skip.Reason, Expires: skip.Expires}
+				}
 				if observed, ok := results[sc.ID]; ok {
 					result.Status = observed.status()
 					result.Exception = observed.Exception
+					if skip := skippedCheckForRoute(observed.SkippedChecks, id); skip != nil && result.Status == coveragePassed {
+						result.Status = coverageSkipped
+						result.Exception = &ScenarioException{Issue: skip.Issue, Reason: skip.Reason, Expires: skip.Expires}
+					}
 				}
 				row.Scenarios = append(row.Scenarios, result)
 			}
