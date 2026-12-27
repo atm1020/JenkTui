@@ -14,8 +14,8 @@ const (
 	folderRootName                 = "DevTeam"
 	folderBackendName              = "Backend"
 	folderFrontendName             = "Frontend"
-	folderQAName                   = "QA"
-	folderQAChildJobName           = "smoke-tests"
+	folderOpsName                  = "Ops"
+	folderOpsChildName             = "Monitoring"
 	folderChildJobName             = "mobile-app"
 	folderLoadingText              = "Loading children..."
 	folderErrorText                = "Could not load children."
@@ -25,7 +25,7 @@ const (
 var (
 	folderRootCrumbRe              = regexp.MustCompile(`│\s+DevTeam\s+(?:│\s+)?\? help\s*$`)
 	folderFrontendCrumbRe          = regexp.MustCompile(`│\s+DevTeam  Frontend\s+(?:│\s+)?\? help\s*$`)
-	folderQACrumbRe                = regexp.MustCompile(`│\s+QA\s+(?:│\s+)?\? help\s*$`)
+	folderOpsCrumbRe               = regexp.MustCompile(`│\s+Ops\s+(?:│\s+)?\? help\s*$`)
 	folderItemsPaneRe              = regexp.MustCompile(`^items$`)
 	folderCountRe                  = regexp.MustCompile(`^[0-9]+ items?$`)
 	folderSingleCountRe            = regexp.MustCompile(`^1 items?$`)
@@ -116,7 +116,7 @@ func runFolderNestedNavigation(ctx context.Context, sc *ScenarioContext) error {
 		return err
 	}
 
-	// 6. Open single-item QA folder and assert exact "1 item" border text (expected failure: ATM-70).
+	// 6. Open single-item Ops folder and assert exact "1 item" border text (expected failure: ATM-70).
 	return verifySingleItemFolderPluralization(ctx, sess)
 }
 
@@ -305,22 +305,22 @@ func verifyFolderBackAndForward(ctx context.Context, sess DriverSession, wantBui
 	return snap(ctx, sess, "folder-06-forward-to-job")
 }
 
-// verifySingleItemFolderPluralization opens the 1-item QA folder and asserts
+// verifySingleItemFolderPluralization opens the 1-item Ops folder and asserts
 // the exact singular "1 item" border readout. Tracked under ATM-70:
 // src/ui/components/folder/folder.go currently renders "1 items".
 func verifySingleItemFolderPluralization(ctx context.Context, sess DriverSession) error {
-	if err := openFolderViaGlobalSearch(ctx, sess, folderQAName, `(root)`, folderQACrumbRe); err != nil {
+	if err := openFolderViaGlobalSearch(ctx, sess, folderOpsName, `(root)`, folderOpsCrumbRe); err != nil {
 		return err
 	}
 	if err := waitPaneRightMeta(ctx, sess, folderItemsPaneRe, folderSingleCountRe, driver.DefaultWaitTimeout); err != nil {
 		return err
 	}
-	if err := waitNavCheck(ctx, sess, "waiting for ready QA folder listing",
-		readyFolderCheck(driver.Present(folderQAChildJobName)),
+	if err := waitNavCheck(ctx, sess, "waiting for ready Ops folder listing",
+		readyFolderCheck(driver.Present(folderOpsChildName)),
 	); err != nil {
 		return err
 	}
-	if err := snap(ctx, sess, "folder-07-qa-single-item"); err != nil {
+	if err := snap(ctx, sess, "folder-07-ops-single-item"); err != nil {
 		return err
 	}
 	_, err := sess.AssertNow(ctx, driver.CheckSpec{
