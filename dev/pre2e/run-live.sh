@@ -23,25 +23,29 @@ work=$(mktemp -d)
 started=$SECONDS
 child=
 finish() {
-  local rc=$? elapsed=$((SECONDS - started)) summary_src=
+  local rc=$? elapsed=$((SECONDS - started)) summary_src= summary_md=
   if [[ -d $work/evidence ]]; then
     summary_src=$(find "$work/evidence" -mindepth 2 -maxdepth 2 -name summary.json -type f | head -n 1 || true)
     if [[ -n $summary_src ]]; then
-      cp -- "$summary_src" "$output/summary.json"
-      chmod 0600 "$output/summary.json"
+      cp -- "$summary_src" "$output/summary.json" || true
+      chmod 0600 "$output/summary.json" || true
     fi
   fi
-  rm -rf -- "$work"
+  rm -rf -- "$work" || true
   printf 'E2E %s: exit=%s, suite wall time=%ss (initial target: %ss)\n' "$suite" "$rc" "$elapsed" "$target_seconds"
   if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
-    printf 'Suite wall time: %ss (includes builds and cleanup; initial %s target: %ss).\n\n' "$elapsed" "$suite" "$target_seconds" >> "$GITHUB_STEP_SUMMARY"
+    printf 'Suite wall time: %ss (includes builds and cleanup; initial %s target: %ss).\n\n' "$elapsed" "$suite" "$target_seconds" >> "$GITHUB_STEP_SUMMARY" || true
   fi
   if [[ -f $output/summary.json ]]; then
-    go run ./dev/pre2e -summary "$output/summary.json" || true
-    if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
-      go run ./dev/pre2e -summary "$output/summary.json" >> "$GITHUB_STEP_SUMMARY" || true
+    summary_md=$(go run ./dev/pre2e -summary "$output/summary.json" 2>&1 || true)
+    if [[ -n $summary_md ]]; then
+      printf '%s\n' "$summary_md"
+      if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+        printf '%s\n' "$summary_md" >> "$GITHUB_STEP_SUMMARY" || true
+      fi
     fi
   fi
+  exit "$rc"
 }
 interrupt() {
   if [[ -n $child ]]; then
