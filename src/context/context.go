@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/atm1020/jenktui/src/poll"
+	"github.com/atm1020/jenktui/src/serverconfig"
 	"github.com/atm1020/jenktui/src/stagegraph"
 	"github.com/atm1020/jenktui/src/store"
 
@@ -24,19 +25,10 @@ const (
 )
 
 // ServerConfig holds one Jenkins server connection, loaded from server.json.
-type ServerConfig struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	JenkinsURL string `json:"jenkins_url"`
-	Username   string `json:"username"`
-	APIToken   string `json:"api_token"`
-	CACertPath string `json:"ca_cert_path,omitempty"`
-}
+type ServerConfig = serverconfig.ServerConfig
 
 // ServerDB is the top-level server.json structure.
-type ServerDB struct {
-	Servers []ServerConfig `json:"servers"`
-}
+type ServerDB = serverconfig.ServerDB
 
 // Config holds application settings (theme, keybindings, etc.), loaded from config.json
 type NotificationConfig struct {

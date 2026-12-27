@@ -14,7 +14,7 @@ import (
 	"charm.land/log/v2"
 	"github.com/atm1020/jenktui/dev/localca"
 	"github.com/atm1020/jenktui/src/config"
-	appcontext "github.com/atm1020/jenktui/src/context"
+	"github.com/atm1020/jenktui/src/serverconfig"
 )
 
 func jenkinsHandler(t *testing.T, token string) http.HandlerFunc {
@@ -70,7 +70,7 @@ func TestVerifySaveAndEditPreservesStoredTokenAndIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	servers = append(servers, appcontext.ServerConfig{ID: "other", Name: "Other", JenkinsURL: srv.URL, Username: "user", APIToken: "other-secret"})
+	servers = append(servers, serverconfig.ServerConfig{ID: "other", Name: "Other", JenkinsURL: srv.URL, Username: "user", APIToken: "other-secret"})
 	if err := config.SaveServerConfigs(dir, servers); err != nil {
 		t.Fatal(err)
 	}
@@ -224,8 +224,8 @@ func TestVerifyCancellationAndDeadline(t *testing.T) {
 
 func TestEditCanReplaceToken(t *testing.T) {
 	dir := t.TempDir()
-	server := appcontext.ServerConfig{ID: "stable", Name: "Local", JenkinsURL: "http://localhost", Username: "user", APIToken: "old-token"}
-	if err := config.SaveServerConfigs(dir, []appcontext.ServerConfig{server}); err != nil {
+	server := serverconfig.ServerConfig{ID: "stable", Name: "Local", JenkinsURL: "http://localhost", Username: "user", APIToken: "old-token"}
+	if err := config.SaveServerConfigs(dir, []serverconfig.ServerConfig{server}); err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(jenkinsHandler(t, "new-token"))
@@ -253,7 +253,7 @@ func TestSaveFailureDoesNotTruncateExistingConfig(t *testing.T) {
 	if err := os.Mkdir(path, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := config.SaveServerConfigs(dir, []appcontext.ServerConfig{{APIToken: "secret"}}); err == nil {
+	if err := config.SaveServerConfigs(dir, []serverconfig.ServerConfig{{APIToken: "secret"}}); err == nil {
 		t.Fatal("expected save failure")
 	}
 	info, err := os.Stat(path)

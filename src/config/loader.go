@@ -2,15 +2,14 @@ package config
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/atm1020/jenktui/src/context"
+	"github.com/atm1020/jenktui/src/serverconfig"
 	colortheme "github.com/atm1020/jenktui/src/theme"
 
 	"charm.land/log/v2"
@@ -19,19 +18,12 @@ import (
 
 const (
 	ConfigFileName       = "config.json"
-	ServerConfigFileName = "server.json"
+	ServerConfigFileName = serverconfig.FileName
 )
 
 // GetDefaultServerConfig returns an empty server configuration template
 func GetDefaultServerConfig() *context.ServerConfig {
-	return &context.ServerConfig{
-		ID:         "jenkins",
-		Name:       "Jenkins",
-		JenkinsURL: "",
-		Username:   "",
-		APIToken:   "",
-		CACertPath: "",
-	}
+	return serverconfig.Default()
 }
 
 // GetDefaultConfig returns the default configuration
@@ -283,62 +275,19 @@ func getDefaultKeyMapConfig() context.KeyMapConfig {
 // LoadServerConfigs loads all Jenkins connections. The legacy single-server
 // object is accepted so existing installations continue to work.
 func LoadServerConfigs(configDir string) ([]context.ServerConfig, error) {
-	configPath := filepath.Join(configDir, ServerConfigFileName)
-
-	// Check if server config file exists
-	if _, err := os.Stat(configPath); os.IsNotExist(err) {
-		return nil, nil
-	}
-
-	data, err := os.ReadFile(configPath)
+	servers, err := serverconfig.Load(configDir)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read server config file %s: %w", configPath, err)
+		return nil, err
 	}
-
-	var db context.ServerDB
-	if err := json.Unmarshal(data, &db); err != nil {
-		return nil, fmt.Errorf("failed to parse server config file %s: %w\nPlease check the JSON syntax", configPath, err)
+	if servers != nil {
+		log.Info("Server configurations loaded", "count", len(servers))
 	}
-	if db.Servers == nil { // legacy schema or an empty object
-		var legacy context.ServerConfig
-		if err := json.Unmarshal(data, &legacy); err != nil {
-			return nil, fmt.Errorf("invalid server configuration")
-		}
-		if legacy.JenkinsURL != "" || legacy.Username != "" || legacy.APIToken != "" {
-			db.Servers = []context.ServerConfig{legacy}
-		}
-	}
-	seen := make(map[string]bool, len(db.Servers))
-	for i := range db.Servers {
-		cfg := &db.Servers[i]
-		if cfg.ID == "" {
-			cfg.ID = fmt.Sprintf("jenkins-%d", i+1)
-		}
-		if cfg.Name == "" {
-			cfg.Name = cfg.ID
-		}
-		if seen[cfg.ID] {
-			return nil, fmt.Errorf("duplicate Jenkins server id %q", cfg.ID)
-		}
-		seen[cfg.ID] = true
-		if err := ValidateServerConfig(cfg); err != nil {
-			return nil, fmt.Errorf("invalid server %q in %s: %w", cfg.Name, configPath, err)
-		}
-	}
-	log.Info("Server configurations loaded", "count", len(db.Servers))
-	return db.Servers, nil
+	return servers, nil
 }
 
 // LoadServerConfig is retained for callers that only need the first server.
 func LoadServerConfig(configDir string) (*context.ServerConfig, error) {
-	servers, err := LoadServerConfigs(configDir)
-	if err != nil {
-		return nil, err
-	}
-	if len(servers) == 0 {
-		return nil, fmt.Errorf("no Jenkins servers configured")
-	}
-	return &servers[0], nil
+	return serverconfig.LoadFirst(configDir)
 }
 
 func LoadConfig(configDir string) (*context.Config, error) {
@@ -439,93 +388,26 @@ func SaveServerConfig(configDir string, cfg *context.ServerConfig) error {
 }
 
 func SaveServerConfigs(configDir string, servers []context.ServerConfig) error {
-	configPath := filepath.Join(configDir, ServerConfigFileName)
-
-	data, err := json.MarshalIndent(context.ServerDB{Servers: servers}, "", "  ")
-	if err != nil {
-		return fmt.Errorf("failed to marshal server config: %w", err)
+	if err := serverconfig.Save(configDir, servers); err != nil {
+		return err
 	}
-
-	// Replace atomically: a failed write must not truncate stored credentials.
-	file, err := os.CreateTemp(configDir, ".server-*.json")
-	if err != nil {
-		return fmt.Errorf("failed to create server config file: %w", err)
-	}
-	defer os.Remove(file.Name())
-	if _, err := file.Write(data); err != nil {
-		_ = file.Close()
-		return fmt.Errorf("failed to write server config file: %w", err)
-	}
-	if err := file.Close(); err != nil {
-		return fmt.Errorf("failed to close server config file: %w", err)
-	}
-	if err := os.Rename(file.Name(), configPath); err != nil {
-		return fmt.Errorf("failed to replace server config file: %w", err)
-	}
-
-	log.Info("Server config saved successfully", "path", configPath)
+	log.Info("Server config saved successfully", "path", filepath.Join(configDir, ServerConfigFileName))
 	return nil
 }
 
 // ErrServerNotFound is returned when deleting a server ID that is not configured.
-var ErrServerNotFound = errors.New("server not found")
+var ErrServerNotFound = serverconfig.ErrNotFound
 
 // DeleteServerConfig removes the server with the given ID from server.json
 // atomically and returns the remaining server configurations. Returned errors
 // never include credentials or server configuration contents.
 func DeleteServerConfig(configDir, id string) ([]context.ServerConfig, error) {
-	if id == "" {
-		return nil, ErrServerNotFound
-	}
-	servers, err := LoadServerConfigs(configDir)
-	if err != nil {
-		return nil, fmt.Errorf("cannot read server configuration; check %s", ServerConfigFileName)
-	}
-	remaining := make([]context.ServerConfig, 0, len(servers))
-	found := false
-	for _, server := range servers {
-		if server.ID == id {
-			found = true
-			continue
-		}
-		remaining = append(remaining, server)
-	}
-	if !found {
-		return nil, ErrServerNotFound
-	}
-	if err := SaveServerConfigs(configDir, remaining); err != nil {
-		return nil, fmt.Errorf("cannot save server configuration; check directory permissions and retry")
-	}
-	return remaining, nil
+	return serverconfig.Delete(configDir, id)
 }
 
 // ValidateServerConfig validates the server configuration fields
 func ValidateServerConfig(cfg *context.ServerConfig) error {
-	if cfg.JenkinsURL == "" {
-		return fmt.Errorf("jenkins_url cannot be empty")
-	}
-
-	parsedURL, err := url.Parse(cfg.JenkinsURL)
-	if err != nil {
-		return fmt.Errorf("invalid jenkins_url format")
-	}
-
-	if (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || parsedURL.Hostname() == "" {
-		return fmt.Errorf("jenkins_url must be an absolute http or https URL")
-	}
-	if parsedURL.User != nil || parsedURL.RawQuery != "" || parsedURL.Fragment != "" {
-		return fmt.Errorf("jenkins_url must not contain credentials, a query, or a fragment")
-	}
-
-	if cfg.Username == "" {
-		return fmt.Errorf("username cannot be empty")
-	}
-
-	if cfg.APIToken == "" {
-		return fmt.Errorf("api_token cannot be empty")
-	}
-
-	return nil
+	return serverconfig.Validate(cfg)
 }
 
 // ValidateConfig validates the configuration fields

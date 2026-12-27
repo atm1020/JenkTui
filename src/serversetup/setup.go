@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/atm1020/jenktui/src/config"
-	appcontext "github.com/atm1020/jenktui/src/context"
 	"github.com/atm1020/jenktui/src/jenkinshttp"
+	"github.com/atm1020/jenktui/src/serverconfig"
 )
 
 // Draft contains public connection settings and only a newly entered token.
@@ -25,7 +25,7 @@ type Draft struct {
 }
 
 // Verified owns the resolved credential. It must not be logged or exposed to a form.
-type Verified struct{ server appcontext.ServerConfig }
+type Verified struct{ server serverconfig.ServerConfig }
 
 // Verify performs only bounded, read-only requests; it never saves or starts builds.
 // Returned errors deliberately exclude server responses, URLs and credentials.
@@ -34,7 +34,7 @@ func Verify(ctx context.Context, dir string, draft Draft) (*Verified, error) {
 	if err != nil {
 		return nil, errors.New("cannot read server configuration; check server.json")
 	}
-	server := appcontext.ServerConfig{ID: draft.ID, Name: strings.TrimSpace(draft.Name), JenkinsURL: strings.TrimRight(strings.TrimSpace(draft.URL), "/"), Username: strings.TrimSpace(draft.Username), APIToken: draft.ReplacementToken, CACertPath: strings.TrimSpace(draft.CAPath)}
+	server := serverconfig.ServerConfig{ID: draft.ID, Name: strings.TrimSpace(draft.Name), JenkinsURL: strings.TrimRight(strings.TrimSpace(draft.URL), "/"), Username: strings.TrimSpace(draft.Username), APIToken: draft.ReplacementToken, CACertPath: strings.TrimSpace(draft.CAPath)}
 	if server.APIToken == "" {
 		for _, stored := range servers {
 			if stored.ID == server.ID {
@@ -73,7 +73,7 @@ func Verify(ctx context.Context, dir string, draft Draft) (*Verified, error) {
 	return &Verified{server: server}, nil
 }
 
-func check(ctx context.Context, client *http.Client, server appcontext.ServerConfig, path string, identity bool) error {
+func check(ctx context.Context, client *http.Client, server serverconfig.ServerConfig, path string, identity bool) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.JenkinsURL+path, nil)
 	if err != nil {
 		return errors.New("invalid Jenkins URL")
