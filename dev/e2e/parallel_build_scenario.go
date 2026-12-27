@@ -16,8 +16,9 @@ const (
 
 var (
 	treeBranchRe    = regexp.MustCompile(`[├└]─`)
-	stepScopeBorder = regexp.MustCompile(`Step\b|Stage: Unit`)
-	outsideScopeRe  = regexp.MustCompile(`Outside Stages`)
+	stageScopeNote  = regexp.MustCompile(`^Stage: Unit(?:$| · )`)
+	stepScopeBorder = regexp.MustCompile(`(?:Step\b|Stage: Unit)`)
+	outsideScopeRe  = regexp.MustCompile(`^Outside Stages`)
 )
 
 func registerParallelBuildScenarios(reg *Registry) error {
@@ -124,7 +125,7 @@ func runParallelBuildLogs(ctx context.Context, sc *ScenarioContext) error {
 		return fmt.Errorf("moving from Install to Unit in [1] stages: %w", err)
 	}
 	if err := mustWait(ctx, sess, "verifying wrapper skip lands on Unit",
-		stagesPane, selectedStage("Unit")); err != nil {
+		stagesPane, selectedTimelineStage("Unit")); err != nil {
 		return err
 	}
 	stepsPane := driver.PaneRegionRegex(navStepsRe)
@@ -196,7 +197,7 @@ func verifyLogScopeCycling(ctx context.Context, sess DriverSession, logPane driv
 	}
 	if err := mustWait(ctx, sess, "verifying Stage: Unit scope de-interleaves Integration output",
 		logPane,
-		driver.Present("Stage: Unit"),
+		driver.BorderNoteRegex(stageScopeNote),
 		driver.Present(webappUnitLogMarker),
 		driver.Absent(webappIntegrationMarker),
 	); err != nil {
@@ -212,7 +213,7 @@ func verifyLogScopeCycling(ctx context.Context, sess DriverSession, logPane driv
 	}
 	if err := mustWait(ctx, sess, "verifying step scope border rendered",
 		logPane,
-		driver.PresentRegex(stepScopeBorder),
+		driver.BorderNoteRegex(stepScopeBorder),
 	); err != nil {
 		return err
 	}
@@ -223,7 +224,7 @@ func verifyLogScopeCycling(ctx context.Context, sess DriverSession, logPane driv
 	}
 	if err := mustWait(ctx, sess, "verifying Outside Stages scope rendered",
 		logPane,
-		driver.PresentRegex(outsideScopeRe),
+		driver.BorderNoteRegex(outsideScopeRe),
 	); err != nil {
 		return err
 	}
@@ -237,7 +238,7 @@ func verifyLogScopeCycling(ctx context.Context, sess DriverSession, logPane driv
 	}
 	return mustWait(ctx, sess, "verifying S cycles back to Stage: Unit",
 		logPane,
-		driver.Present("Stage: Unit"),
+		driver.BorderNoteRegex(stageScopeNote),
 		driver.Present(webappUnitLogMarker),
 	)
 }

@@ -138,7 +138,7 @@ func runJobBuildMasterDetail(ctx context.Context, sc *ScenarioContext) error {
 		return fmt.Errorf("moving focused stage in [2] stages to Unit: %w", err)
 	}
 	if err := mustWait(ctx, sess, "verifying Unit selected in job [2] stages preview",
-		jobStagesPane, selectedStage("Unit")); err != nil {
+		jobStagesPane, selectedTimelineStage("Unit")); err != nil {
 		return err
 	}
 	if err := snap(ctx, sess, "jb-03-job-stage-focused"); err != nil {
@@ -157,7 +157,7 @@ func runJobBuildMasterDetail(ctx context.Context, sc *ScenarioContext) error {
 		return err
 	}
 	if err := mustWait(ctx, sess, "verifying build opened focused on Unit stage",
-		driver.PaneRegionRegex(navStagesRe), selectedStage("Unit")); err != nil {
+		driver.PaneRegionRegex(navStagesRe), selectedTimelineStage("Unit")); err != nil {
 		return err
 	}
 	if err := mustWait(ctx, sess, "verifying [2] steps reflects Stage: Unit",
@@ -192,15 +192,15 @@ func runJobBuildMasterDetail(ctx context.Context, sc *ScenarioContext) error {
 		return err
 	}
 
-	// Verify Back (`b`) to Home and Forward (`]`) back to the job.
+	// Verify Back (`b`) returns to the previous build entry (Ctrl+J pushed job) and Forward (`]`) reopens the job.
 	if err := sess.SendKeys(ctx, "b"); err != nil {
-		return fmt.Errorf("navigating back from %s to home: %w", webappJobPath, err)
+		return fmt.Errorf("navigating back from %s to build #%d: %w", webappJobPath, newest, err)
 	}
-	if _, err := sess.WaitCrumb(ctx, navHomeCrumbRe, driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("waiting for home breadcrumb after back: %w", err)
+	buildBackCrumbRe := webappCrumbRegex(fmt.Sprintf("  %d  console", newest))
+	if _, err := sess.WaitCrumb(ctx, buildBackCrumbRe, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("waiting for build #%d breadcrumb after back: %w", newest, err)
 	}
-	if err := mustWait(ctx, sess, "verifying home active after back",
-		driver.ScreenRegion(), driver.Present("Server"), driver.Absent("Health Score:")); err != nil {
+	if err := waitBuildLoaded(ctx, sess, newest); err != nil {
 		return err
 	}
 	if err := sess.SendKeys(ctx, "]"); err != nil {
@@ -356,6 +356,10 @@ func openJobViaGlobalSearch(
 		return waitJobBuildSelected(ctx, sess, wantBuildNum)
 	}
 	return nil
+}
+
+func selectedTimelineStage(stageName string) driver.Clause {
+	return driver.PresentRegex(regexp.MustCompile(`^\s*▸\s+(?:[├└]─\s+)?\S+\s+` + regexp.QuoteMeta(stageName) + `\s*(?:│|$)`))
 }
 
 func webappCrumbRegex(suffix string) *regexp.Regexp {
