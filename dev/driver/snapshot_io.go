@@ -56,13 +56,14 @@ type SnapshotOptions struct {
 
 // ciEnvVars lists environment variables that indicate a CI runner where
 // rewriting or auto-accepting visual snapshot baselines is forbidden.
+// JENKINS_URL is intentionally excluded because developers working on JenkTui
+// frequently export it locally.
 var ciEnvVars = []string{
 	"CI",
 	"GITHUB_ACTIONS",
 	"BUILDKITE",
 	"GITLAB_CI",
 	"CIRCLECI",
-	"JENKINS_URL",
 	"TRAVIS",
 	"TF_BUILD",
 }

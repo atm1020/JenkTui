@@ -80,6 +80,22 @@ func TestCompareSnapshotRefusesUpdateInCI(t *testing.T) {
 	}
 }
 
+func TestIsCIEnvIgnoresJenkinsURL(t *testing.T) {
+	for _, key := range ciEnvVars {
+		t.Setenv(key, "")
+	}
+	t.Setenv("JENKINS_URL", "http://127.0.0.1:8080")
+	if IsCIEnv() {
+		t.Fatalf("expected JENKINS_URL alone not to trigger IsCIEnv")
+	}
+
+	dir := t.TempDir()
+	base := filepath.Join(dir, "favorites")
+	if err := SaveBaseline(base, SnapshotMetadata{Theme: "default"}, ParseFrame(sampleDialogANSI()), nil, true); err != nil {
+		t.Fatalf("expected local SaveBaseline to succeed with JENKINS_URL set, got %v", err)
+	}
+}
+
 func TestCompareSnapshotWritesMismatchEvidence(t *testing.T) {
 	t.Setenv("CI", "")
 	t.Setenv("GITHUB_ACTIONS", "")
