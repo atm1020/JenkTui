@@ -236,10 +236,12 @@ func (f *fakeDriverSession) TypeRedacted(_ context.Context, text string) error {
 	f.redactedTypes = append(f.redactedTypes, text)
 	return nil
 }
+
 func (f *fakeDriverSession) Resize(_ context.Context, cols, rows int) error {
 	f.resizes = append(f.resizes, [2]int{cols, rows})
 	return nil
 }
+
 func (f *fakeDriverSession) QueryDB(_ context.Context, _ string) (string, error) {
 	return "cnt\n---\n0\n", nil
 }
