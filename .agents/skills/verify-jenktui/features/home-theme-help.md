@@ -72,22 +72,19 @@ Steps:
   - Run `$J crumb RUN 'admin.*home'`, then `$J snap RUN home`.
   - Confirm `head -n -1 dist/verify/RUN/home.ansi | grep -c '\[48;'` prints `0`
     (no per-cell base background leaks above the footer).
-- **Narrow-terminal footer degradation.**
-  - Launch `JT_COLS=48 JT_ROWS=20 $J up RUN`, run `$J crumb RUN 'admin.*home'`,
-    and snap `footer-narrow-48`. Verify `admin · Local`, `home`, and `? help`
-    remain intact on a single footer row without wrapping or clipping.
-    *Intentional contract change (ATM-59):* previously this recipe expected
-    `admin` to stay visible while `· Local` dropped at `48×20`; however,
-    `src/ui/components/footer/footer.go` `renderFitted` allocates
-    `idBudget = 18` at 48 columns with no toast (`48 - 9 (help+sep) - 19 (minMid) - 2 = 18`),
-    and the badge ` admin · Local` is 17 columns, so `Local` legitimately stays
-    visible without wrapping or clipping (the identity badge degrades only when
-    narrower than the fitted budget). Confirmed live in
-    `home-layout-48x20` (`dist/e2e/e2e-12270107-579090c7`, 2328ms).
-  - Launch `JT_COLS=20 JT_ROWS=20 $J up RUN2` (after `down` or with a separate
-    RUN), wait for `home`, and snap `footer-narrow-20`. Verify `? help` compacts
-    to `?` cleanly (widths 12–23) on a single footer row without wrapping or
-    overflowing.
+- **Minimum terminal size guard (80x24).**
+  - Terminals smaller than `80x24` in either dimension (`styles.MinTerminalWidth`
+    × `styles.MinTerminalHeight`) replace the active UI (including open dialogs)
+    with a centered, styled guard message:
+    `Terminal too small: need at least 80x24, have WxH. Resize to continue.`
+  - Nothing else is drawn (no header, footer, or SGR 48 background escapes),
+    and only the configured Quit key and `Ctrl+C` are active. Resizing back to
+    `≥ 80x24` restores the previous view/dialog state intact.
+  - Launch `JT_COLS=48 JT_ROWS=20 $J up RUN` (reports state
+    `terminal-too-small`) and verify the guard message is shown cleanly with no
+    chrome. Also verify `JT_COLS=20 JT_ROWS=20` wraps cleanly without
+    overflowing, and verify boundary checks: `80x24` is usable home, `79x24` and
+    `80x23` show the guard, and resizing back to `80x24` recovers home.
 - **Theme.**
   - Record the colors with
     `before=$(tmux -L jtv-RUN capture-pane -p -e -t jt | md5sum)`.
@@ -141,7 +138,7 @@ and `48×13` scroll clamping `1-8/11` / `2-4/11` / `9-11/11`; plus 2026-12-21
 - `home-authenticated` (smoke): `home-theme-help/start-single-server` (`160×45` baseline).
 - `home-restart-state` (smoke): `home-theme-help/theme-key`, `home-theme-help/theme-restart`.
 - `home-layout-120x35`, `home-layout-80x24` (full): Home splash, footer identity/route/`? help`, and zero SGR-48 leaks above the footer.
-- `home-layout-48x20`, `home-layout-20x20` (full): `home-theme-help/narrow-footer`.
+- `home-layout-48x20`, `home-layout-20x20`, `terminal-min-size-boundaries` (full): `home-theme-help/min-terminal-size` (guard below `80x24`, `79x24` / `80x23` boundaries, and resize recovery to `80x24`).
 - `theme-selector-controls` (full): `home-theme-help/theme-key`, `home-theme-help/theme-palette`, `home-theme-help/theme-restart`, `command-palette/open-key`.
 - `help-palette-controls` (full): `home-theme-help/help-key`, `home-theme-help/help-palette`, `job-and-build/build-help` (pane-sensitive `zoom stages` vs `zoom log`).
 - Remaining recipe-only gaps: `home-theme-help/start-remembered-server`, `home-theme-help/start-from-picker`.
