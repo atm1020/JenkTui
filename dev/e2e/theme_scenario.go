@@ -150,7 +150,7 @@ func verifyThemePaletteFilterCommit(ctx context.Context, sess DriverSession) err
 		return fmt.Errorf("dispatching Change Theme from palette: %w", err)
 	}
 	if err := sess.WaitRegionGone(ctx, driver.DialogRegion("Command Palette"), driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("Command Palette did not close after dispatching Change Theme: %w", err)
+		return fmt.Errorf("command palette did not close after dispatching Change Theme: %w", err)
 	}
 	if err := mustWait(ctx, sess, "Select Theme opened from palette",
 		driver.DialogRegion("Select Theme"),

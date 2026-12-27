@@ -149,7 +149,7 @@ func verifyCommandPaletteGuardsAndDispatch(ctx context.Context, sess DriverSessi
 		Region:     driver.DialogRegion("Command Palette"),
 		RegionGone: true,
 	}); err != nil {
-		return fmt.Errorf("Command Palette opened while Global Search input had focus: %w", err)
+		return fmt.Errorf("command palette opened while Global Search input had focus: %w", err)
 	}
 	if err := snap(ctx, sess, "palette-input-capture"); err != nil {
 		return err
@@ -158,7 +158,7 @@ func verifyCommandPaletteGuardsAndDispatch(ctx context.Context, sess DriverSessi
 		return fmt.Errorf("closing Global Search: %w", err)
 	}
 	if err := sess.WaitRegionGone(ctx, driver.DialogRegion("Global Search"), driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("Global Search did not close: %w", err)
+		return fmt.Errorf("global search did not close: %w", err)
 	}
 
 	// Open Command Palette, verify transparency, empty filter, and dismissal.
@@ -199,7 +199,7 @@ func verifyCommandPaletteGuardsAndDispatch(ctx context.Context, sess DriverSessi
 			driver.NoSelection(),
 		},
 	}); err != nil {
-		return fmt.Errorf("Enter on empty command palette did not stay in empty state: %w", err)
+		return fmt.Errorf("pressing Enter on empty command palette did not stay in empty state: %w", err)
 	}
 	if err := snap(ctx, sess, "palette-empty-filter"); err != nil {
 		return err
@@ -208,7 +208,7 @@ func verifyCommandPaletteGuardsAndDispatch(ctx context.Context, sess DriverSessi
 		return fmt.Errorf("dismissing Command Palette with Escape: %w", err)
 	}
 	if err := sess.WaitRegionGone(ctx, driver.DialogRegion("Command Palette"), driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("Command Palette did not disappear on Escape: %w", err)
+		return fmt.Errorf("command palette did not disappear on Escape: %w", err)
 	}
 
 	// Dispatch Show Help via Command Palette (alias: keybindings).
@@ -234,10 +234,10 @@ func verifyCommandPaletteGuardsAndDispatch(ctx context.Context, sess DriverSessi
 		return fmt.Errorf("dispatching Show Help: %w", err)
 	}
 	if err := sess.WaitRegionGone(ctx, driver.DialogRegion("Command Palette"), driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("Command Palette did not disappear after Show Help: %w", err)
+		return fmt.Errorf("command palette did not disappear after Show Help: %w", err)
 	}
 	if _, err := sess.Wait(ctx, helpGlobalThemeRe, driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("Show Help from palette did not open full global help: %w", err)
+		return fmt.Errorf("dispatching Show Help from palette did not open full global help: %w", err)
 	}
 	if err := snap(ctx, sess, "help-from-palette"); err != nil {
 		return err
@@ -280,7 +280,7 @@ func verifyNotificationStyleLifecycle(ctx context.Context, sess DriverSession) e
 			return fmt.Errorf("selecting notification style %q: %w", st.query, err)
 		}
 		if err := sess.WaitRegionGone(ctx, driver.DialogRegion("Notification Style"), driver.DefaultWaitTimeout); err != nil {
-			return fmt.Errorf("Notification Style dialog did not close after %q: %w", st.query, err)
+			return fmt.Errorf("notification style dialog did not close after %q: %w", st.query, err)
 		}
 		if _, err := sess.WaitCrumb(ctx, notificationSavedCrumbRe, driver.DefaultWaitTimeout); err != nil {
 			return fmt.Errorf("missing save toast after notification style %q: %w", st.query, err)
@@ -316,7 +316,7 @@ func verifyNotificationStyleLifecycle(ctx context.Context, sess DriverSession) e
 		return fmt.Errorf("canceling Notification Style dialog: %w", err)
 	}
 	if err := sess.WaitRegionGone(ctx, driver.DialogRegion("Notification Style"), driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("Notification Style dialog did not disappear on Escape: %w", err)
+		return fmt.Errorf("notification style dialog did not disappear on Escape: %w", err)
 	}
 	gotDesktop, gotSound, err := readConfigNotification(sess.HomeDir())
 	if err != nil {
@@ -352,7 +352,7 @@ func openNotificationStyleFromPalette(ctx context.Context, sess DriverSession) e
 		return fmt.Errorf("opening Notification Style dialog: %w", err)
 	}
 	if err := sess.WaitRegionGone(ctx, driver.DialogRegion("Command Palette"), driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("Command Palette did not disappear before Notification Style: %w", err)
+		return fmt.Errorf("command palette did not disappear before Notification Style: %w", err)
 	}
 	return mustWait(ctx, sess, "Notification Style dialog open",
 		driver.DialogRegion("Notification Style"),
@@ -383,12 +383,12 @@ func verifyBuildPaneSensitiveHelp(ctx context.Context, sess DriverSession) error
 		return fmt.Errorf("opening Stages pane help: %w", err)
 	}
 	if _, err := sess.Wait(ctx, helpZoomStagesRe, driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("Stages pane help missing 'zoom stages': %w", err)
+		return fmt.Errorf("stages pane help missing 'zoom stages': %w", err)
 	}
 	if screen, err := sess.Screen(ctx); err != nil {
 		return err
 	} else if helpZoomLogRe.MatchString(screen) {
-		return fmt.Errorf("Stages pane help unexpectedly showed 'zoom log'")
+		return fmt.Errorf("stages pane help unexpectedly showed 'zoom log'")
 	}
 	if err := snap(ctx, sess, "help-build-stages"); err != nil {
 		return err
@@ -405,12 +405,12 @@ func verifyBuildPaneSensitiveHelp(ctx context.Context, sess DriverSession) error
 		return fmt.Errorf("opening Log pane help: %w", err)
 	}
 	if _, err := sess.Wait(ctx, helpZoomLogRe, driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("Log pane help missing 'zoom log': %w", err)
+		return fmt.Errorf("log pane help missing 'zoom log': %w", err)
 	}
 	if screen, err := sess.Screen(ctx); err != nil {
 		return err
 	} else if helpZoomStagesRe.MatchString(screen) {
-		return fmt.Errorf("Log pane help unexpectedly showed 'zoom stages'")
+		return fmt.Errorf("log pane help unexpectedly showed 'zoom stages'")
 	}
 	if err := snap(ctx, sess, "help-build-log"); err != nil {
 		return err
