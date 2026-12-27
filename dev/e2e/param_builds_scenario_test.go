@@ -6,7 +6,7 @@ import (
 )
 
 func TestValidateParamJobIdle(t *testing.T) {
-	ok := paramJobState{
+	ok := triggerJob{
 		FullName:        allParamJobPath,
 		Buildable:       true,
 		NextBuildNumber: 1,
@@ -15,26 +15,14 @@ func TestValidateParamJobIdle(t *testing.T) {
 		t.Fatalf("expected idle job to pass, got %v", err)
 	}
 
-	busy := paramJobState{
+	busy := triggerJob{
 		FullName:        allParamJobPath,
 		Buildable:       true,
 		NextBuildNumber: 2,
-		Builds:          []paramBuild{{Number: 1, Building: true}},
+		Builds:          []triggerBuild{{Number: 1, Building: true}},
 	}
 	if err := validateParamJobIdle(busy, allParamJobPath); err == nil {
 		t.Fatal("expected building job to fail idle validation")
-	}
-}
-
-func TestValidateParamJobUnchanged(t *testing.T) {
-	before := paramJobState{FullName: allParamJobPath, NextBuildNumber: 2, Builds: []paramBuild{{Number: 1, Result: "SUCCESS"}}}
-	if err := validateParamJobUnchanged(before, before); err != nil {
-		t.Fatalf("expected identical state to pass, got %v", err)
-	}
-	after := before
-	after.NextBuildNumber = 3
-	if err := validateParamJobUnchanged(before, after); err == nil {
-		t.Fatal("expected changed nextBuildNumber to fail")
 	}
 }
 

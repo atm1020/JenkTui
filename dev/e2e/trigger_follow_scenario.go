@@ -156,6 +156,10 @@ func waitMyRunsRow(ctx context.Context, sess DriverSession, number int64, label 
 }
 
 func verifyTriggerPersistence(ctx context.Context, sess DriverSession, jobURL string, build triggerBuild) error {
+	return verifyJobTriggerPersistence(ctx, sess, triggerJobDisplay, jobURL, build)
+}
+
+func verifyJobTriggerPersistence(ctx context.Context, sess DriverSession, jobDisplay, jobURL string, build triggerBuild) error {
 	runs, err := queryTriggerRows[observedTriggerRun](ctx, sess, triggerRunsQuery)
 	if err != nil {
 		return err
@@ -164,7 +168,7 @@ func verifyTriggerPersistence(ctx context.Context, sess DriverSession, jobURL st
 	if err != nil {
 		return err
 	}
-	return validateTriggerPersistence(runs, intents, jobURL, build)
+	return validateJobTriggerPersistence(runs, intents, jobDisplay, jobURL, build)
 }
 
 func queryTriggerRows[T any](ctx context.Context, sess DriverSession, query string) ([]T, error) {
@@ -185,12 +189,16 @@ func queryTriggerRows[T any](ctx context.Context, sess DriverSession, query stri
 }
 
 func validateTriggerPersistence(runs []observedTriggerRun, intents []observedTriggerIntent, jobURL string, build triggerBuild) error {
+	return validateJobTriggerPersistence(runs, intents, triggerJobDisplay, jobURL, build)
+}
+
+func validateJobTriggerPersistence(runs []observedTriggerRun, intents []observedTriggerIntent, jobDisplay, jobURL string, build triggerBuild) error {
 	id := strconv.FormatInt(build.Number, 10)
 	if len(runs) != 1 {
 		return fmt.Errorf("expected exactly one persisted My Runs row, got %d: %+v", len(runs), runs)
 	}
 	run := runs[0]
-	if run.URL != jobURL || run.Server != favoritesServerID || run.Job != triggerJobDisplay ||
+	if run.URL != jobURL || run.Server != favoritesServerID || run.Job != jobDisplay ||
 		run.Build != id || run.Status != build.Result || run.EndTime <= 0 {
 		return fmt.Errorf("persisted My Runs row disagrees with terminal Jenkins build %+v on local/%s: %+v (stored status %q)", build, jobURL, run, run.Status)
 	}

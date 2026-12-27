@@ -13,6 +13,7 @@ const (
 	scenarioParamBuildsDynamic = "param-builds-dynamic"
 	dynRefJobName              = "dynamic-reference-summary"
 	dynRefJobPath              = "Dynamic/dynamic-reference-summary"
+	dynRefJobDisplay           = "Dynamic  dynamic-reference-summary"
 	dynRefJobParent            = "Dynamic"
 	dynRefJobURLPath           = "/job/Dynamic/job/dynamic-reference-summary"
 	dynRefJobAPI               = dynRefJobURLPath + "/api/json?tree=fullName,buildable,inQueue,nextBuildNumber,builds[number,queueId,building,result]"
@@ -38,7 +39,7 @@ func runParamBuildsDynamic(ctx context.Context, sc *ScenarioContext) error {
 	}
 
 	sess := sc.Session()
-	baseline, err := observeParamJob(ctx, sess, dynRefJobAPI, "dynamic-reference-summary baseline")
+	baseline, err := observeJobState(ctx, sess, dynRefJobAPI, "dynamic-reference-summary baseline")
 	if err != nil {
 		return err
 	}
@@ -51,7 +52,7 @@ func runParamBuildsDynamic(ctx context.Context, sc *ScenarioContext) error {
 	}
 	if err := mustWait(ctx, sess, "verifying dynamic-reference-summary job page ready",
 		driver.ScreenRegion(),
-		driver.Present("Dynamic  dynamic-reference-summary"),
+		driver.Present(dynRefJobDisplay),
 		driver.AbsentRegex(navLoadingRe),
 	); err != nil {
 		return err
@@ -206,11 +207,11 @@ func runParamBuildsDynamic(ctx context.Context, sc *ScenarioContext) error {
 	}
 
 	jobURL := strings.TrimRight(sc.Env.JenkinsURL, "/") + dynRefJobURLPath + "/"
-	queueID, err := readParamTriggerReceipt(ctx, sess, jobURL)
+	queueID, err := readParamTriggerReceipt(ctx, sess, jobURL, false)
 	if err != nil {
 		return err
 	}
-	build, err := waitForParamBuild(ctx, sess, dynRefJobAPI, baseline, queueID)
+	build, err := waitForJobBuild(ctx, sess, dynRefJobAPI, baseline, queueID)
 	if err != nil {
 		return err
 	}
@@ -239,5 +240,5 @@ func runParamBuildsDynamic(ctx context.Context, sc *ScenarioContext) error {
 	if err := sess.Note(fmt.Sprintf("verified dynamic Jenkins build #%d params=%v result=%s", build.Number, params, details.Result)); err != nil {
 		return err
 	}
-	return verifyParamRunTracked(ctx, sess, dynRefJobName, build.Number, "SUCCESS")
+	return verifyParamTriggerPersistence(ctx, sess, dynRefJobDisplay, jobURL, build, false)
 }

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -16,11 +15,11 @@ const (
 	scenarioParamBuildsOrdinary = "param-builds-ordinary"
 	allParamJobName             = "all-param-types"
 	allParamJobPath             = "QA/all-param-types"
+	allParamJobDisplay          = "QA  all-param-types"
 	allParamJobParent           = "QA"
 	allParamJobURLPath          = "/job/QA/job/all-param-types"
 	allParamJobAPI              = allParamJobURLPath + "/api/json?tree=fullName,buildable,inQueue,nextBuildNumber,builds[number,queueId,building,result]"
 	allParamDialogTitle         = "Build all-param-types"
-	paramBuildRunTimeout        = 90 * time.Second
 )
 
 var (
@@ -28,21 +27,6 @@ var (
 	allParamBuildCrumbRe = regexp.MustCompile(`QA.*all-param-types.*`)
 	allParamTriggeredRe  = regexp.MustCompile(`Build triggered, polling started:.*all-param-types`)
 )
-
-type paramJobState struct {
-	FullName        string       `json:"fullName"`
-	Buildable       bool         `json:"buildable"`
-	InQueue         bool         `json:"inQueue"`
-	NextBuildNumber int64        `json:"nextBuildNumber"`
-	Builds          []paramBuild `json:"builds"`
-}
-
-type paramBuild struct {
-	Number   int64  `json:"number"`
-	QueueID  int64  `json:"queueId"`
-	Building bool   `json:"building"`
-	Result   string `json:"result"`
-}
 
 type paramBuildAction struct {
 	Parameters []paramBuildValue `json:"parameters"`
@@ -113,7 +97,7 @@ func runParamBuildsOrdinary(ctx context.Context, sc *ScenarioContext) error {
 		return fmt.Errorf("home screen did not show proxy server URL %q: %w", proxy.URL(), err)
 	}
 
-	baseline, err := observeParamJob(ctx, sess, allParamJobAPI, "all-param-types baseline")
+	baseline, err := observeJobState(ctx, sess, allParamJobAPI, "all-param-types baseline")
 	if err != nil {
 		return err
 	}
@@ -126,7 +110,7 @@ func runParamBuildsOrdinary(ctx context.Context, sc *ScenarioContext) error {
 	}
 	if err := mustWait(ctx, sess, "verifying all-param-types job page ready",
 		driver.ScreenRegion(),
-		driver.Present("QA  all-param-types"),
+		driver.Present(allParamJobDisplay),
 		driver.AbsentRegex(navLoadingRe),
 	); err != nil {
 		return err
@@ -179,12 +163,19 @@ func runParamBuildsOrdinary(ctx context.Context, sc *ScenarioContext) error {
 	}
 	proxy.Clear()
 
-	afterErr, err := observeParamJob(ctx, sess, allParamJobAPI, "Jenkins after controlled HTTP 500")
+	jobURL := strings.TrimRight(proxy.URL(), "/") + allParamJobURLPath + "/"
+	afterErr, err := observeJobState(ctx, sess, allParamJobAPI, "Jenkins after controlled HTTP 500")
 	if err != nil {
 		return err
 	}
-	if err := validateParamJobUnchanged(baseline, afterErr); err != nil {
+	if err := validateTriggerCancellation(baseline, afterErr); err != nil {
 		return fmt.Errorf("controlled HTTP 500 error changed Jenkins state: %w", err)
+	}
+	if err := assertTableRowCount(ctx, sess, "runs", 0); err != nil {
+		return err
+	}
+	if err := verifyFailedTriggerIntent(ctx, sess, jobURL); err != nil {
+		return err
 	}
 
 	// 4. Reopen form, fill again, and submit cleanly through the UI.
@@ -210,13 +201,12 @@ func runParamBuildsOrdinary(ctx context.Context, sc *ScenarioContext) error {
 		return err
 	}
 
-	jobURL := strings.TrimRight(proxy.URL(), "/") + allParamJobURLPath + "/"
-	queueID, err := readParamTriggerReceipt(ctx, sess, jobURL)
+	queueID, err := readParamTriggerReceipt(ctx, sess, jobURL, true)
 	if err != nil {
 		return err
 	}
 
-	build, err := waitForParamBuild(ctx, sess, allParamJobAPI, baseline, queueID)
+	build, err := waitForJobBuild(ctx, sess, allParamJobAPI, baseline, queueID)
 	if err != nil {
 		return err
 	}
@@ -242,8 +232,8 @@ func runParamBuildsOrdinary(ctx context.Context, sc *ScenarioContext) error {
 		return err
 	}
 
-	// Verify local SQLite tracking in runs table.
-	if err := verifyParamRunTracked(ctx, sess, allParamJobName, build.Number, "SUCCESS"); err != nil {
+	// Verify local SQLite tracking (runs + resolved trigger_intents + prior failed HTTP 500 intent).
+	if err := verifyParamTriggerPersistence(ctx, sess, allParamJobDisplay, jobURL, build, true); err != nil {
 		return err
 	}
 
@@ -266,7 +256,7 @@ func openParamForm(ctx context.Context, sess DriverSession, title, subtitle stri
 	)
 }
 
-func openAndCancelParamForm(ctx context.Context, sess DriverSession, baseline paramJobState) error {
+func openAndCancelParamForm(ctx context.Context, sess DriverSession, baseline triggerJob) error {
 	if err := openParamForm(ctx, sess, allParamDialogTitle, "APP_NAME"); err != nil {
 		return err
 	}
@@ -298,11 +288,11 @@ func openAndCancelParamForm(ctx context.Context, sess DriverSession, baseline pa
 	); err != nil {
 		return err
 	}
-	after, err := observeParamJob(ctx, sess, allParamJobAPI, "Jenkins after param form cancel")
+	after, err := observeJobState(ctx, sess, allParamJobAPI, "Jenkins after param form cancel")
 	if err != nil {
 		return err
 	}
-	if err := validateParamJobUnchanged(baseline, after); err != nil {
+	if err := validateTriggerCancellation(baseline, after); err != nil {
 		return fmt.Errorf("cancelling parameter form changed Jenkins: %w", err)
 	}
 	return assertTableRowCount(ctx, sess, "trigger_intents", 0)
@@ -439,18 +429,6 @@ func verifyParamFormFromMyRuns(ctx context.Context, sess DriverSession, jobName 
 	return sess.WaitRegionGone(ctx, driver.DialogRegion(allParamDialogTitle), driver.DefaultWaitTimeout)
 }
 
-func observeParamJob(ctx context.Context, sess DriverSession, apiPath, label string) (paramJobState, error) {
-	var job paramJobState
-	body, err := sess.Jenkins(ctx, apiPath)
-	if err != nil {
-		return job, fmt.Errorf("%s: %w", label, err)
-	}
-	if err := json.Unmarshal(body, &job); err != nil {
-		return job, fmt.Errorf("decoding %s: %w", label, err)
-	}
-	return job, sess.Note(fmt.Sprintf("%s: next=%d builds=%d inQueue=%t", label, job.NextBuildNumber, len(job.Builds), job.InQueue))
-}
-
 func observeParamBuildDetails(ctx context.Context, sess DriverSession, buildURLPath string) (paramBuildDetails, error) {
 	var details paramBuildDetails
 	body, err := sess.Jenkins(ctx, buildURLPath+"/api/json?tree=number,queueId,result,actions[parameters[name,value]]")
@@ -463,7 +441,7 @@ func observeParamBuildDetails(ctx context.Context, sess DriverSession, buildURLP
 	return details, nil
 }
 
-func validateParamJobIdle(job paramJobState, wantFullName string) error {
+func validateParamJobIdle(job triggerJob, wantFullName string) error {
 	if job.FullName != wantFullName || !job.Buildable || job.InQueue {
 		return fmt.Errorf("expected idle buildable %s, got %+v", wantFullName, job)
 	}
@@ -475,35 +453,52 @@ func validateParamJobIdle(job paramJobState, wantFullName string) error {
 	return nil
 }
 
-func validateParamJobUnchanged(before, after paramJobState) error {
-	if before.FullName != after.FullName || after.InQueue || before.NextBuildNumber != after.NextBuildNumber || len(before.Builds) != len(after.Builds) {
-		return fmt.Errorf("Jenkins state changed: before=(next=%d builds=%d) after=(next=%d builds=%d inQueue=%t)",
-			before.NextBuildNumber, len(before.Builds), after.NextBuildNumber, len(after.Builds), after.InQueue)
-	}
-	return nil
-}
-
-const paramQueueReceiptQuery = `SELECT server_id, job_url, queue_id FROM trigger_intents WHERE queue_id IS NOT NULL AND queue_id > 0`
-
-func readParamTriggerReceipt(ctx context.Context, sess DriverSession, jobURL string) (int64, error) {
+func readParamTriggerReceipt(ctx context.Context, sess DriverSession, jobURL string, expectPriorFailed bool) (int64, error) {
 	var receiptID int64
 	err := driver.PollObservation(ctx, driver.DefaultWaitTimeout, 250*time.Millisecond, func(ctx context.Context) (bool, error) {
-		out, err := sess.QueryDB(ctx, paramQueueReceiptQuery)
+		if !expectPriorFailed {
+			out, err := sess.QueryDB(ctx, triggerReceiptQuery)
+			if err != nil {
+				return false, err
+			}
+			rows, err := parseTableRows(out)
+			if err != nil {
+				return false, err
+			}
+			if len(rows) == 0 {
+				return false, nil
+			}
+			if len(rows) == 1 && len(rows[0]) == 3 && rows[0][2] == "0" {
+				return false, nil
+			}
+			id, err := validateTriggerReceipt(out, jobURL)
+			if err != nil {
+				return false, err
+			}
+			receiptID = id
+			return true, nil
+		}
+		intents, err := queryTriggerRows[observedTriggerIntent](ctx, sess, triggerIntentsQuery)
 		if err != nil {
 			return false, err
 		}
-		rows, err := parseTableRows(out)
-		if err != nil {
-			return false, err
+		failed, active := splitTriggerIntents(intents)
+		if len(failed) != 1 {
+			return false, fmt.Errorf("expected 1 prior failed intent, got %+v", intents)
 		}
-		if len(rows) == 0 {
+		if len(active) == 0 {
 			return false, nil
 		}
-		id, err := validateTriggerReceipt(out, jobURL)
-		if err != nil {
-			return false, err
+		if len(active) != 1 {
+			return false, fmt.Errorf("expected 1 active intent, got %+v", active)
 		}
-		receiptID = id
+		if active[0].URL != jobURL || active[0].Server != favoritesServerID {
+			return false, fmt.Errorf("unexpected trigger intent for %s on Local: %+v", jobURL, active[0])
+		}
+		if active[0].QueueID <= 0 {
+			return false, nil
+		}
+		receiptID = active[0].QueueID
 		return true, nil
 	})
 	if err != nil {
@@ -512,25 +507,61 @@ func readParamTriggerReceipt(ctx context.Context, sess DriverSession, jobURL str
 	return receiptID, nil
 }
 
-func waitForParamBuild(ctx context.Context, sess DriverSession, apiPath string, baseline paramJobState, queueID int64) (paramBuild, error) {
-	var found paramBuild
-	err := driver.PollObservation(ctx, paramBuildRunTimeout, time.Second, func(ctx context.Context) (bool, error) {
-		job, err := observeParamJob(ctx, sess, apiPath, "Jenkins polling param build")
+func splitTriggerIntents(intents []observedTriggerIntent) (failed, rest []observedTriggerIntent) {
+	for _, intent := range intents {
+		if intent.State == "failed" {
+			failed = append(failed, intent)
+		} else {
+			rest = append(rest, intent)
+		}
+	}
+	return failed, rest
+}
+
+func verifyFailedTriggerIntent(ctx context.Context, sess DriverSession, jobURL string) error {
+	intents, err := queryTriggerRows[observedTriggerIntent](ctx, sess, triggerIntentsQuery)
+	if err != nil {
+		return err
+	}
+	if len(intents) != 1 {
+		return fmt.Errorf("expected 1 failed trigger intent after HTTP 500, got %d: %+v", len(intents), intents)
+	}
+	got := intents[0]
+	if got.URL != jobURL || got.Server != favoritesServerID || got.QueueID != 0 || got.Build != "" || got.State != "failed" || got.ResolvedAt <= 0 {
+		return fmt.Errorf("unexpected failed trigger intent after HTTP 500 on local/%s: %+v", jobURL, got)
+	}
+	return nil
+}
+
+func verifyParamTriggerPersistence(ctx context.Context, sess DriverSession, jobDisplay, jobURL string, build triggerBuild, expectPriorFailed bool) error {
+	if !expectPriorFailed {
+		return verifyJobTriggerPersistence(ctx, sess, jobDisplay, jobURL, build)
+	}
+	return driver.PollObservation(ctx, 30*time.Second, time.Second, func(ctx context.Context) (bool, error) {
+		runs, err := queryTriggerRows[observedTriggerRun](ctx, sess, triggerRunsQuery)
 		if err != nil {
 			return false, err
 		}
-		for _, b := range job.Builds {
-			if b.QueueID == queueID && b.Number == baseline.NextBuildNumber {
-				found = b
-				return !b.Building && b.Result != "", nil
-			}
+		if len(runs) == 0 || runs[0].EndTime <= 0 {
+			return false, nil
 		}
-		return false, nil
+		intents, err := queryTriggerRows[observedTriggerIntent](ctx, sess, triggerIntentsQuery)
+		if err != nil {
+			return false, err
+		}
+		failed, rest := splitTriggerIntents(intents)
+		if len(failed) != 1 {
+			return false, fmt.Errorf("expected 1 failed intent from controlled HTTP 500, got %+v", intents)
+		}
+		f := failed[0]
+		if f.URL != jobURL || f.Server != favoritesServerID || f.QueueID != 0 || f.Build != "" || f.ResolvedAt <= 0 {
+			return false, fmt.Errorf("unexpected failed intent from controlled HTTP 500 on local/%s: %+v", jobURL, f)
+		}
+		if len(rest) != 1 || rest[0].ResolvedAt <= 0 {
+			return false, nil
+		}
+		return true, validateJobTriggerPersistence(runs, rest, jobDisplay, jobURL, build)
 	})
-	if err != nil {
-		return paramBuild{}, fmt.Errorf("waiting for build #%d (queue %d) completion: %w", baseline.NextBuildNumber, queueID, err)
-	}
-	return found, nil
 }
 
 func extractBuildParameters(details paramBuildDetails) map[string]string {
@@ -554,25 +585,4 @@ func validateSubmittedParameters(got, want map[string]string) error {
 		}
 	}
 	return nil
-}
-
-func verifyParamRunTracked(ctx context.Context, sess DriverSession, jobName string, buildNum int64, wantStatus string) error {
-	buildStr := strconv.FormatInt(buildNum, 10)
-	query := fmt.Sprintf(`SELECT server_id, job_url, build_id, status FROM runs WHERE build_id = '%s'`, buildStr)
-	return driver.PollObservation(ctx, 30*time.Second, time.Second, func(ctx context.Context) (bool, error) {
-		out, err := sess.QueryDB(ctx, query)
-		if err != nil {
-			return false, err
-		}
-		rows, err := parseTableRows(out)
-		if err != nil {
-			return false, err
-		}
-		for _, row := range rows {
-			if len(row) == 4 && row[0] == favoritesServerID && strings.Contains(row[1], jobName) && row[2] == buildStr && row[3] == wantStatus {
-				return true, nil
-			}
-		}
-		return false, nil
-	})
 }
