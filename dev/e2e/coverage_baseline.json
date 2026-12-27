@@ -23,6 +23,34 @@
       ]
     },
     {
+      "scenario": "home-layout-120x35",
+      "suite": "full",
+      "routes": [
+        "home-theme-help/start-single-server"
+      ]
+    },
+    {
+      "scenario": "home-layout-20x20",
+      "suite": "full",
+      "routes": [
+        "home-theme-help/narrow-footer"
+      ]
+    },
+    {
+      "scenario": "home-layout-48x20",
+      "suite": "full",
+      "routes": [
+        "home-theme-help/narrow-footer"
+      ]
+    },
+    {
+      "scenario": "home-layout-80x24",
+      "suite": "full",
+      "routes": [
+        "home-theme-help/start-single-server"
+      ]
+    },
+    {
       "scenario": "home-restart-state",
       "suite": "smoke",
       "routes": [
@@ -115,7 +143,6 @@
     "favorites/history-container",
     "home-theme-help/start-remembered-server",
     "home-theme-help/start-from-picker",
-    "home-theme-help/narrow-footer",
     "home-theme-help/theme-palette",
     "home-theme-help/help-key",
     "home-theme-help/help-palette",

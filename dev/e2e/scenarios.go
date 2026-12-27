@@ -82,6 +82,9 @@ func registerDefaultScenarios(reg *Registry) error {
 		}
 	}
 	registerReplayBuild(reg)
+	if err := registerHomeLayoutScenarios(reg); err != nil {
+		return err
+	}
 	return nil
 }
 
