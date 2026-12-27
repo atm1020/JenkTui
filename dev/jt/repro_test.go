@@ -231,7 +231,8 @@ func TestCmdReproRetryFlowsWithSameDefaultOutputDir(t *testing.T) {
 	repoRoot := t.TempDir()
 	defaultOut := filepath.Join(repoRoot, "dist", "ci-repro", "run-42-a1-"+ref.Revision[:8])
 	called := 0
-	shouldCancel := false
+	var replayErr error
+	replayVerdict := "reproduced"
 
 	deps := reproDeps{
 		now:            func() time.Time { return time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC) },
@@ -243,13 +244,13 @@ func TestCmdReproRetryFlowsWithSameDefaultOutputDir(t *testing.T) {
 		},
 		replay: func(_ context.Context, _, _, replayOutDir string, _ []string) (ReplayResult, error) {
 			called++
-			if shouldCancel {
-				return ReplayResult{Verdict: "unmet precondition", Step: "setup"}, context.Canceled
+			if replayErr != nil {
+				return ReplayResult{Verdict: replayVerdict, Step: "setup"}, replayErr
 			}
 			if err := os.WriteFile(filepath.Join(replayOutDir, "replay.json"), []byte(`{"verdict":"reproduced"}`), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			return ReplayResult{Verdict: "reproduced", Step: "build-header"}, nil
+			return ReplayResult{Verdict: replayVerdict, Step: "build-header"}, nil
 		},
 	}
 
@@ -278,7 +279,8 @@ func TestCmdReproRetryFlowsWithSameDefaultOutputDir(t *testing.T) {
 	}
 
 	// 4. Interrupted replay -> retry succeeds.
-	shouldCancel = true
+	replayErr = context.Canceled
+	replayVerdict = "unmet precondition"
 	if err := run("--archive", validArchive, "--trust-pr-code", "--allow-mismatch"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected canceled replay error, got %v", err)
 	}
@@ -286,10 +288,22 @@ func TestCmdReproRetryFlowsWithSameDefaultOutputDir(t *testing.T) {
 		t.Fatalf("interrupted replay must not write %s", reproCompleteMarker)
 	}
 
-	// 5. Completed replay writes complete marker and refuses overwriting on rerun.
-	shouldCancel = false
+	// 5. Infrastructure failure (non-context error, no comparison verdict) -> stays retryable.
+	infraErr := errors.New("docker unavailable")
+	replayErr = infraErr
+	replayVerdict = "unmet precondition"
+	if err := run("--archive", validArchive, "--trust-pr-code", "--allow-mismatch"); !errors.Is(err, infraErr) {
+		t.Fatalf("expected infra replay error, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(defaultOut, reproCompleteMarker)); !os.IsNotExist(err) {
+		t.Fatalf("infra replay failure must not write %s", reproCompleteMarker)
+	}
+
+	// 6. Completed replay writes complete marker and refuses overwriting on rerun.
+	replayErr = nil
+	replayVerdict = "reproduced"
 	if err := run("--archive", validArchive, "--trust-pr-code", "--allow-mismatch"); err != nil {
-		t.Fatalf("retry after interrupt failed: %v", err)
+		t.Fatalf("retry after infra failure failed: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(defaultOut, reproCompleteMarker)); err != nil {
 		t.Fatalf("expected %s after completed replay: %v", reproCompleteMarker, err)

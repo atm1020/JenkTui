@@ -266,8 +266,13 @@ func runRepro(ctx context.Context, args []string, deps reproDeps, stdout, _ io.W
 	if werr := writeReproReport(outDir, report); werr != nil {
 		return werr
 	}
-	if ctx.Err() == nil && !errors.Is(replayErr, context.Canceled) && !errors.Is(replayErr, context.DeadlineExceeded) {
-		_ = markReproComplete(outDir)
+	if ctx.Err() == nil && !errors.Is(replayErr, context.Canceled) && !errors.Is(replayErr, context.DeadlineExceeded) && isFinalReplayVerdict(replayRes.Verdict) {
+		if err := markReproComplete(outDir); err != nil {
+			if replayErr != nil {
+				return errors.Join(replayErr, err)
+			}
+			return err
+		}
 	}
 	if err := printReproSummary(stdout, *format, outDir, report); err != nil {
 		return err
@@ -276,6 +281,15 @@ func runRepro(ctx context.Context, args []string, deps reproDeps, stdout, _ io.W
 		return replayErr
 	}
 	return nil
+}
+
+func isFinalReplayVerdict(verdict string) bool {
+	switch verdict {
+	case "reproduced", "not reproduced", "divergent failure":
+		return true
+	default:
+		return false
+	}
 }
 
 func compareSteps(m ReproManifest, replay ReplayResult) *StepComparison {
