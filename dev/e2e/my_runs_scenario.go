@@ -277,14 +277,19 @@ func mustWaitTimeout(ctx context.Context, sess DriverSession, what string, timeo
 	return nil
 }
 
-func verifyMyRunsDBAndJenkins(ctx context.Context, sc *ScenarioContext, sess DriverSession, mobileNum, webappNum int64) error {
-	out, err := sess.QueryDB(ctx, `SELECT json_group_array(json_object(
+func queryActorRunRows(ctx context.Context, sess DriverSession, orderBy string) ([]actorRunRow, error) {
+	query := fmt.Sprintf(`SELECT json_group_array(json_object(
 		'job', job_name, 'server', server_id, 'build', build_id, 'status', status, 'actor', actor
-	)) AS rows FROM runs ORDER BY build_id`)
+	)) AS rows FROM (SELECT job_name, server_id, build_id, status, actor FROM runs ORDER BY %s)`, orderBy)
+	out, err := sess.QueryDB(ctx, query)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	rows, err := decodeActorRunRows(out)
+	return decodeActorRunRows(out)
+}
+
+func verifyMyRunsDBAndJenkins(ctx context.Context, sc *ScenarioContext, sess DriverSession, mobileNum, webappNum int64) error {
+	rows, err := queryActorRunRows(ctx, sess, "build_id")
 	if err != nil {
 		return err
 	}

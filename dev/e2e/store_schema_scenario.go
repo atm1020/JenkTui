@@ -70,11 +70,10 @@ func runStoreUpgradeV1(ctx context.Context, sc *ScenarioContext) error {
 	if err := assertTableRowCount(ctx, sess, "favorites", 1); err != nil {
 		return err
 	}
-	out, err := sess.QueryDB(ctx, `SELECT json_group_array(json_object('job', job_name, 'server', server_id, 'build', build_id, 'status', status, 'actor', actor)) AS rows FROM runs ORDER BY build_id`)
-	if err != nil {
+	if err := assertTableRowCount(ctx, sess, "trigger_intents", 1); err != nil {
 		return err
 	}
-	rows, err := decodeActorRunRows(out)
+	rows, err := queryActorRunRows(ctx, sess, "build_id")
 	if err != nil {
 		return err
 	}

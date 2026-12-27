@@ -112,13 +112,7 @@ func myRunsAgentRowPattern(shortJob string, number int64, status string) *regexp
 }
 
 func verifyActorPersistenceAndJenkins(ctx context.Context, sess DriverSession, humanNum, agentNum, agentQueueID int64) error {
-	out, err := sess.QueryDB(ctx, `SELECT json_group_array(json_object(
-		'job', job_name, 'server', server_id, 'build', build_id, 'status', status, 'actor', actor
-	)) AS rows FROM runs ORDER BY created_at`)
-	if err != nil {
-		return err
-	}
-	rows, err := decodeActorRunRows(out)
+	rows, err := queryActorRunRows(ctx, sess, "created_at")
 	if err != nil {
 		return err
 	}
