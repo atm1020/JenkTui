@@ -75,8 +75,15 @@ Steps:
 - **Narrow-terminal footer degradation.**
   - Launch `JT_COLS=48 JT_ROWS=20 $J up RUN`, run `$J crumb RUN 'admin.*home'`,
     and snap `footer-narrow-48`. Verify `admin · Local`, `home`, and `? help`
-    remain intact on a single footer row without wrapping or clipping (the
-    identity badge degrades only when narrower than the fitted budget).
+    remain intact on a single footer row without wrapping or clipping.
+    *Intentional contract change (ATM-59):* previously this recipe expected
+    `admin` to stay visible while `· Local` dropped at `48×20`; however,
+    `src/ui/components/footer/footer.go` `renderFitted` allocates
+    `idBudget = 18` at 48 columns with no toast (`48 - 9 (help+sep) - 19 (minMid) - 2 = 18`),
+    and the badge ` admin · Local` is 17 columns, so `Local` legitimately stays
+    visible without wrapping or clipping (the identity badge degrades only when
+    narrower than the fitted budget). Confirmed live in
+    `home-layout-48x20` (`dist/e2e/e2e-12270107-579090c7`, 2328ms).
   - Launch `JT_COLS=20 JT_ROWS=20 $J up RUN2` (after `down` or with a separate
     RUN), wait for `home`, and snap `footer-narrow-20`. Verify `? help` compacts
     to `?` cleanly (widths 12–23) on a single footer row without wrapping or
