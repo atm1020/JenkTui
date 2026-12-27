@@ -1,4 +1,10 @@
+const firstLine = (commit) => commit.trimStart().split(/\r?\n/, 1)[0].trim();
+
 module.exports = {
+  ignores: [
+    (commit) => firstLine(commit).startsWith("Merge "),
+    (commit) => /\(ATM-\d+\)$/.test(firstLine(commit)),
+  ],
   rules: {
     "type-case": [2, "always", "lower-case"],
     "type-empty": [2, "never"],
