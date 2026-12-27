@@ -35,8 +35,8 @@ func TestSelectSmokeFixturesExactSelection(t *testing.T) {
 		t.Fatalf("smoke folders = %v, want %v", gotFolders, wantFolders)
 	}
 
-	if len(sel.jobs) != 6 {
-		t.Fatalf("smoke jobs count = %d, want 6", len(sel.jobs))
+	if len(sel.jobs) != 7 {
+		t.Fatalf("smoke jobs count = %d, want 7", len(sel.jobs))
 	}
 
 	mobile := sel.jobs[0]
@@ -55,33 +55,41 @@ func TestSelectSmokeFixturesExactSelection(t *testing.T) {
 		t.Fatalf("smoke-tests smoke builds = %d, want 0", len(smoke.def.builds))
 	}
 
-	webapp := sel.jobs[2]
+	backend := sel.jobs[2]
+	if got := jobPath(backend.def); got != smokeBackendAPIServicePath {
+		t.Fatalf("third smoke job = %q, want %s", got, smokeBackendAPIServicePath)
+	}
+	if len(backend.def.builds) != 0 {
+		t.Fatalf("api-service smoke builds = %d, want 0", len(backend.def.builds))
+	}
+
+	webapp := sel.jobs[3]
 	if got := jobPath(webapp.def); got != smokeWebappBuildPath {
-		t.Fatalf("third smoke job = %q, want %s", got, smokeWebappBuildPath)
+		t.Fatalf("fourth smoke job = %q, want %s", got, smokeWebappBuildPath)
 	}
 	if len(webapp.def.builds) != 2 {
 		t.Fatalf("webapp-build smoke builds = %d, want 2", len(webapp.def.builds))
 	}
 
-	health := sel.jobs[3]
+	health := sel.jobs[4]
 	if got := jobPath(health.def); got != smokeQuickHealthCheckPath {
-		t.Fatalf("fourth smoke job = %q, want %s", got, smokeQuickHealthCheckPath)
+		t.Fatalf("fifth smoke job = %q, want %s", got, smokeQuickHealthCheckPath)
 	}
 	if len(health.def.builds) != 0 {
 		t.Fatalf("quick-health-check smoke builds = %d, want 0", len(health.def.builds))
 	}
 
-	artifact := sel.jobs[4]
+	artifact := sel.jobs[5]
 	if got := jobPath(artifact.def); got != smokeArtifactGeneratorPath {
-		t.Fatalf("fifth smoke job = %q, want %s", got, smokeArtifactGeneratorPath)
+		t.Fatalf("sixth smoke job = %q, want %s", got, smokeArtifactGeneratorPath)
 	}
 	if len(artifact.def.builds) != 1 {
 		t.Fatalf("artifact-generator smoke builds = %d, want 1", len(artifact.def.builds))
 	}
 
-	longScan := sel.jobs[5]
+	longScan := sel.jobs[6]
 	if got := jobPath(longScan.def); got != smokeLongRunningScanPath {
-		t.Fatalf("sixth smoke job = %q, want %s", got, smokeLongRunningScanPath)
+		t.Fatalf("seventh smoke job = %q, want %s", got, smokeLongRunningScanPath)
 	}
 	if len(longScan.def.builds) != 0 {
 		t.Fatalf("long-running-scan smoke builds = %d, want 0", len(longScan.def.builds))
@@ -168,8 +176,8 @@ func TestSelectSmokeFixturesIgnoresUnrelatedMobileApp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("selectSmokeFixtures failed with unrelated mobile-app jobs: %v", err)
 	}
-	if len(sel.jobs) != 6 {
-		t.Fatalf("selected %d jobs, want 6", len(sel.jobs))
+	if len(sel.jobs) != 7 {
+		t.Fatalf("selected %d jobs, want 7", len(sel.jobs))
 	}
 	if got := jobPath(sel.jobs[0].def); got != smokeMobileAppPath {
 		t.Fatalf("selected %q, want %s", got, smokeMobileAppPath)
@@ -849,6 +857,7 @@ func TestPrepareSmokeFixturesColdAndIdempotentRepeat(t *testing.T) {
 	wantJobs := []string{
 		smokeMobileAppCanonicalURL,
 		"/job/QA/job/smoke-tests",
+		"/job/DevTeam/job/Backend/job/api-service",
 		"/job/DevTeam/job/Frontend/job/webapp-build",
 		"/job/quick-health-check",
 		"/job/DevTeam/job/Backend/job/artifact-generator",
@@ -1007,6 +1016,7 @@ func TestPrepareSmokeFixturesFailureReporting(t *testing.T) {
 			}},
 		}
 		fake.jobs["/job/QA/job/smoke-tests"] = &fakeJob{buildable: true}
+		fake.jobs["/job/DevTeam/job/Backend/job/api-service"] = &fakeJob{buildable: true}
 		fake.jobs[startupDemoMobileAppURLPath] = &fakeJob{buildable: true}
 		server := httptest.NewServer(http.HandlerFunc(fake.handler))
 		defer server.Close()
@@ -1045,6 +1055,7 @@ func TestPrepareSmokeFixturesFailureReporting(t *testing.T) {
 			}},
 		}
 		fake.jobs["/job/QA/job/smoke-tests"] = &fakeJob{buildable: true}
+		fake.jobs["/job/DevTeam/job/Backend/job/api-service"] = &fakeJob{buildable: true}
 		fake.jobs["/job/Other/job/mobile-app"] = &fakeJob{buildable: true}
 		server := httptest.NewServer(http.HandlerFunc(fake.handler))
 		defer server.Close()
@@ -1291,6 +1302,7 @@ func seedReadySmokeState(fake *fakeSmokeJenkins) {
 		}},
 	}
 	fake.jobs["/job/QA/job/smoke-tests"] = &fakeJob{buildable: true}
+	fake.jobs["/job/DevTeam/job/Backend/job/api-service"] = &fakeJob{buildable: true}
 	fake.jobs["/job/DevTeam/job/Frontend/job/webapp-build"] = &fakeJob{
 		buildable: true,
 		builds: []*fakeBuild{
@@ -1429,6 +1441,7 @@ func TestPrepareSmokeFixturesPostTriggerWindow(t *testing.T) {
 			}},
 		}
 		fake.jobs["/job/QA/job/smoke-tests"] = &fakeJob{buildable: true}
+		fake.jobs["/job/DevTeam/job/Backend/job/api-service"] = &fakeJob{buildable: true}
 		fake.triggerLeavesInQueueFalse = true
 		fake.postTriggerDelayPolls = 3
 		server := httptest.NewServer(http.HandlerFunc(fake.handler))
@@ -1501,6 +1514,7 @@ func TestPrepareSmokeFixturesPostTriggerWindow(t *testing.T) {
 			}},
 		}
 		fake.jobs["/job/QA/job/smoke-tests"] = &fakeJob{buildable: true}
+		fake.jobs["/job/DevTeam/job/Backend/job/api-service"] = &fakeJob{buildable: true}
 		fake.triggerLeavesInQueueFalse = true
 		fake.postTriggerDelayPolls = 2
 		fake.customResult = "FAILURE"
@@ -1543,6 +1557,7 @@ func TestPrepareSmokeFixturesPostTriggerWindow(t *testing.T) {
 			}},
 		}
 		fake.jobs["/job/QA/job/smoke-tests"] = &fakeJob{buildable: true}
+		fake.jobs["/job/DevTeam/job/Backend/job/api-service"] = &fakeJob{buildable: true}
 		fake.triggerLeavesInQueueFalse = true
 		fake.postTriggerDelayPolls = -1 // never advances to build #2
 		server := httptest.NewServer(http.HandlerFunc(fake.handler))

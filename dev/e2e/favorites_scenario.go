@@ -194,27 +194,9 @@ func verifyFavoritePersistsAndRemove(ctx context.Context, sess DriverSession) er
 }
 
 func verifyFavoriteDBRow(ctx context.Context, sess DriverSession, wantServerID, wantURL, wantKind string) error {
-	out, err := sess.QueryDB(ctx, "SELECT server_id, url, kind FROM favorites")
-	if err != nil {
-		return fmt.Errorf("querying favorites row in read-only runs.db: %w", err)
-	}
-	rows, err := parseTableRows(out)
-	if err != nil {
-		return fmt.Errorf("parsing favorites query output (%q): %w", strings.TrimSpace(out), err)
-	}
-	if len(rows) != 1 {
-		return fmt.Errorf("expected 1 row in favorites table, got %d (%q)", len(rows), strings.TrimSpace(out))
-	}
-	fields := rows[0]
-	if len(fields) != 3 {
-		return fmt.Errorf("expected 3 columns (server_id, url, kind) in favorites row, got %d: %v", len(fields), fields)
-	}
-	gotServerID, gotURL, gotKind := fields[0], fields[1], fields[2]
-	if gotServerID != wantServerID || gotURL != wantURL || gotKind != wantKind {
-		return fmt.Errorf("favorites row mismatch: got (server_id=%q url=%q kind=%q), want (server_id=%q url=%q kind=%q)",
-			gotServerID, gotURL, gotKind, wantServerID, wantURL, wantKind)
-	}
-	return nil
+	return verifyFavoriteDBRows(ctx, sess, []favoriteDBExpectation{
+		{serverID: wantServerID, url: wantURL, kind: wantKind},
+	})
 }
 
 func parseTableRows(out string) ([][]string, error) {
@@ -379,8 +361,14 @@ func snap(ctx context.Context, sess DriverSession, name string) error {
 	return nil
 }
 
-func waitDialogRightMeta(ctx context.Context, sess DriverSession, title, wantRight string, timeout time.Duration) error {
-	spec := driver.DialogRegion(title)
+func waitRegionRightMeta(
+	ctx context.Context,
+	sess DriverSession,
+	spec driver.RegionSpec,
+	match func(string) bool,
+	wantDesc string,
+	timeout time.Duration,
+) error {
 	var lastErr error
 	err := driver.PollObservation(ctx, timeout, 50*time.Millisecond, func(ctx context.Context) (bool, error) {
 		ansi, err := sess.ScreenANSI(ctx)
@@ -390,15 +378,21 @@ func waitDialogRightMeta(ctx context.Context, sess DriverSession, title, wantRig
 		region, locErr := driver.LocateRegion(driver.ParseFrame(ansi), spec)
 		if locErr != nil {
 			lastErr = locErr
-		} else if region.Right == wantRight {
+		} else if match(region.Right) {
 			return true, nil
 		} else {
-			lastErr = fmt.Errorf("dialog(%q) top-border right metadata = %q, want %q", title, region.Right, wantRight)
+			lastErr = fmt.Errorf("%s top-border right metadata = %q, want %s", spec, region.Right, wantDesc)
 		}
 		return false, nil
 	})
 	if err != nil {
-		return fmt.Errorf("waiting for dialog(%q) metadata %q: %w", title, wantRight, errors.Join(err, lastErr))
+		return fmt.Errorf("waiting for %s metadata %s: %w", spec, wantDesc, errors.Join(err, lastErr))
 	}
 	return nil
+}
+
+func waitDialogRightMeta(ctx context.Context, sess DriverSession, title, wantRight string, timeout time.Duration) error {
+	return waitRegionRightMeta(ctx, sess, driver.DialogRegion(title),
+		func(got string) bool { return got == wantRight },
+		fmt.Sprintf("%q", wantRight), timeout)
 }

@@ -27,6 +27,7 @@ import (
 const (
 	smokeMobileAppPath          = "DevTeam/Frontend/mobile-app"
 	smokeMobileAppCanonicalURL  = "/job/DevTeam/job/Frontend/job/mobile-app"
+	smokeBackendAPIServicePath  = "DevTeam/Backend/api-service"
 	smokeTestsPath              = "QA/smoke-tests"
 	smokeWebappBuildPath        = "DevTeam/Frontend/webapp-build"
 	smokeQuickHealthCheckPath   = "quick-health-check"
@@ -157,6 +158,10 @@ func smokeFixtureSpecs() []smokeJobSpec {
 		},
 		{
 			path:           smokeTestsPath,
+			requiredBuilds: 0,
+		},
+		{
+			path:           smokeBackendAPIServicePath,
 			requiredBuilds: 0,
 		},
 		{
@@ -554,6 +559,8 @@ func ensureSmokeJob(ctx context.Context, jenkins *gojenkins.Jenkins, def jobDef,
 	switch path {
 	case smokeTestsPath:
 		precond = "smoke-tests-job"
+	case smokeBackendAPIServicePath:
+		precond = "backend-api-service-job"
 	case smokeWebappBuildPath:
 		precond = "webapp-build-job"
 	case smokeQuickHealthCheckPath:
@@ -755,6 +762,7 @@ func waitAndVerifySmokeFixtures(
 		mobileSpec   smokeJobSpec
 		mobileDef    jobDef
 		smokeDef     jobDef
+		backendDef   jobDef
 		webappSpec   smokeJobSpec
 		webappDef    jobDef
 		hasWebapp    bool
@@ -773,6 +781,8 @@ func waitAndVerifySmokeFixtures(
 			mobileDef = selected.def
 		case smokeTestsPath:
 			smokeDef = selected.def
+		case smokeBackendAPIServicePath:
+			backendDef = selected.def
 		case smokeWebappBuildPath:
 			webappSpec = selected.spec
 			webappDef = selected.def
@@ -794,6 +804,20 @@ func waitAndVerifySmokeFixtures(
 	smokeJobState, err := verifySmokeTestsJob(ctx, jenkins, smokeDef)
 	if err != nil {
 		return smokeProvenance{}, err
+	}
+
+	// Verify DevTeam/Backend/api-service exists and is buildable (no builds required).
+	if backendJob, err := jenkins.GetJob(ctx, backendDef.name, slices.Clone(backendDef.parents)...); err != nil {
+		return smokeProvenance{}, &preconditionError{
+			precondition: "backend-api-service-job",
+			detail:       fmt.Sprintf("required job %q is missing", smokeBackendAPIServicePath),
+			cause:        err,
+		}
+	} else if !backendJob.Raw.Buildable {
+		return smokeProvenance{}, &preconditionError{
+			precondition: "backend-api-service-job",
+			detail:       fmt.Sprintf("required job %q is not buildable (disabled)", smokeBackendAPIServicePath),
+		}
 	}
 
 	var healthJobState *smokeTestsJobState

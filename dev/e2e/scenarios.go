@@ -76,6 +76,59 @@ func registerDefaultScenarios(reg *Registry) error {
 		SeedProfile: SeedProfileSmoke,
 		Description: "Cancel the default trigger, confirm once, follow the correlated build in My Runs and SQLite, then verify the row's re-trigger feedback without submitting again",
 		Run:         runTriggerMyRuns,
+	}, {
+		ID: scenarioSearchShortcutsPaletteScope,
+		Routes: []string{
+			"search-and-browse/open-palette", "search-and-browse/query-folder", "search-and-browse/scope-to-jenkins",
+			"favorites/open-key", "favorites/open-palette", "favorites/open-scope-switch",
+		},
+		Suite:       "full",
+		SeedProfile: SeedProfileSmoke,
+		Description: "Direct shortcuts, command palette entry points, scope switching with preserved queries, Ctrl+R clear, empty results, focus toggle, and selection without accidental navigation",
+		Exception: &ScenarioException{
+			Issue:   "ATM-71",
+			Reason:  "Global Search folder hits currently render generic \"Item\" instead of \"Folder\" when Jenkins suggestion API omits class/group metadata",
+			Expires: "2027-01-31",
+			Failure: &ExpectedAssertion{
+				Check:  searchFolderLabelCheckID,
+				Region: `dialog("Global Search")`,
+				Clause: `present(/\bFolder\s*$/)`,
+			},
+		},
+		Run: runSearchShortcutsPaletteScope,
+	}, {
+		ID: scenarioFolderNestedNavigation,
+		Routes: []string{
+			"search-and-browse/folder-from-search", "search-and-browse/filter-folder",
+			"search-and-browse/folder-from-folder", "job-and-build/job-from-folder",
+			"search-and-browse/forward",
+		},
+		Suite:       "full",
+		SeedProfile: SeedProfileSmoke,
+		Description: "Open DevTeam folder, filter and clear, navigate nested Frontend folder and mobile-app child job, verify back/forward and ready-vs-loading/error checks",
+		Exception: &ScenarioException{
+			Issue:   "ATM-70",
+			Reason:  "Single-item folder panes currently render \"1 items\" instead of \"1 item\" in src/ui/components/folder/folder.go",
+			Expires: "2027-01-31",
+			Failure: &ExpectedAssertion{
+				Check:  folderSingleItemCheckID,
+				Region: "screen",
+				Clause: `present(/─\s+1 item\s+─╮/)`,
+			},
+		},
+		Run: runFolderNestedNavigation,
+	}, {
+		ID: scenarioFavoritesFolderAndJob,
+		Routes: []string{
+			"favorites/remove-from-job", "favorites/toggle-from-folder",
+			"favorites/open-result", "favorites/history-job", "favorites/history-container",
+			"search-and-browse/folder-from-favorites", "job-and-build/job-from-favorites",
+			"trigger-and-my-runs/my-runs-from-favorites",
+		},
+		Suite:       "full",
+		SeedProfile: SeedProfileSmoke,
+		Description: "Favorite a folder and job, toggle off in place, verify type icons/alignment/SQLite rows, filter, container history warning, job history navigation, open both kinds, and remove folder",
+		Run:         runFavoritesFolderAndJob,
 	}} {
 		if err := reg.Register(sc); err != nil {
 			return err

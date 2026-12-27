@@ -1,6 +1,20 @@
 {
   "registrations": [
     {
+      "scenario": "favorites-folder-and-job",
+      "suite": "full",
+      "routes": [
+        "favorites/history-container",
+        "favorites/history-job",
+        "favorites/open-result",
+        "favorites/remove-from-job",
+        "favorites/toggle-from-folder",
+        "job-and-build/job-from-favorites",
+        "search-and-browse/folder-from-favorites",
+        "trigger-and-my-runs/my-runs-from-favorites"
+      ]
+    },
+    {
       "scenario": "favorites-lifecycle",
       "suite": "smoke",
       "routes": [
@@ -13,6 +27,17 @@
         "job-and-build/job-from-search",
         "search-and-browse/open-key",
         "search-and-browse/query-job"
+      ]
+    },
+    {
+      "scenario": "folder-nested-navigation",
+      "suite": "full",
+      "routes": [
+        "job-and-build/job-from-folder",
+        "search-and-browse/filter-folder",
+        "search-and-browse/folder-from-folder",
+        "search-and-browse/folder-from-search",
+        "search-and-browse/forward"
       ]
     },
     {
@@ -150,6 +175,18 @@
       ]
     },
     {
+      "scenario": "search-shortcuts-palette-scope",
+      "suite": "full",
+      "routes": [
+        "favorites/open-key",
+        "favorites/open-palette",
+        "favorites/open-scope-switch",
+        "search-and-browse/open-palette",
+        "search-and-browse/query-folder",
+        "search-and-browse/scope-to-jenkins"
+      ]
+    },
+    {
       "scenario": "server-identity-lifecycle",
       "suite": "full",
       "routes": [
@@ -269,15 +306,6 @@
     "crumb-preflight/replay-from-my-runs",
     "error-details/trigger-error",
     "error-details/replay-error",
-    "favorites/open-palette",
-    "favorites/open-scope-switch",
-    "favorites/remove-from-job",
-    "favorites/toggle-from-folder",
-    "favorites/open-result",
-    "favorites/history-job",
-    "favorites/history-container",
-    "job-and-build/job-from-folder",
-    "job-and-build/job-from-favorites",
     "job-and-build/open-in-browser",
     "log-viewer/open-from-job",
     "log-viewer/open-from-my-runs",
@@ -291,13 +319,6 @@
     "log-viewer/visual-yank",
     "log-viewer/live-follow",
     "log-viewer/retry",
-    "search-and-browse/open-palette",
-    "search-and-browse/query-folder",
-    "search-and-browse/scope-to-jenkins",
-    "search-and-browse/folder-from-search",
-    "search-and-browse/folder-from-favorites",
-    "search-and-browse/folder-from-folder",
-    "search-and-browse/filter-folder",
     "server-selector/startup-setup",
     "server-selector/private-ca",
     "trigger-and-my-runs/trigger-from-build",

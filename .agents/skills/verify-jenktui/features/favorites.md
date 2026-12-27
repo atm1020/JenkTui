@@ -61,13 +61,15 @@ underlying job, read-only SQLite verification (`server_id`, `url`, `kind`),
 state-retaining restart persistence, removal via `d`, close/reopen empty proof,
 and named before/after snaps.
 
-In `task test:e2e -- -coverage`, `favorites/open-key` is registered by this
-scenario. `favorites/open-palette` and `favorites/open-scope-switch` are gaps;
-a passing `f` run does not prove either alternative.
+In `task test:e2e -- -coverage`:
+- `favorites-lifecycle` (`smoke`, `dev/e2e/favorites_scenario.go`) covers `favorites/open-key`, `favorites/add-from-job`, `favorites/focus-results`, `favorites/filter`, `favorites/restart`, and `favorites/remove-from-picker`.
+- `search-shortcuts-palette-scope` (`full`, `dev/e2e/search_scope_scenario.go`) covers `favorites/open-key`, `favorites/open-palette`, and `favorites/open-scope-switch` alongside Global Search palette/scope/query checks.
+- `favorites-folder-and-job` (`full`, `dev/e2e/favorites_folder_scenario.go`) covers `favorites/remove-from-job`, `favorites/toggle-from-folder`, `favorites/open-result`, `favorites/history-job`, `favorites/history-container`, `search-and-browse/folder-from-favorites`, `job-and-build/job-from-favorites`, and `trigger-and-my-runs/my-runs-from-favorites`, including type icons (`⚙`, ``), aligned names, parent-path filtering, and read-only per-server SQLite rows (`folder` and `job`). It restarts cleanly before revisiting `Backend` from Favorites to avoid the pre-existing duplicate-ID eviction log in `Router.pushToStack` (`src/ui/router/router.go`, tracked as `ATM-69`).
 
 ```bash
 task test:e2e -- -scenario favorites-lifecycle
-task test:e2e -- -scenario favorites-lifecycle,home-authenticated
+task test:e2e -- -scenario favorites-folder-and-job
+task test:e2e -- -scenario search-shortcuts-palette-scope
 ```
 
 Visual baselines for the Favorites picker live in `dev/e2e/baselines/favorites/` (160x45 open/selected, 120x35, 80x24, 48x20); compare a live deterministic capture with `$J snapshot RUN <name> --dir dev/e2e/baselines/favorites --dialog Favorites`.
