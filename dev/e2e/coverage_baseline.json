@@ -16,6 +16,17 @@
       ]
     },
     {
+      "scenario": "folder-nested-navigation",
+      "suite": "full",
+      "routes": [
+        "job-and-build/job-from-folder",
+        "search-and-browse/filter-folder",
+        "search-and-browse/folder-from-folder",
+        "search-and-browse/folder-from-search",
+        "search-and-browse/forward"
+      ]
+    },
+    {
       "scenario": "home-authenticated",
       "suite": "smoke",
       "routes": [
@@ -129,7 +140,6 @@
     "home-theme-help/theme-palette",
     "home-theme-help/help-key",
     "home-theme-help/help-palette",
-    "job-and-build/job-from-folder",
     "job-and-build/job-from-favorites",
     "job-and-build/job-from-my-runs",
     "job-and-build/job-from-build",
@@ -159,11 +169,7 @@
     "log-viewer/visual-yank",
     "log-viewer/live-follow",
     "log-viewer/retry",
-    "search-and-browse/folder-from-search",
     "search-and-browse/folder-from-favorites",
-    "search-and-browse/folder-from-folder",
-    "search-and-browse/filter-folder",
-    "search-and-browse/forward",
     "server-selector/startup-picker",
     "server-selector/startup-setup",
     "server-selector/switch-key",

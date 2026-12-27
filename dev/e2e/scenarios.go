@@ -86,6 +86,17 @@ func registerDefaultScenarios(reg *Registry) error {
 		SeedProfile: SeedProfileSmoke,
 		Description: "Direct shortcuts, command palette entry points, scope switching with preserved queries, Ctrl+R clear, empty results, focus toggle, and selection without accidental navigation",
 		Run:         runSearchShortcutsPaletteScope,
+	}, {
+		ID: scenarioFolderNestedNavigation,
+		Routes: []string{
+			"search-and-browse/folder-from-search", "search-and-browse/filter-folder",
+			"search-and-browse/folder-from-folder", "job-and-build/job-from-folder",
+			"search-and-browse/forward",
+		},
+		Suite:       "full",
+		SeedProfile: SeedProfileSmoke,
+		Description: "Open DevTeam folder, filter and clear, navigate nested Frontend folder and mobile-app child job, verify back/forward and ready-vs-loading/error checks",
+		Run:         runFolderNestedNavigation,
 	}} {
 		if err := reg.Register(sc); err != nil {
 			return err
