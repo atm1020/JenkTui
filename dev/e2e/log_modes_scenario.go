@@ -128,7 +128,7 @@ func runLogTimestampsAndVisual(ctx context.Context, sc *ScenarioContext) error {
 	}
 
 	// Search in hide mode and step matches.
-	if err := verifyTimestampModeSearch(ctx, sess, logPane, "INFO", true); err != nil {
+	if err := verifyTimestampModeSearch(ctx, sess, logPane, "INFO", true, tsRawISOLineRe); err != nil {
 		return fmt.Errorf("search in hide mode: %w", err)
 	}
 
@@ -148,7 +148,7 @@ func runLogTimestampsAndVisual(ctx context.Context, sc *ScenarioContext) error {
 	}
 
 	// Search in full mode.
-	if err := verifyTimestampModeSearch(ctx, sess, logPane, "Tomcat", false); err != nil {
+	if err := verifyTimestampModeSearch(ctx, sess, logPane, "Tomcat", false, nil); err != nil {
 		return fmt.Errorf("search in full mode: %w", err)
 	}
 
@@ -168,7 +168,7 @@ func runLogTimestampsAndVisual(ctx context.Context, sc *ScenarioContext) error {
 	return verifyVisualSelectionNoYank(ctx, sess, logPane)
 }
 
-func verifyTimestampModeSearch(ctx context.Context, sess DriverSession, logPane driver.RegionSpec, query string, step bool) error {
+func verifyTimestampModeSearch(ctx context.Context, sess DriverSession, logPane driver.RegionSpec, query string, step bool, absentRe *regexp.Regexp) error {
 	if err := sess.SendKeys(ctx, "/"); err != nil {
 		return err
 	}
@@ -183,29 +183,46 @@ func verifyTimestampModeSearch(ctx context.Context, sess DriverSession, logPane 
 		return err
 	}
 	cursorMatchRe := regexp.MustCompile(`^\s*[1-9][0-9]*\s*│›.*` + regexp.QuoteMeta(query))
-	if err := mustWait(ctx, sess, "waiting for search matches for "+query,
-		logPane,
+	clauses := []driver.Clause{
 		driver.PresentRegex(tsMatchOneAnyRe),
 		driver.PresentRegex(cursorMatchRe),
 		driver.AbsentRegex(navLogPendingRe),
-	); err != nil {
+	}
+	if absentRe != nil {
+		clauses = append(clauses, driver.AbsentRegex(absentRe))
+	}
+	if err := mustWait(ctx, sess, "waiting for search matches for "+query, logPane, clauses...); err != nil {
 		return err
 	}
 	if !step {
 		return nil
 	}
+	line1, err := waitLogLinePredicate(ctx, sess, func(n int) bool { return n >= 1 })
+	if err != nil {
+		return fmt.Errorf("reading line for match 1: %w", err)
+	}
 	if err := sess.SendKeys(ctx, "n"); err != nil {
 		return err
 	}
 	if err := mustWait(ctx, sess, "waiting for match 2 after n",
-		logPane, driver.PresentRegex(tsMatchTwoAnyRe), driver.AbsentRegex(navLogPendingRe)); err != nil {
+		logPane, driver.PresentRegex(tsMatchTwoAnyRe), driver.PresentRegex(cursorMatchRe), driver.AbsentRegex(navLogPendingRe)); err != nil {
 		return err
+	}
+	if _, err := waitLogLinePredicate(ctx, sess, func(n int) bool { return n != line1 }); err != nil {
+		return fmt.Errorf("expected match 2 cursor line != %d after n: %w", line1, err)
 	}
 	if err := sess.SendKeys(ctx, "p"); err != nil {
 		return err
 	}
-	return mustWait(ctx, sess, "waiting for match 1 after p",
-		logPane, driver.PresentRegex(tsMatchOneAnyRe), driver.AbsentRegex(navLogPendingRe))
+	if err := mustWait(ctx, sess, "waiting for match 1 after p",
+		logPane, driver.PresentRegex(tsMatchOneAnyRe), driver.PresentRegex(cursorMatchRe), driver.AbsentRegex(navLogPendingRe)); err != nil {
+		return err
+	}
+	_, err = waitLogLinePredicate(ctx, sess, func(n int) bool { return n == line1 })
+	if err != nil {
+		return fmt.Errorf("expected match 1 cursor line restored to %d after p: %w", line1, err)
+	}
+	return nil
 }
 
 func verifyVisualSelectionNoYank(ctx context.Context, sess DriverSession, logPane driver.RegionSpec) error {
@@ -216,10 +233,35 @@ func verifyVisualSelectionNoYank(ctx context.Context, sess DriverSession, logPan
 		logPane, driver.PresentRegex(visualBadgeRe)); err != nil {
 		return err
 	}
+	lineBefore, err := waitLogLinePredicate(ctx, sess, func(n int) bool { return n >= 1 })
+	if err != nil {
+		return fmt.Errorf("reading cursor line at visual mode start: %w", err)
+	}
+	screenBefore, err := sess.ScreenANSI(ctx)
+	if err != nil {
+		return fmt.Errorf("capturing visual-before ANSI screen: %w", err)
+	}
+	if err := snap(ctx, sess, "log-visual-00-before"); err != nil {
+		return err
+	}
 	if err := sess.SendKeys(ctx, "j", "j"); err != nil {
 		return fmt.Errorf("extending visual selection with j: %w", err)
 	}
+	lineAfter, err := waitLogLinePredicate(ctx, sess, func(n int) bool { return n > lineBefore })
+	if err != nil {
+		return fmt.Errorf("expected visual selection cursor line > %d after j,j: %w", lineBefore, err)
+	}
+	screenAfter, err := sess.ScreenANSI(ctx)
+	if err != nil {
+		return fmt.Errorf("capturing visual-after ANSI screen: %w", err)
+	}
+	if screenAfter == screenBefore {
+		return fmt.Errorf("visual selection screen did not change after j,j (line %d -> %d)", lineBefore, lineAfter)
+	}
 	if err := snap(ctx, sess, "log-visual-01-selected"); err != nil {
+		return err
+	}
+	if err := sess.Note(fmt.Sprintf("visual selection extended: line %d -> %d (no yank)", lineBefore, lineAfter)); err != nil {
 		return err
 	}
 	// Exit with Escape without pressing `y` (must not touch host clipboard).
@@ -272,10 +314,12 @@ func runLogTimestampCustomConfig(ctx context.Context, sc *ScenarioContext) error
 	if err := sess.SendKeys(ctx, "t"); err != nil {
 		return fmt.Errorf("pressing unbound default t key: %w", err)
 	}
-	if _, err := sess.AssertNow(ctx, driver.CheckSpec{
-		Region:  logPane,
-		Clauses: []driver.Clause{driver.PresentRegex(tsCustomHideRe)},
-	}); err != nil {
+	if err := mustWait(ctx, sess, "confirming unbound t kept hide mode",
+		logPane,
+		driver.PresentRegex(tsCustomHideRe),
+		driver.AbsentRegex(tsCompactLineRe),
+		driver.AbsentRegex(tsRawISOLineRe),
+	); err != nil {
 		return fmt.Errorf("default t key unexpectedly changed custom timestamp mode: %w", err)
 	}
 
@@ -349,17 +393,22 @@ func runLogLiveFollowMyRuns(ctx context.Context, sc *ScenarioContext) error {
 	); err != nil {
 		return err
 	}
-	if err := mustWait(ctx, sess, "waiting for [F] ■ follow toolbar hint",
+	if err := mustWait(waitCtx, sess, "waiting for [F] ■ follow toolbar hint",
 		logPane,
 		driver.PresentRegex(followOnHintRe),
+		driver.Present("Loaded:"),
 	); err != nil {
 		return err
+	}
+	initialTotal, err := extractLoadedTotal(waitCtx, sess)
+	if err != nil {
+		return fmt.Errorf("reading initial live log total: %w", err)
 	}
 	if err := snap(waitCtx, sess, "log-live-01-following"); err != nil {
 		return err
 	}
 
-	// Auto-pause follow by scrolling up (k).
+	// Auto-pause follow by scrolling up (k) and verify the cursor line stays paused.
 	if err := sess.SendKeys(waitCtx, "k"); err != nil {
 		return fmt.Errorf("scrolling up with k to auto-pause follow: %w", err)
 	}
@@ -374,6 +423,10 @@ func runLogLiveFollowMyRuns(ctx context.Context, sc *ScenarioContext) error {
 		driver.PresentRegex(followOffHintRe),
 	); err != nil {
 		return err
+	}
+	pausedLine, err := waitLogLinePredicate(waitCtx, sess, func(n int) bool { return n >= 1 })
+	if err != nil {
+		return fmt.Errorf("reading cursor line while paused: %w", err)
 	}
 	if err := snap(waitCtx, sess, "log-live-02-paused"); err != nil {
 		return err
@@ -404,11 +457,38 @@ func runLogLiveFollowMyRuns(ctx context.Context, sc *ScenarioContext) error {
 	if build.Result != "SUCCESS" {
 		return fmt.Errorf("live-follow build #%d finished with %s, want SUCCESS", build.Number, build.Result)
 	}
-	if err := mustWait(waitCtx, sess, "verifying live badge clears after build completes",
+
+	consoleRaw, err := sess.Jenkins(waitCtx, fmt.Sprintf("%s/%d/consoleText", navJobURLPath, build.Number))
+	if err != nil {
+		return fmt.Errorf("fetching final consoleText for %s #%d: %w", navJobPath, build.Number, err)
+	}
+	finalJenkinsLines := countLogicalLines(string(consoleRaw))
+	finalMarker := "Finished: SUCCESS"
+	if !strings.Contains(string(consoleRaw), finalMarker) {
+		return fmt.Errorf("Jenkins consoleText for %s #%d missing %q", navJobPath, build.Number, finalMarker)
+	}
+	// Verify positive final content: badge cleared, final Jenkins marker visible,
+	// and live log grew beyond initial snapshot to match final consoleText (±2).
+	if err := mustWait(waitCtx, sess, "verifying live badge clears and final Jenkins output drained",
 		driver.ScreenRegion(),
 		driver.AbsentRegex(liveBadgeRe),
 		driver.AbsentRegex(pausedBadgeRe),
+		driver.Present(finalMarker),
 	); err != nil {
+		return err
+	}
+	finalDisplayedTotal, err := extractLoadedTotal(waitCtx, sess)
+	if err != nil {
+		return fmt.Errorf("reading final drained log total: %w", err)
+	}
+	if finalDisplayedTotal <= initialTotal {
+		return fmt.Errorf("expected live log to grow while following: initial=%d final=%d", initialTotal, finalDisplayedTotal)
+	}
+	if !withinLineTolerance(finalDisplayedTotal, finalJenkinsLines, 2) {
+		return fmt.Errorf("final log total %d does not match Jenkins consoleText line count %d (±2)", finalDisplayedTotal, finalJenkinsLines)
+	}
+	if err := sess.Note(fmt.Sprintf("live-follow verified: initial=%d pausedLine=%d final=%d (jenkins=%d) marker=%q",
+		initialTotal, pausedLine, finalDisplayedTotal, finalJenkinsLines, finalMarker)); err != nil {
 		return err
 	}
 	return snap(waitCtx, sess, "log-live-03-drained")
