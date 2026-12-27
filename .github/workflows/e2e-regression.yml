@@ -81,7 +81,7 @@ jobs:
         id: verify-ref
         shell: bash
         env:
-          EXPECTED_REF: ${{ inputs.ref }}
+          EXPECTED_REF: ${{ inputs.ref || (github.event_name != 'push' && github.ref || '') }}
           EXPECTED_SHA: ${{ github.event_name == 'push' && github.sha || '' }}
         run: bash dev/pre2e/verify-ref.sh "$EXPECTED_REF" "$EXPECTED_SHA" | tee -a "$GITHUB_OUTPUT"
 
