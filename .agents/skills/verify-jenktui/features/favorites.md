@@ -69,3 +69,5 @@ a passing `f` run does not prove either alternative.
 task test:e2e -- -scenario favorites-lifecycle
 task test:e2e -- -scenario favorites-lifecycle,home-authenticated
 ```
+
+Visual baselines for the Favorites picker live in `dev/e2e/baselines/favorites/` (160x45 open/selected, 120x35, 80x24, 48x20); compare a live deterministic capture with `$J snapshot RUN <name> --dir dev/e2e/baselines/favorites --dialog Favorites`.

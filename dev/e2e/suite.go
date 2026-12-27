@@ -87,6 +87,18 @@ type ScenarioResult struct {
 	EvidenceDir     string             `json:"evidence_dir,omitempty"`
 }
 
+// SuiteCounts tallies selected scenarios by terminal outcome.
+type SuiteCounts struct {
+	Selected        int `json:"selected"`
+	Executed        int `json:"executed"`
+	Missing         int `json:"missing"`
+	Passed          int `json:"passed"`
+	Skipped         int `json:"skipped"`
+	Failed          int `json:"failed"`
+	ExpectedFailure int `json:"expected_failure"`
+	UnexpectedPass  int `json:"unexpected_pass"`
+}
+
 // SuiteReport summarizes one suite invocation and is written to summary.json
 // without any sensitive credentials.
 type SuiteReport struct {
@@ -94,11 +106,16 @@ type SuiteReport struct {
 	StartedAt   string           `json:"started_at"`
 	FinishedAt  string           `json:"finished_at"`
 	DurationMS  int64            `json:"duration_ms"`
+	BuildMS     int64            `json:"build_ms,omitempty"`
+	EnvSetupMS  int64            `json:"env_setup_ms,omitempty"`
 	Passed      bool             `json:"passed"`
 	Canceled    bool             `json:"canceled,omitempty"`
 	Error       string           `json:"error,omitempty"`
 	EvidenceDir string           `json:"evidence_dir"`
 	Environment *EnvInfo         `json:"environment,omitempty"`
+	Counts      SuiteCounts      `json:"counts"`
+	SelectedIDs []string         `json:"selected_ids,omitempty"`
+	MissingIDs  []string         `json:"missing_ids,omitempty"`
 	Scenarios   []ScenarioResult `json:"scenarios"`
 
 	cleanupFailed bool
@@ -258,6 +275,7 @@ func (r *SuiteRunner) Run(ctx context.Context) (report SuiteReport, retErr error
 		}
 		report.FinishedAt = time.Now().UTC().Format(time.RFC3339)
 		report.DurationMS = time.Since(started).Milliseconds()
+		report.Counts, report.SelectedIDs, report.MissingIDs = computeSuiteCounts(selected, report.Scenarios)
 		writeSummaryFile(suiteEvidDir, report)
 		if leakErr := verifyNoSensitiveEvidence(suiteEvidDir, envToken); leakErr != nil {
 			report.cleanupFailed = true
@@ -292,8 +310,10 @@ func (r *SuiteRunner) Run(ctx context.Context) (report SuiteReport, retErr error
 
 	// Step 2: Build JenkTui once into suite-owned state.
 	fmt.Fprintf(out, "e2e: building JenkTui once for run %s...\n", runID)
+	buildStarted := time.Now()
 	binOut := filepath.Join(suiteStateDir, "bin", "jenktui")
 	binPath, err := builder(ctx, r.cfg.RepoRoot, binOut)
+	report.BuildMS = time.Since(buildStarted).Milliseconds()
 	if err != nil {
 		return finalizeReport(report, ctx, fmt.Errorf("build failed: %w", err))
 	}
@@ -323,7 +343,9 @@ func (r *SuiteRunner) Run(ctx context.Context) (report SuiteReport, retErr error
 	envAttempted = true
 	envStarted := time.Now()
 	envInfo, err := envBackend.Start(ctx, envOpts)
-	fmt.Fprintf(out, "e2e: cold Jenkins startup and fixture preparation: %s\n", time.Since(envStarted).Round(time.Millisecond))
+	envElapsed := time.Since(envStarted)
+	report.EnvSetupMS = envElapsed.Milliseconds()
+	fmt.Fprintf(out, "e2e: cold Jenkins startup and fixture preparation: %s\n", envElapsed.Round(time.Millisecond))
 	if err != nil {
 		return finalizeReport(report, ctx, fmt.Errorf("environment startup failed: %w", err))
 	}
@@ -397,6 +419,43 @@ func finalizeReport(report SuiteReport, ctx context.Context, runErr error) (Suit
 		report.Passed = true
 	}
 	return report, runErr
+}
+
+func computeSuiteCounts(selected []Scenario, results []ScenarioResult) (SuiteCounts, []string, []string) {
+	selectedIDs := make([]string, len(selected))
+	for i, sc := range selected {
+		selectedIDs[i] = sc.ID
+	}
+	seen := make(map[string]bool, len(results))
+	var counts SuiteCounts
+	counts.Selected = len(selected)
+	for _, res := range results {
+		seen[res.ID] = true
+		switch res.status() {
+		case coveragePassed:
+			counts.Passed++
+			counts.Executed++
+		case coverageSkipped:
+			counts.Skipped++
+		case coverageExpectedFailure:
+			counts.ExpectedFailure++
+			counts.Executed++
+		case coverageUnexpectedPass:
+			counts.UnexpectedPass++
+			counts.Executed++
+		default:
+			counts.Failed++
+			counts.Executed++
+		}
+	}
+	var missingIDs []string
+	for _, id := range selectedIDs {
+		if !seen[id] {
+			missingIDs = append(missingIDs, id)
+		}
+	}
+	counts.Missing = len(missingIDs)
+	return counts, selectedIDs, missingIDs
 }
 
 func writeSummaryFile(evidDir string, report SuiteReport) {

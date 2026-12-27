@@ -13,10 +13,15 @@ with `J=dist/bin/jt` (build it once per session with
   For minimal disposable smoke runs isolated from developer state, use
   `task jenkins:smoke:up` (provisions only `DevTeam/Frontend/mobile-app` with
   1 build, `DevTeam/Frontend/webapp-build` with 2 builds, `QA/smoke-tests`
-  with 0 builds, and `quick-health-check` with 0 builds on `127.0.0.1:18080`)
-  and `task jenkins:smoke:down`. Once `QA/smoke-tests` or `quick-health-check`
-  has a build, `up` and `verify` fail on purpose until you reset disposable
-  storage with `down` then `up` (or `up -fresh`).
+  with 0 builds, `quick-health-check` with 0 builds,
+  `DevTeam/Backend/artifact-generator` with 1 build and 5 archived artifacts,
+  and `Ops/Monitoring/long-running-scan` with 0 initial builds on
+  `127.0.0.1:18080`) and `task jenkins:smoke:down`. Once `QA/smoke-tests` or
+  `quick-health-check` has a build, `up` and `verify` fail on purpose until
+  you reset disposable storage with `down` then `up` (or `up -fresh`);
+  `Ops/Monitoring/long-running-scan` allows completed historical builds (such
+  as `ABORTED` from `build-actions-cancel`) as long as nothing is queued or
+  running.
 - `$J up <RUN>` printed `ready`, and `$J doctor <RUN>` exits 0.
 - Each RUN starts with an empty `runs.db`: no favorites, no My Runs history.
   Recipes that need prior state create it themselves through the UI.
@@ -109,8 +114,11 @@ run is stored. The `trigger-my-runs` smoke scenario also captures the selected
 row's brief trigger feedback before confirmation; see the trigger recipe for
 that check and the separate submit entry points.
 
-Replay edit (`e` via `JT_EDITOR`) now has a safe non-interactive recipe in
-[build-actions.md](./build-actions.md).
+Replay edit (`e` via `JT_EDITOR`), cancellation, and artifact download now
+have automated E2E scenarios listed in [build-actions.md](./build-actions.md)
+(`build-actions-artifacts`, `build-actions-cancel`, and `build-actions-replay`,
+the last currently skipped via `Scenario.Exception` due to the pre-existing
+router double-eviction defect in `src/ui/router/router.go:54-59`).
 
 Not verified yet:
 

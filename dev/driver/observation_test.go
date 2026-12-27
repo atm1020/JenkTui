@@ -88,6 +88,7 @@ func TestObserveJenkinsRejectsTargetsAndRedirects(t *testing.T) {
 	for _, target := range []string{
 		"/job/shared/build", "/job/shared/doDelete", "/scriptText", "//elsewhere/api/json", ts.URL + "/api/json",
 		"/job/../api/json", "/job/%2e%2e/api/json", "/job/foo%2fbar/api/json", "/job/shared/1/stop",
+		"/job/shared/1/artifact/../consoleText", "/job/shared/1/artifact/%2e%2e/secret", "/job/shared/1/artifact/",
 	} {
 		if _, err := s.ObserveJenkins(t.Context(), target); !errors.Is(err, ErrInvalidArg) || !strings.Contains(err.Error(), "E2E-JENKINS") {
 			t.Fatalf("%q not rejected by the observation guard: %v", target, err)
@@ -96,12 +97,15 @@ func TestObserveJenkinsRejectsTargetsAndRedirects(t *testing.T) {
 	if n := requests.Load(); n != 0 {
 		t.Fatalf("rejected target made %d HTTP requests", n)
 	}
-	for _, target := range []string{"/queue/api/json", "/job/folder/job/app/api/json?tree=builds[number]", "/job/app/1/consoleText", "/job/app/1/wfapi/describe"} {
+	for _, target := range []string{
+		"/queue/api/json", "/job/folder/job/app/api/json?tree=builds[number]", "/job/app/1/consoleText",
+		"/job/app/1/wfapi/describe", "/job/DevTeam/job/Backend/job/artifact-generator/1/artifact/build/reports/coverage.csv",
+	} {
 		if body, err := s.ObserveJenkins(t.Context(), target); err != nil || string(body) != "observation" {
 			t.Fatalf("%s: %q, %v", target, body, err)
 		}
 	}
-	if _, err := s.ObserveJenkins(t.Context(), "/api/json"); err == nil || !strings.Contains(err.Error(), "302") || requests.Load() != 5 {
+	if _, err := s.ObserveJenkins(t.Context(), "/api/json"); err == nil || !strings.Contains(err.Error(), "302") || requests.Load() != 6 {
 		t.Fatalf("redirect was not stopped: %v, %d requests", err, requests.Load())
 	}
 }

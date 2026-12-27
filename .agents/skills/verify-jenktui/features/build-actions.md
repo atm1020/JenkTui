@@ -222,6 +222,30 @@ Run both with:
 task test:e2e -- -scenario param-builds-ordinary,param-builds-dynamic
 ```
 
+- `build-actions-replay` (`full`, `smoke` seed — **skipped / blocked by ATM-63**):
+  registered for `build-actions/replay-from-job`, `replay-from-build`,
+  `replay-from-my-runs`, `replay-submit`, and `replay-edit` using
+  `DevTeam/Backend/artifact-generator` and a disposable non-interactive
+  `EDITOR` script prepared by the runner. Verifies `Replayed #<N>` causes,
+  console marker for edited scripts, and SQLite run/intent correlation (with
+  `queue_id=NULL` validated explicitly). Currently declared with a tracked skip
+  `Scenario.Exception` (issue `ATM-63`, expires `2027-01-31`) because post-drive
+  `doctor` fails (`FAIL no router bug in jenktui.log`) on the pre-existing
+  router double-eviction defect in `src/ui/router/router.go:54-59`. Do not treat
+  this scenario as passing until that router defect is fixed and the exception
+  is removed.
+- `build-actions-cancel` (`full`, `smoke` seed): covers `build-actions/cancel-from-job`,
+  `cancel-from-build`, and `cancel-from-my-runs` (plus declining cancellation)
+  using `Ops/Monitoring/long-running-scan`. Registers teardown cleanup to stop
+  owned running builds on failure, and verifies `ABORTED` in Jenkins and SQLite.
+  Leaves completed `ABORTED` builds on `long-running-scan`; `VerifyBaseline`
+  allows completed historical builds there while rejecting queued or running
+  builds.
+- `build-actions-artifacts` (`full`, `smoke` seed): covers `build-actions/artifacts-select`
+  (including the empty-selection warning) and `artifacts-all` on
+  `DevTeam/Backend/artifact-generator`. Dismisses the open-folder prompt with `n`
+  and verifies `0600` permissions and SHA-256 checksums against Jenkins.
+
 ## Gotchas
 
 - **App bug ATM-73 in `buildparams/dynamic.go` (`DynamicReferenceParameter`):**

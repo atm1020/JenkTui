@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	tmuxConfig  = "set -g remain-on-exit on\nset -g history-limit 10000\nset -g default-terminal tmux-256color\n"
+	tmuxConfig  = "set -g remain-on-exit on\nset -g history-limit 10000\nset -g default-terminal tmux-256color\nset -g set-clipboard on\n"
 	evidDirMode = 0o700
 )
 
@@ -234,6 +234,7 @@ func (s *Session) captureScreen(ctx context.Context, styled bool) (string, error
 	}
 	raw, err := s.tmux(ctx, args...)
 	if err == nil {
+		raw = expandMarginTabs(raw, s.cfg.Cols)
 		s.history.add(HistoryKindFrame, raw)
 	}
 	return raw, err
@@ -241,6 +242,13 @@ func (s *Session) captureScreen(ctx context.Context, styled bool) (string, error
 
 // RecentFrames returns the bounded in-memory history. It contains raw screens.
 func (s *Session) RecentFrames() FrameHistory { return s.history.snapshot() }
+
+// PasteBuffer returns the current paste buffer from this session's private tmux
+// server, allowing tests to inspect OSC 52 clipboard writes without touching
+// the host clipboard.
+func (s *Session) PasteBuffer(ctx context.Context) (string, error) {
+	return s.tmux(ctx, "show-buffer")
+}
 
 // appendTranscript ensures the evidence directory exists (mode 0700) and appends
 // raw content to transcript.log, surfacing any filesystem error to the caller.
@@ -650,7 +658,15 @@ func backupDB(ctx context.Context, src, dst string) error {
 }
 
 func (s *Session) appCommand() []string {
-	cmd := []string{"env", "HOME=" + s.home, "TERM=xterm-256color", "COLORTERM=truecolor"}
+	cmd := []string{"env"}
+	if s.cfg.IsolateNotifications {
+		cmd = append(cmd,
+			"-u", "DISPLAY",
+			"-u", "WAYLAND_DISPLAY",
+			"DBUS_SESSION_BUS_ADDRESS=unix:path="+filepath.Join(s.state, "no-notification-bus"),
+		)
+	}
+	cmd = append(cmd, "HOME="+s.home, "TERM=xterm-256color", "COLORTERM=truecolor")
 	if s.cfg.Development {
 		cmd = append(cmd, "DEVELOPMENT=1")
 	}
