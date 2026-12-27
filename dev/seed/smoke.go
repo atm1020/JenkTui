@@ -30,6 +30,8 @@ const (
 	smokeTestsPath              = "QA/smoke-tests"
 	smokeWebappBuildPath        = "DevTeam/Frontend/webapp-build"
 	smokeQuickHealthCheckPath   = "quick-health-check"
+	smokeArtifactGeneratorPath  = "DevTeam/Backend/artifact-generator"
+	smokeLongRunningScanPath    = "Ops/Monitoring/long-running-scan"
 	startupDemoMobileAppURLPath = "/job/frontend/job/mobile-app"
 	rootMobileAppURLPath        = "/job/mobile-app"
 )
@@ -98,8 +100,10 @@ type smokeProvenance struct {
 	Folders          []string             `json:"folders"`
 	MobileApp        smokeMobileAppState  `json:"mobile_app"`
 	SmokeTests       smokeTestsJobState   `json:"smoke_tests"`
-	WebappBuild      *smokeMobileAppState `json:"webapp_build,omitempty"`
-	QuickHealthCheck *smokeTestsJobState  `json:"quick_health_check,omitempty"`
+	WebappBuild       *smokeMobileAppState `json:"webapp_build,omitempty"`
+	QuickHealthCheck  *smokeTestsJobState  `json:"quick_health_check,omitempty"`
+	ArtifactGenerator *smokeMobileAppState `json:"artifact_generator,omitempty"`
+	LongRunningScan   *smokeTestsJobState  `json:"long_running_scan,omitempty"`
 }
 
 type smokePluginInfo struct {
@@ -176,6 +180,22 @@ func smokeFixtureSpecs() []smokeJobSpec {
 		},
 		{
 			path:           smokeQuickHealthCheckPath,
+			requiredBuilds: 0,
+		},
+		{
+			path:           smokeArtifactGeneratorPath,
+			requiredBuilds: 1,
+			expectedStages: []string{
+				"Build",
+				"Generate Artifacts",
+				"Archive",
+			},
+			expectedLogs: []string{
+				"Artifacts archived successfully.",
+			},
+		},
+		{
+			path:           smokeLongRunningScanPath,
 			requiredBuilds: 0,
 		},
 	}
@@ -335,6 +355,7 @@ func prepareSmokeFixtures(ctx context.Context, httpClient *http.Client, opts smo
 
 	triggeredMobileApp := false
 	triggeredWebappBuild := false
+	triggeredArtifactGenerator := false
 	var preTriggerBuildNum int64
 	if !opts.verifyOnly {
 		if err := seedFolderList(ctx, jenkins, sel.folders); err != nil {
@@ -370,10 +391,13 @@ func prepareSmokeFixtures(ctx context.Context, httpClient *http.Client, opts smo
 			if selected.spec.path == smokeWebappBuildPath && triggered {
 				triggeredWebappBuild = true
 			}
+			if selected.spec.path == smokeArtifactGeneratorPath && triggered {
+				triggeredArtifactGenerator = true
+			}
 		}
 	}
 
-	prov, err := waitAndVerifySmokeFixtures(ctx, httpClient, jenkins, sel, opts, triggeredMobileApp, preTriggerBuildNum, triggeredWebappBuild)
+	prov, err := waitAndVerifySmokeFixtures(ctx, httpClient, jenkins, sel, opts, triggeredMobileApp, preTriggerBuildNum, triggeredWebappBuild, triggeredArtifactGenerator)
 	if err != nil {
 		return smokeProvenance{}, err
 	}
@@ -707,6 +731,7 @@ func waitAndVerifySmokeFixtures(
 	triggeredMobileApp bool,
 	preTriggerBuildNum int64,
 	triggeredWebappBuild bool,
+	triggeredArtifactGenerator bool,
 ) (smokeProvenance, error) {
 	// Verify required folders exist at exact canonical paths.
 	folderPaths := make([]string, 0, len(sel.folders))
@@ -733,8 +758,13 @@ func waitAndVerifySmokeFixtures(
 		webappSpec smokeJobSpec
 		webappDef  jobDef
 		hasWebapp  bool
-		healthDef  jobDef
-		hasHealth  bool
+		healthDef    jobDef
+		hasHealth    bool
+		artifactSpec smokeJobSpec
+		artifactDef  jobDef
+		hasArtifact  bool
+		longScanDef  jobDef
+		hasLongScan  bool
 	)
 	for _, selected := range sel.jobs {
 		switch selected.spec.path {
@@ -750,6 +780,13 @@ func waitAndVerifySmokeFixtures(
 		case smokeQuickHealthCheckPath:
 			healthDef = selected.def
 			hasHealth = true
+		case smokeArtifactGeneratorPath:
+			artifactSpec = selected.spec
+			artifactDef = selected.def
+			hasArtifact = true
+		case smokeLongRunningScanPath:
+			longScanDef = selected.def
+			hasLongScan = true
 		}
 	}
 
@@ -766,6 +803,15 @@ func waitAndVerifySmokeFixtures(
 			return smokeProvenance{}, err
 		}
 		healthJobState = &state
+	}
+
+	var longScanState *smokeTestsJobState
+	if hasLongScan {
+		state, err := verifyEmptySmokeJob(ctx, jenkins, longScanDef, smokeLongRunningScanPath, "long-running-scan-job")
+		if err != nil {
+			return smokeProvenance{}, err
+		}
+		longScanState = &state
 	}
 
 	// Verify DevTeam/Frontend/mobile-app completed build, stages, and console log.
@@ -859,6 +905,15 @@ func waitAndVerifySmokeFixtures(
 		webappState = &state
 	}
 
+	var artifactState *smokeMobileAppState
+	if hasArtifact {
+		state, err := waitAndVerifyMultiBuildJob(ctx, httpClient, jenkins, artifactDef, artifactSpec, opts, triggeredArtifactGenerator)
+		if err != nil {
+			return smokeProvenance{}, err
+		}
+		artifactState = &state
+	}
+
 	plugins, err := collectJenkinsPlugins(ctx, jenkins)
 	if err != nil {
 		return smokeProvenance{}, &preconditionError{
@@ -883,8 +938,10 @@ func waitAndVerifySmokeFixtures(
 		Folders:          folderPaths,
 		MobileApp:        mobileState,
 		SmokeTests:       smokeJobState,
-		WebappBuild:      webappState,
-		QuickHealthCheck: healthJobState,
+		WebappBuild:       webappState,
+		QuickHealthCheck:  healthJobState,
+		ArtifactGenerator: artifactState,
+		LongRunningScan:   longScanState,
 	}, nil
 }
 
