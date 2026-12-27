@@ -45,6 +45,7 @@ one isolated $HOME (config, runs.db, logs, cache) + one private tmux socket.
   jt down    RUN            stop instance, copy logs+db into evidence, delete state
   jt list                   list RUNs that still have state (candidates for down)
   jt inspect BUNDLE FLAGS   inspect a saved v1 failure bundle without a live RUN
+  jt repro FLAGS            validate and replay a CI failure bundle in isolation
 
 Run "jt COMMAND --help" for details and examples.
 
@@ -138,6 +139,9 @@ func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	name, rest := args[0], args[1:]
 	if name == "inspect" {
 		return cmdInspect(rest, stdout)
+	}
+	if name == "repro" {
+		return cmdRepro(ctx, rest, stdout, stderr)
 	}
 	if name == "list" {
 		if len(rest) > 0 && isHelp(rest[0]) {

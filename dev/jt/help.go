@@ -220,3 +220,21 @@ List RUNs that still have state under $JT_STATE_ROOT (leftovers to down).
 Examples:
   jt list
 `
+
+const helpRepro = reproUsage + `
+
+Resolve, validate, and replay a CI failure bundle exported by ATM-55
+(terminal-e2e-failure) without modifying the current branch, working tree, or
+Jenkins configuration. Use --archive PATH to inspect or replay a local zip
+archive without network access.
+
+Building or running PR code requires explicit --trust-pr-code approval.
+Use --dry-run first to validate the archive and check recorded revision, image,
+Jenkins version, fixture digest, and terminal identity without executing code.
+Both evidence sets (ci-bundle/ and replay-evidence/) and repro-report.json are
+preserved under --output (default dist/ci-repro/<run>-<attempt>-<sha8>).
+
+Examples:
+  jt repro --repo owner/repo --run 12345 --attempt 1 --rev <40-hex-sha> --archive ./failure.zip --dry-run
+  jt repro --repo owner/repo --run 12345 --attempt 1 --rev <40-hex-sha> --trust-pr-code
+`

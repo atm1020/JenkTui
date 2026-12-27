@@ -144,6 +144,17 @@ The wrapper leaves Jenkins and session state disposable, removes its raw scratch
 
 If a failed live scenario produces a sanitized bundle, the wrapper exports it under `NEW_OUTPUT_DIR/failure-bundles/`. It exports only allowlisted bundle files, with per-file and aggregate size caps (8 MiB total). The workflow uploads those files on live failure only, with requested 14-day retention. Setup or build failures may have no scenario bundle; consult the job log. Use `task test:e2e` directly for normal local evidence and route overlays.
 
+### Reproduce a CI failure from the CLI
+
+Use `jt repro` to resolve, validate, and replay an exported `terminal-e2e-failure` artifact without changing your branch, working tree, or Jenkins configuration. Supply `--archive PATH` for offline verification without GitHub API access, or omit it to use read-only `gh api --method GET` resolution:
+
+```bash
+go run ./dev/jt repro --repo OWNER/REPO --run RUN_ID --attempt 1 --rev <40-hex-sha> --archive ./failure.zip --dry-run
+go run ./dev/jt repro --repo OWNER/REPO --run RUN_ID --attempt 1 --rev <40-hex-sha> --trust-pr-code
+```
+
+`--dry-run` validates the archive paths, types, sizes, manifest integrity, and recorded revision, image, Jenkins version, fixture digest, and terminal identity without running PR code. Building or running PR code in the isolated detached git worktree requires explicit `--trust-pr-code` approval. Identity mismatches stop before replay unless `--allow-mismatch` is passed. Both evidence sets (`ci-bundle/` and `replay-evidence/`) and `repro-report.json` are preserved under `--output` (default `dist/ci-repro/<run>-<attempt>-<sha8>`), while disposable state and the detached worktree are cleaned up on exit or interruption. Note that v1 manifests do not record installed plugin digests, so exact plugin parity is noted as unverified offline.
+
 ## Implementation roadmap (future)
 
 1. Expand route automation by risk: state-changing and persistence regressions first, then alternate paths and layout variants. Add minimal separate seed profiles only when an existing fixture cannot represent the contract.

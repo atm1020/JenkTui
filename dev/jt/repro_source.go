@@ -106,7 +106,7 @@ type ArtifactMetadata struct {
 	Name      string    `json:"name"`
 	SizeBytes int64     `json:"size_bytes"`
 	Expired   bool      `json:"expired"`
-	ExpiresAt time.Time `json:"expires_at,omitempty"`
+	ExpiresAt time.Time `json:"expires_at,omitzero"`
 	Repo      string    `json:"repo"`
 	RunID     int64     `json:"run_id"`
 	Attempt   int       `json:"attempt"`
