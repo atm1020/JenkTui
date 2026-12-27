@@ -889,7 +889,7 @@ func TestPrepareSmokeFixturesFailureReporting(t *testing.T) {
 			}},
 		}
 		fake.jobs["/job/QA/job/smoke-tests"] = &fakeJob{buildable: true}
-	fake.jobs["/job/DevTeam/job/Backend/job/api-service"] = &fakeJob{buildable: true}
+		fake.jobs["/job/DevTeam/job/Backend/job/api-service"] = &fakeJob{buildable: true}
 		fake.jobs[startupDemoMobileAppURLPath] = &fakeJob{buildable: true}
 		server := httptest.NewServer(http.HandlerFunc(fake.handler))
 		defer server.Close()
@@ -926,7 +926,7 @@ func TestPrepareSmokeFixturesFailureReporting(t *testing.T) {
 			}},
 		}
 		fake.jobs["/job/QA/job/smoke-tests"] = &fakeJob{buildable: true}
-	fake.jobs["/job/DevTeam/job/Backend/job/api-service"] = &fakeJob{buildable: true}
+		fake.jobs["/job/DevTeam/job/Backend/job/api-service"] = &fakeJob{buildable: true}
 		fake.jobs["/job/Other/job/mobile-app"] = &fakeJob{buildable: true}
 		server := httptest.NewServer(http.HandlerFunc(fake.handler))
 		defer server.Close()
@@ -1266,7 +1266,7 @@ func TestPrepareSmokeFixturesPostTriggerWindow(t *testing.T) {
 			}},
 		}
 		fake.jobs["/job/QA/job/smoke-tests"] = &fakeJob{buildable: true}
-	fake.jobs["/job/DevTeam/job/Backend/job/api-service"] = &fakeJob{buildable: true}
+		fake.jobs["/job/DevTeam/job/Backend/job/api-service"] = &fakeJob{buildable: true}
 		fake.triggerLeavesInQueueFalse = true
 		fake.postTriggerDelayPolls = 3
 		server := httptest.NewServer(http.HandlerFunc(fake.handler))
@@ -1337,7 +1337,7 @@ func TestPrepareSmokeFixturesPostTriggerWindow(t *testing.T) {
 			}},
 		}
 		fake.jobs["/job/QA/job/smoke-tests"] = &fakeJob{buildable: true}
-	fake.jobs["/job/DevTeam/job/Backend/job/api-service"] = &fakeJob{buildable: true}
+		fake.jobs["/job/DevTeam/job/Backend/job/api-service"] = &fakeJob{buildable: true}
 		fake.triggerLeavesInQueueFalse = true
 		fake.postTriggerDelayPolls = 2
 		fake.customResult = "FAILURE"
@@ -1378,7 +1378,7 @@ func TestPrepareSmokeFixturesPostTriggerWindow(t *testing.T) {
 			}},
 		}
 		fake.jobs["/job/QA/job/smoke-tests"] = &fakeJob{buildable: true}
-	fake.jobs["/job/DevTeam/job/Backend/job/api-service"] = &fakeJob{buildable: true}
+		fake.jobs["/job/DevTeam/job/Backend/job/api-service"] = &fakeJob{buildable: true}
 		fake.triggerLeavesInQueueFalse = true
 		fake.postTriggerDelayPolls = -1 // never advances to build #2
 		server := httptest.NewServer(http.HandlerFunc(fake.handler))
