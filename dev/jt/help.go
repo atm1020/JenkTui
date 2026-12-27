@@ -184,40 +184,57 @@ Examples:
 
 const helpAttach = `jt attach RUN
 
-Attach read-only to the live private tmux session (jtv-RUN, session jt)
-with tmux attach -r -f ignore-size -t jt (the driver's window-size manual
-setting is what actually pins the pane size). Prints a short usage note to
-stderr before attaching. Detach with Ctrl+b d.
+View the live private tmux pane (jtv-RUN, session jt) by polling
+tmux capture-pane -p -e -t jt into the alternate screen. No tmux client is
+attached, so tmux send-keys from the driver or E2E suite continues to work
+without "client is read-only" errors.
+
+Shows a one-line header with the socket name and pane size. If your terminal is
+smaller than the pane, output is cropped with a clear marker and the target pane
+is never resized. Press Ctrl+C to stop and restore your terminal.
 
 Only touches sockets named jtv-* owned by the current user under
-${TMUX_TMPDIR:-/tmp}/tmux-<uid>/. Never sends keys, creates, or kills servers.
+${TMUX_TMPDIR:-/tmp}/tmux-<uid>/. Never attaches, sends keys, resizes, uses
+pipe-pane, creates, or kills servers.
 
 Examples:
   jt attach demo
 `
 
-const helpWatch = `jt watch [--wait DUR] [--poll DUR] [--gap DUR]
+const helpWatch = `jt watch [--wait DUR] [--poll DUR] [--gap DUR] [--all]
 
-Follow the E2E runner by attaching read-only to the newest live jtv-* tmux
-socket owned by the current user under ${TMUX_TMPDIR:-/tmp}/tmux-<uid>/.
-When a scenario ends and the next one starts, watch reattaches automatically
-until no next scenario appears within --gap (Ctrl+C stops while waiting).
+Follow the E2E runner by polling tmux capture-pane -p -e -t jt on the newest
+live E2E jtv-* tmux socket (jtv-<digits>-<8hex>-NN-<scenario>) owned by the
+current user under ${TMUX_TMPDIR:-/tmp}/tmux-<uid>/. No tmux client is attached,
+so E2E tmux send-keys continues to work without "client is read-only" errors.
 
-Detaching manually with Ctrl+b d while the same session is still alive stops
-watch cleanly. The driver's window-size manual setting keeps the session size
-pinned; -f ignore-size alone does not prevent resizing a lone client on all
-tmux versions. If no E2E run is active (and --wait expires or is 0), watch
-prints a clear message and exits 1. Never sends keys, creates, or kills servers.
+Non-E2E manual sessions (such as jtv-demo) are ignored by default so watch waits
+for real E2E scenarios; view one directly with "jt attach RUN" or pass --all.
+With --all, watch still prefers live E2E sessions over manual ones. If it is
+viewing a manual session and a live E2E session appears, watch switches to that
+E2E session automatically (leaving the manual session running).
+
+When a scenario ends and the next one starts, watch switches automatically until
+no next scenario appears within --gap. Shows a one-line header with the socket
+name and pane size; if your terminal is smaller than the pane, output is cropped
+with a clear marker and the target pane is never resized. Press Ctrl+C at any
+time to stop and restore your terminal.
+
+If no matching run is active (and --wait expires or is 0), watch prints a clear
+message and exits 1. Never attaches, sends keys, resizes, uses pipe-pane,
+creates, or kills servers.
 
 Flags:
-  --wait DUR   wait up to DUR for an initial E2E run (default 0 = exit immediately)
-  --poll DUR   poll interval while waiting for a jtv-* socket (default 250ms)
+  --wait DUR   wait up to DUR for an initial run (default 0 = exit immediately)
+  --poll DUR   poll interval for frame capture and socket discovery (default 200ms)
   --gap DUR    wait up to DUR for the next scenario after one ends (default 15s)
+  --all        fall back to non-E2E manual jtv-* sessions when no E2E run is live
 
 Examples:
   jt watch
   jt watch --wait 60s
   jt watch --gap 30s
+  jt watch --all
 `
 
 const helpDown = `jt down RUN
