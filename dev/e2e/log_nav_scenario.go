@@ -17,17 +17,17 @@ const (
 )
 
 var (
-	logHeavyJobCrumbRe  = regexp.MustCompile(`│\s+` + regexp.QuoteMeta("DevTeam  Backend  log-heavy-job") + `\s+(?:│\s+)?\? help\s*$`)
-	logHeavyConsoleRe   = regexp.MustCompile(`log-heavy-job.*console`)
-	logScrollBottomRe   = regexp.MustCompile(`Scroll:\s*100%`)
-	logScrollTopRe      = regexp.MustCompile(`Line:\s*1\s*\|.*Scroll:\s*0%`)
-	logLineNumberRe     = regexp.MustCompile(`Line:\s*([0-9]+)`)
-	logMatchOne500Re    = regexp.MustCompile(`Matches:\s*1/500\b`)
-	logMatchFour500Re   = regexp.MustCompile(`Matches:\s*4/500\b`)
-	logMatchThree500Re  = regexp.MustCompile(`Matches:\s*3/500\b`)
-	logWrapOffHintRe    = regexp.MustCompile(`\[w\]\s*□\s*wrap`)
-	logWrapOnHintRe     = regexp.MustCompile(`\[w\]\s*■\s*wrap`)
-	logLoadedTailFmt    = `Loaded:\s*[0-9]+-%d/%d\b`
+	logHeavyJobCrumbRe = regexp.MustCompile(`│\s+` + regexp.QuoteMeta("DevTeam  Backend  log-heavy-job") + `\s+(?:│\s+)?\? help\s*$`)
+	logHeavyConsoleRe  = regexp.MustCompile(`log-heavy-job.*console`)
+	logScrollBottomRe  = regexp.MustCompile(`Scroll:\s*100%`)
+	logScrollTopRe     = regexp.MustCompile(`Line:\s*1\s*\|.*Scroll:\s*0%`)
+	logLineNumberRe    = regexp.MustCompile(`Line:\s*([0-9]+)`)
+	logMatchOne500Re   = regexp.MustCompile(`Matches:\s*1/500\b`)
+	logMatchFour500Re  = regexp.MustCompile(`Matches:\s*4/500\b`)
+	logMatchThree500Re = regexp.MustCompile(`Matches:\s*3/500\b`)
+	logWrapOffHintRe   = regexp.MustCompile(`\[w\]\s*□\s*wrap`)
+	logWrapOnHintRe    = regexp.MustCompile(`\[w\]\s*■\s*wrap`)
+	logLoadedTailFmt   = `Loaded:\s*[0-9]+-%d/%d\b`
 )
 
 func registerLogNavScenarios(reg *Registry) error {
