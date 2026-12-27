@@ -362,11 +362,16 @@ fault).
 - Named evidence snaps: `states-01-empty-job`, `states-02-unsupported-job`,
   `states-03-poll-failure`, `states-04-poll-recovered`.
 
-Smoke seed fixtures (`dev/seed/smoke.go`) now provision:
-- `DevTeam/Frontend/mobile-app` (1 build, unchanged)
-- `QA/smoke-tests` (0 builds, empty job)
-- `DevTeam/Frontend/webapp-build` (2 builds, parallel branches + history)
+Smoke seed fixtures (`dev/seed/smoke.go`) provision all 9 jobs:
+- `DevTeam/Frontend/mobile-app` (1 completed `SUCCESS` build, unchanged)
+- `DevTeam/Frontend/webapp-build` (2 completed `SUCCESS` builds, parallel branches + history)
+- `DevTeam/Backend/api-service` (0 builds, trigger-ready job)
+- `QA/smoke-tests` (0 builds, trigger-ready empty pipeline)
 - `quick-health-check` (0 builds, root freestyle unsupported kind)
+- `DevTeam/Backend/log-heavy-job` (1 completed `SUCCESS` build, 1,500+ log lines)
+- `DevTeam/Backend/timestamp-formats-log` (1 completed `SUCCESS` build, timestamp format varieties)
+- `DevTeam/Backend/artifact-generator` (1 completed `SUCCESS` build, 5 archived artifacts)
+- `Ops/Monitoring/long-running-scan` (0 initial builds, idle cancellable pipeline; completed historical builds permitted)
 
 ```bash
 task test:e2e -- -scenario search-job-build-log
