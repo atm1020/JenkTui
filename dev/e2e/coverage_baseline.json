@@ -149,6 +149,34 @@
         "trigger-and-my-runs/my-runs-trigger-feedback",
         "trigger-and-my-runs/trigger-from-job"
       ]
+    },
+    {
+      "scenario": "build-actions-artifacts",
+      "suite": "full",
+      "routes": [
+        "build-actions/artifacts-all",
+        "build-actions/artifacts-select"
+      ]
+    },
+    {
+      "scenario": "build-actions-cancel",
+      "suite": "full",
+      "routes": [
+        "build-actions/cancel-from-build",
+        "build-actions/cancel-from-job",
+        "build-actions/cancel-from-my-runs"
+      ]
+    },
+    {
+      "scenario": "build-actions-replay",
+      "suite": "full",
+      "routes": [
+        "build-actions/replay-edit",
+        "build-actions/replay-from-build",
+        "build-actions/replay-from-job",
+        "build-actions/replay-from-my-runs",
+        "build-actions/replay-submit"
+      ]
     }
   ],
   "migration_gaps": [
@@ -157,16 +185,6 @@
     "build-actions/params-from-my-runs",
     "build-actions/params-submit",
     "build-actions/params-cancel",
-    "build-actions/artifacts-select",
-    "build-actions/artifacts-all",
-    "build-actions/replay-from-job",
-    "build-actions/replay-from-build",
-    "build-actions/replay-from-my-runs",
-    "build-actions/replay-submit",
-    "build-actions/replay-edit",
-    "build-actions/cancel-from-job",
-    "build-actions/cancel-from-build",
-    "build-actions/cancel-from-my-runs",
     "command-palette/open-custom-key",
     "command-palette/copy-node-from-job",
     "command-palette/copy-node-from-build",

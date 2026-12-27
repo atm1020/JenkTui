@@ -189,6 +189,22 @@ ABORTED. Re-verified 2026-12-21 (`dist/verify/maint-main/`).
 Cancel from the build page (#119) and My Runs (#120) verified 2026-12-22
 (`dist/verify/abort-entry/`).
 
+## Automated E2E scenarios
+
+- `build-actions-replay` (`full`, `smoke` seed): covers `build-actions/replay-from-job`,
+  `replay-from-build`, `replay-from-my-runs`, `replay-submit`, and `replay-edit`
+  using `DevTeam/Backend/artifact-generator` and a disposable non-interactive
+  `EDITOR` script prepared by the runner. Verifies `Replayed #<N>` causes,
+  console marker for edited scripts, and SQLite run/intent correlation.
+- `build-actions-cancel` (`full`, `smoke` seed): covers `build-actions/cancel-from-job`,
+  `cancel-from-build`, and `cancel-from-my-runs` (plus declining cancellation)
+  using `Ops/Monitoring/long-running-scan`. Registers teardown cleanup to stop
+  owned running builds on failure, and verifies `ABORTED` in Jenkins and SQLite.
+- `build-actions-artifacts` (`full`, `smoke` seed): covers `build-actions/artifacts-select`
+  (including the empty-selection warning) and `artifacts-all` on
+  `DevTeam/Backend/artifact-generator`. Dismisses the open-folder prompt with `n`
+  and verifies `0600` permissions and SHA-256 checksums against Jenkins.
+
 ## Gotchas
 
 - **App bugs in `buildparams.go`:**

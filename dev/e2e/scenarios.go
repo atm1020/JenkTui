@@ -100,6 +100,15 @@ func registerDefaultScenarios(reg *Registry) error {
 	if err := registerJobStatesScenarios(reg); err != nil {
 		return err
 	}
+	if err := registerBuildReplayScenarios(reg); err != nil {
+		return err
+	}
+	if err := registerBuildCancelScenarios(reg); err != nil {
+		return err
+	}
+	if err := registerBuildArtifactsScenarios(reg); err != nil {
+		return err
+	}
 	return nil
 }
 

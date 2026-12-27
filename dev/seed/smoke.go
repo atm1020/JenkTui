@@ -92,14 +92,14 @@ func (e *preconditionError) Unwrap() error {
 
 // smokeProvenance captures resolved Jenkins runtime and verified fixture details.
 type smokeProvenance struct {
-	PreparedAt       string               `json:"prepared_at"`
-	JenkinsURL       string               `json:"jenkins_url"`
-	JenkinsVersion   string               `json:"jenkins_version"`
-	Plugins          []smokePluginInfo    `json:"plugins"`
-	FixtureRevision  smokeFixtureRevision `json:"fixture_revision"`
-	Folders          []string             `json:"folders"`
-	MobileApp        smokeMobileAppState  `json:"mobile_app"`
-	SmokeTests       smokeTestsJobState   `json:"smoke_tests"`
+	PreparedAt        string               `json:"prepared_at"`
+	JenkinsURL        string               `json:"jenkins_url"`
+	JenkinsVersion    string               `json:"jenkins_version"`
+	Plugins           []smokePluginInfo    `json:"plugins"`
+	FixtureRevision   smokeFixtureRevision `json:"fixture_revision"`
+	Folders           []string             `json:"folders"`
+	MobileApp         smokeMobileAppState  `json:"mobile_app"`
+	SmokeTests        smokeTestsJobState   `json:"smoke_tests"`
 	WebappBuild       *smokeMobileAppState `json:"webapp_build,omitempty"`
 	QuickHealthCheck  *smokeTestsJobState  `json:"quick_health_check,omitempty"`
 	ArtifactGenerator *smokeMobileAppState `json:"artifact_generator,omitempty"`
@@ -752,12 +752,12 @@ func waitAndVerifySmokeFixtures(
 	}
 
 	var (
-		mobileSpec smokeJobSpec
-		mobileDef  jobDef
-		smokeDef   jobDef
-		webappSpec smokeJobSpec
-		webappDef  jobDef
-		hasWebapp  bool
+		mobileSpec   smokeJobSpec
+		mobileDef    jobDef
+		smokeDef     jobDef
+		webappSpec   smokeJobSpec
+		webappDef    jobDef
+		hasWebapp    bool
 		healthDef    jobDef
 		hasHealth    bool
 		artifactSpec smokeJobSpec
@@ -935,9 +935,9 @@ func waitAndVerifySmokeFixtures(
 			GitCommit: gitCommit,
 			GitDirty:  gitDirty,
 		},
-		Folders:          folderPaths,
-		MobileApp:        mobileState,
-		SmokeTests:       smokeJobState,
+		Folders:           folderPaths,
+		MobileApp:         mobileState,
+		SmokeTests:        smokeJobState,
 		WebappBuild:       webappState,
 		QuickHealthCheck:  healthJobState,
 		ArtifactGenerator: artifactState,
