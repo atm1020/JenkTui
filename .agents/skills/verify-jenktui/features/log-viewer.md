@@ -217,25 +217,27 @@ Steps:
   `nav-07-back-build`, `nav-08-back-job`, `nav-09-back-home`.
 - `log-scope-focus-controls` in `dev/e2e/log_scope_scenario.go` (suite `full`)
   exercises `Job → L` (`log-viewer/open-from-job`), zoomed sidebar toggle/nav/
-  `Enter`/`Esc` (`log-viewer/sidebar`), inline focus via `1`/`3`/`Tab`
-  (`log-viewer/focus-inline`), search bridge `/` from `[1] stages`
-  (`log-viewer/search-bridge`), and `s`/`S` cycling across `full`, `stage`,
-  `step`, and `outside` verifying border notes and narrowed line totals
-  (`log-viewer/scopes`). Snaps: `log-scope-01-job-open` through
-  `log-scope-07-scope-outside`.
+  `Enter` focus return/`Esc` (`log-viewer/sidebar`), `z`/`1`/`2` unzoom, inline
+  focus via `1`/`3`/`Tab`/`Shift+Tab` (`log-viewer/focus-inline`), search bridge
+  `/` from `[1] stages` (`log-viewer/search-bridge`), and `s`/`S` cycling across
+  `full`, `stage`, `step`, and `outside` verifying border notes and narrowed
+  `Loaded: a-b/N` totals (`log-viewer/scopes`). Snaps: `log-scope-01-job-open`
+  through `log-scope-07-scope-outside`.
 - `log-heavy-nav-search-wrap` in `dev/e2e/log_nav_scenario.go` (suite `full`)
-  uses `DevTeam/Backend/log-heavy-job` to compare `Loaded: a-b/N` against
-  Jenkins `consoleText`, test `G`, `gg`, `{`, `}` chunked navigation
-  (`log-viewer/scroll`), `/Processing batch` `1/500` search and `nnn`/`p`
-  movement (`log-viewer/search`, `log-viewer/search-next-prev`), and `w` wrap
-  toggle (`log-viewer/wrap`). Snaps: `log-nav-01-tail`, `log-nav-02-search-1`,
+  uses `DevTeam/Backend/log-heavy-job` to compare `Loaded: a-b/N` and a stage
+  boundary line against Jenkins `consoleText`/`wfapi`, test `G`, `gg`, `{`, `}`
+  chunked navigation (`log-viewer/scroll`), `/Processing batch` search with
+  derived match total, cursor-row check, and `nnn`/`p` movement
+  (`log-viewer/search`, `log-viewer/search-next-prev`), and `w` wrap toggle
+  (`log-viewer/wrap`). Snaps: `log-nav-01-tail`, `log-nav-02-search-1`,
   `log-nav-03-search-4`, `log-nav-04-wrap-on`.
 - `log-timestamps-and-visual` in `dev/e2e/log_modes_scenario.go` (suite `full`)
   uses `DevTeam/Backend/timestamp-formats-log` to cycle `t` across `compact`,
-  `hide`, `full`, and back with search checks in `hide` and `full`
+  `hide`, `full`, and back with mode-aware search checks in `hide` and `full`
   (`log-viewer/timestamps`), and enters/extends/exits visual selection (`v`,
-  `j`, `Esc`) without pressing `y` (no host clipboard writes). Snaps:
-  `log-ts-01-compact`, `log-ts-02-hide`, `log-ts-03-full`,
+  `j`, `j`, `Esc`) verifying cursor line progression and ANSI change without
+  pressing `y` (no host clipboard writes). Snaps: `log-ts-01-compact`,
+  `log-ts-02-hide`, `log-ts-03-full`, `log-visual-00-before`,
   `log-visual-01-selected`.
 - `log-timestamp-custom-config` in `dev/e2e/log_modes_scenario.go` (suite
   `full`) starts with `log_timestamp_mode: "hide"` and custom
@@ -245,13 +247,17 @@ Steps:
 - `log-live-follow-and-my-runs` in `dev/e2e/log_modes_scenario.go` (suite
   `full`) triggers `DevTeam/Frontend/mobile-app`, opens the running build via
   `My Runs → L` (`log-viewer/open-from-my-runs`), verifies `● LIVE` auto-follow,
-  auto-pause on `k` (`○ PAUSED`), resume on `F` (`● LIVE`), and badge clearing
-  when the build finishes (`log-viewer/live-follow`). Snaps:
+  auto-pause on `k` (`○ PAUSED`), resume on `F` (`● LIVE`), log growth, badge
+  clearing, and positive final Jenkins content (`Finished: SUCCESS` and line
+  total) when the build finishes (`log-viewer/live-follow`). Snaps:
   `log-live-01-following`, `log-live-02-paused`, `log-live-03-drained`.
 
 Remaining recipe-only gaps: `log-viewer/visual-yank` (pressing `y` writes the
-host clipboard, so automated runs intentionally stop at visual selection exit)
-and `log-viewer/retry` (requires a failed log fetch).
+host clipboard, so automated runs intentionally stop at visual selection exit),
+`log-viewer/retry` (requires a failed log fetch), and **narrow-width / runtime
+resize** (`dev/driver` exposes `WithTerminalSize` only at session start and has
+no live resize API, so responsive log-toolbar checks across widths are not yet
+automated; existing log scenarios run at 160×45).
 
 ```bash
 task test:e2e -- -scenario search-job-build-log
