@@ -1,0 +1,395 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/atm1020/jenktui/dev/driver"
+)
+
+const (
+	scenarioLogTimestampsAndVisual = "log-timestamps-and-visual"
+	scenarioLogTimestampCustomCfg  = "log-timestamp-custom-config"
+	scenarioLogLiveFollowMyRuns    = "log-live-follow-and-my-runs"
+
+	tsJobName    = "timestamp-formats-log"
+	tsJobParent  = "DevTeam » Backend"
+	tsJobURLPath = "/job/DevTeam/job/Backend/job/timestamp-formats-log"
+)
+
+var (
+	tsJobCrumbRe     = regexp.MustCompile(`│\s+` + regexp.QuoteMeta("DevTeam  Backend  timestamp-formats-log") + `\s+(?:│\s+)?\? help\s*$`)
+	tsConsoleCrumbRe = regexp.MustCompile(`timestamp-formats-log.*console`)
+	tsCompactHintRe  = regexp.MustCompile(`\[t\]\s*ts:compact`)
+	tsHideHintRe     = regexp.MustCompile(`\[t\]\s*ts:hide`)
+	tsFullHintRe     = regexp.MustCompile(`\[t\]\s*ts:full`)
+	tsCustomHideRe   = regexp.MustCompile(`\[T\]\s*ts:hide`)
+	tsCustomFullRe   = regexp.MustCompile(`\[T\]\s*ts:full`)
+	tsCustomCompRe   = regexp.MustCompile(`\[T\]\s*ts:compact`)
+	tsRawISOLineRe   = regexp.MustCompile(`2026-12-05T09:13:47Z\s+INFO\s+\[ci-runner\]`)
+	tsCompactLineRe  = regexp.MustCompile(`09:13:47\s+INFO\s+\[ci-runner\]`)
+	tsMatchOneAnyRe  = regexp.MustCompile(`Matches:\s*1/[1-9][0-9]*`)
+	tsMatchTwoAnyRe  = regexp.MustCompile(`Matches:\s*2/[1-9][0-9]*`)
+	visualBadgeRe    = regexp.MustCompile(`VISUAL`)
+	liveBadgeRe      = regexp.MustCompile(`●\s*LIVE`)
+	pausedBadgeRe    = regexp.MustCompile(`○\s*PAUSED`)
+	followOnHintRe   = regexp.MustCompile(`\[F\]\s*■\s*follow`)
+	followOffHintRe  = regexp.MustCompile(`\[F\]\s*□\s*follow`)
+)
+
+func registerLogModesScenarios(reg *Registry) error {
+	for _, sc := range []Scenario{{
+		ID:          scenarioLogTimestampsAndVisual,
+		Routes:      []string{"log-viewer/timestamps"},
+		Suite:       "full",
+		SeedProfile: SeedProfileSmoke,
+		Description: "Timestamp mode cycling (compact->hide->full->compact), search across modes, and visual line selection entry/extend/exit without host clipboard yank",
+		Run:         runLogTimestampsAndVisual,
+	}, {
+		ID:          scenarioLogTimestampCustomCfg,
+		Routes:      []string{"log-viewer/timestamp-default"},
+		Suite:       "full",
+		SeedProfile: SeedProfileSmoke,
+		Description: "Configured log_timestamp_mode=hide and custom cycle_timestamps=T: startup mode, default t ignored, T cycles hide->full->compact",
+		Run:         runLogTimestampCustomConfig,
+	}, {
+		ID:          scenarioLogLiveFollowMyRuns,
+		Routes:      []string{"log-viewer/open-from-my-runs", "log-viewer/live-follow"},
+		Suite:       "full",
+		SeedProfile: SeedProfileSmoke,
+		Description: "Trigger mobile-app, open running build via My Runs->L, verify ● LIVE, auto-pause on k, resume on F, and automatic drain when build completes",
+		Run:         runLogLiveFollowMyRuns,
+	}} {
+		if err := reg.Register(sc); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func runLogTimestampsAndVisual(ctx context.Context, sc *ScenarioContext) error {
+	if err := sc.VerifyBaseline(ctx); err != nil {
+		return fmt.Errorf("verifying Jenkins smoke baseline: %w", err)
+	}
+	if _, err := sc.Start(ctx); err != nil {
+		return err
+	}
+	sess := sc.Session()
+	buildInfo, err := fetchFixtureBuild(ctx, sess, tsJobURLPath)
+	if err != nil {
+		return err
+	}
+	if _, err := fetchFixtureLogLine(ctx, sess, tsJobURLPath, buildInfo.Number, "2026-12-05T09:13:47Z INFO  [ci-runner] Starting build job #412"); err != nil {
+		return err
+	}
+
+	if err := openExactJobViaGlobalSearch(ctx, sess, tsJobName, tsJobParent, tsJobCrumbRe, buildInfo.Number); err != nil {
+		return err
+	}
+	if err := sess.SendKeys(ctx, "L"); err != nil {
+		return fmt.Errorf("opening zoomed log for %s: %w", tsJobName, err)
+	}
+	if _, err := sess.WaitCrumb(ctx, tsConsoleCrumbRe, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("waiting for %s console crumb: %w", tsJobName, err)
+	}
+	logPane := driver.PaneRegionRegex(navLogRe)
+
+	// 1. Default compact mode.
+	if err := mustWait(ctx, sess, "verifying default compact timestamp mode",
+		logPane,
+		driver.PresentRegex(tsCompactHintRe),
+		driver.PresentRegex(tsCompactLineRe),
+		driver.AbsentRegex(tsRawISOLineRe),
+		driver.AbsentRegex(navLogPendingRe),
+	); err != nil {
+		return err
+	}
+	if err := snap(ctx, sess, "log-ts-01-compact"); err != nil {
+		return err
+	}
+
+	// 2. Cycle compact -> hide.
+	if err := sess.SendKeys(ctx, "t"); err != nil {
+		return fmt.Errorf("cycling timestamps compact->hide: %w", err)
+	}
+	if err := mustWait(ctx, sess, "verifying hide timestamp mode strips leading timestamp",
+		logPane,
+		driver.PresentRegex(tsHideHintRe),
+		driver.AbsentRegex(tsCompactLineRe),
+		driver.AbsentRegex(tsRawISOLineRe),
+		driver.Present("[ci-runner]"),
+	); err != nil {
+		return err
+	}
+	if err := snap(ctx, sess, "log-ts-02-hide"); err != nil {
+		return err
+	}
+
+	// Search in hide mode and step matches.
+	if err := verifyTimestampModeSearch(ctx, sess, logPane, "INFO", true); err != nil {
+		return fmt.Errorf("search in hide mode: %w", err)
+	}
+
+	// 3. Cycle hide -> full.
+	if err := sess.SendKeys(ctx, "t"); err != nil {
+		return fmt.Errorf("cycling timestamps hide->full: %w", err)
+	}
+	if err := mustWait(ctx, sess, "verifying full timestamp mode restores raw ISO timestamp",
+		logPane,
+		driver.PresentRegex(tsFullHintRe),
+		driver.PresentRegex(tsRawISOLineRe),
+	); err != nil {
+		return err
+	}
+	if err := snap(ctx, sess, "log-ts-03-full"); err != nil {
+		return err
+	}
+
+	// Search in full mode.
+	if err := verifyTimestampModeSearch(ctx, sess, logPane, "Tomcat", false); err != nil {
+		return fmt.Errorf("search in full mode: %w", err)
+	}
+
+	// 4. Cycle full -> compact wrap-around.
+	if err := sess.SendKeys(ctx, "t"); err != nil {
+		return fmt.Errorf("cycling timestamps full->compact: %w", err)
+	}
+	if err := mustWait(ctx, sess, "verifying timestamp wrap-around back to compact",
+		logPane,
+		driver.PresentRegex(tsCompactHintRe),
+		driver.PresentRegex(tsCompactLineRe),
+	); err != nil {
+		return err
+	}
+
+	// 5. Visual mode (enter, extend, exit) — intentionally NEVER press `y` (no host clipboard write).
+	return verifyVisualSelectionNoYank(ctx, sess, logPane)
+}
+
+func verifyTimestampModeSearch(ctx context.Context, sess DriverSession, logPane driver.RegionSpec, query string, step bool) error {
+	if err := sess.SendKeys(ctx, "/"); err != nil {
+		return err
+	}
+	if err := mustWait(ctx, sess, "waiting for search input in timestamp mode",
+		logPane, driver.PresentRegex(logScopeSearchInputRe)); err != nil {
+		return err
+	}
+	if err := sess.Type(ctx, query); err != nil {
+		return err
+	}
+	if err := sess.SendKeys(ctx, "Enter"); err != nil {
+		return err
+	}
+	if err := mustWait(ctx, sess, "waiting for search matches for "+query,
+		logPane, driver.PresentRegex(tsMatchOneAnyRe), driver.AbsentRegex(navLogPendingRe)); err != nil {
+		return err
+	}
+	if !step {
+		return nil
+	}
+	if err := sess.SendKeys(ctx, "n"); err != nil {
+		return err
+	}
+	if err := mustWait(ctx, sess, "waiting for match 2 after n",
+		logPane, driver.PresentRegex(tsMatchTwoAnyRe), driver.AbsentRegex(navLogPendingRe)); err != nil {
+		return err
+	}
+	if err := sess.SendKeys(ctx, "p"); err != nil {
+		return err
+	}
+	return mustWait(ctx, sess, "waiting for match 1 after p",
+		logPane, driver.PresentRegex(tsMatchOneAnyRe), driver.AbsentRegex(navLogPendingRe))
+}
+
+func verifyVisualSelectionNoYank(ctx context.Context, sess DriverSession, logPane driver.RegionSpec) error {
+	if err := sess.SendKeys(ctx, "v"); err != nil {
+		return fmt.Errorf("entering visual selection mode with v: %w", err)
+	}
+	if err := mustWait(ctx, sess, "verifying VISUAL mode toolbar",
+		logPane, driver.PresentRegex(visualBadgeRe)); err != nil {
+		return err
+	}
+	if err := sess.SendKeys(ctx, "j", "j"); err != nil {
+		return fmt.Errorf("extending visual selection with j: %w", err)
+	}
+	if err := snap(ctx, sess, "log-visual-01-selected"); err != nil {
+		return err
+	}
+	// Exit with Escape without pressing `y` (must not touch host clipboard).
+	if err := sess.SendKeys(ctx, "Escape"); err != nil {
+		return fmt.Errorf("exiting visual selection mode with Escape: %w", err)
+	}
+	return mustWait(ctx, sess, "verifying VISUAL badge cleared after Escape",
+		logPane, driver.AbsentRegex(visualBadgeRe))
+}
+
+func runLogTimestampCustomConfig(ctx context.Context, sc *ScenarioContext) error {
+	if err := sc.VerifyBaseline(ctx); err != nil {
+		return fmt.Errorf("verifying Jenkins smoke baseline: %w", err)
+	}
+	const cfg = `{"log_timestamp_mode":"hide","key_map":{"log_viewer":{"cycle_timestamps":["T"]}},"notification":{"desktop_enabled":false}}`
+	if _, err := sc.Start(ctx, WithConfigJSON(cfg)); err != nil {
+		return err
+	}
+	sess := sc.Session()
+	buildInfo, err := fetchFixtureBuild(ctx, sess, tsJobURLPath)
+	if err != nil {
+		return err
+	}
+	if err := openExactJobViaGlobalSearch(ctx, sess, tsJobName, tsJobParent, tsJobCrumbRe, buildInfo.Number); err != nil {
+		return err
+	}
+	if err := sess.SendKeys(ctx, "L"); err != nil {
+		return fmt.Errorf("opening zoomed log with custom timestamp config: %w", err)
+	}
+	if _, err := sess.WaitCrumb(ctx, tsConsoleCrumbRe, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("waiting for %s console crumb: %w", tsJobName, err)
+	}
+	logPane := driver.PaneRegionRegex(navLogRe)
+
+	if err := mustWait(ctx, sess, "verifying configured startup hide mode with custom [T] hint",
+		logPane,
+		driver.PresentRegex(tsCustomHideRe),
+		driver.AbsentRegex(tsCompactLineRe),
+		driver.AbsentRegex(tsRawISOLineRe),
+		driver.AbsentRegex(navLogPendingRe),
+	); err != nil {
+		return err
+	}
+	if err := snap(ctx, sess, "log-ts-custom-01-hide"); err != nil {
+		return err
+	}
+
+	// Default `t` must NOT cycle when rebound to `T`. If `t` had moved hide->full,
+	// the following `T` press would jump to compact instead of full.
+	if err := sess.SendKeys(ctx, "t"); err != nil {
+		return fmt.Errorf("pressing unbound default t key: %w", err)
+	}
+	if _, err := sess.AssertNow(ctx, driver.CheckSpec{
+		Region:  logPane,
+		Clauses: []driver.Clause{driver.PresentRegex(tsCustomHideRe)},
+	}); err != nil {
+		return fmt.Errorf("default t key unexpectedly changed custom timestamp mode: %w", err)
+	}
+
+	// Custom `T` cycles hide -> full -> compact.
+	if err := sess.SendKeys(ctx, "T"); err != nil {
+		return fmt.Errorf("cycling custom timestamp key T (hide->full): %w", err)
+	}
+	if err := mustWait(ctx, sess, "verifying custom T switched to full mode",
+		logPane, driver.PresentRegex(tsCustomFullRe), driver.PresentRegex(tsRawISOLineRe)); err != nil {
+		return err
+	}
+	if err := sess.SendKeys(ctx, "T"); err != nil {
+		return fmt.Errorf("cycling custom timestamp key T (full->compact): %w", err)
+	}
+	return mustWait(ctx, sess, "verifying custom T switched to compact mode",
+		logPane, driver.PresentRegex(tsCustomCompRe), driver.PresentRegex(tsCompactLineRe))
+}
+
+func runLogLiveFollowMyRuns(ctx context.Context, sc *ScenarioContext) error {
+	if err := sc.VerifyBaseline(ctx); err != nil {
+		return fmt.Errorf("verifying Jenkins smoke baseline: %w", err)
+	}
+	if _, err := sc.Start(ctx); err != nil {
+		return err
+	}
+	sess := sc.Session()
+	baseline, err := observeTriggerJob(ctx, sess, "live-follow baseline")
+	if err != nil {
+		return err
+	}
+	if err := validateTriggerBaseline(baseline); err != nil {
+		return err
+	}
+	if err := openMobileAppViaGlobalSearch(ctx, sess); err != nil {
+		return err
+	}
+
+	jobURL := strings.TrimRight(sc.Env.JenkinsURL, "/") + favoritesJobURLPath
+	queueID, err := confirmTrigger(ctx, sess, baseline, jobURL)
+	if err != nil {
+		return err
+	}
+
+	waitCtx, cancel := context.WithTimeout(ctx, triggerRunTimeout)
+	defer cancel()
+
+	// Open My Runs and wait for the running build row.
+	if err := sess.SendKeys(waitCtx, "m"); err != nil {
+		return fmt.Errorf("opening My Runs: %w", err)
+	}
+	if err := mustWait(waitCtx, sess, "waiting for Local My Runs", driver.FooterRegion(), driver.PresentRegex(localMyRuns)); err != nil {
+		return err
+	}
+	if err := waitMyRunsRow(waitCtx, sess, baseline.NextBuildNumber, "In progress"); err != nil {
+		return err
+	}
+
+	// Open live log via My Runs -> L.
+	if err := sess.SendKeys(waitCtx, "L"); err != nil {
+		return fmt.Errorf("opening live log via My Runs->L: %w", err)
+	}
+	logCrumb := navCrumbRegex(fmt.Sprintf("  %d  console", baseline.NextBuildNumber))
+	if _, err := sess.WaitCrumb(waitCtx, logCrumb, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("waiting for live console breadcrumb from My Runs->L: %w", err)
+	}
+	logPane := driver.PaneRegionRegex(navLogRe)
+	if err := mustWait(waitCtx, sess, "waiting for ● LIVE auto-follow badge",
+		logPane,
+		driver.PresentRegex(liveBadgeRe),
+		driver.PresentRegex(followOnHintRe),
+		driver.Present("zoomed"),
+	); err != nil {
+		return err
+	}
+	if err := snap(waitCtx, sess, "log-live-01-following"); err != nil {
+		return err
+	}
+
+	// Auto-pause follow by scrolling up (k).
+	if err := sess.SendKeys(waitCtx, "k"); err != nil {
+		return fmt.Errorf("scrolling up with k to auto-pause follow: %w", err)
+	}
+	if err := mustWait(waitCtx, sess, "verifying auto-pause switched to ○ PAUSED",
+		logPane,
+		driver.PresentRegex(pausedBadgeRe),
+		driver.PresentRegex(followOffHintRe),
+	); err != nil {
+		return err
+	}
+	if err := snap(waitCtx, sess, "log-live-02-paused"); err != nil {
+		return err
+	}
+
+	// Resume follow with F.
+	if err := sess.SendKeys(waitCtx, "F"); err != nil {
+		return fmt.Errorf("resuming live follow with F: %w", err)
+	}
+	if err := mustWait(waitCtx, sess, "verifying F resumed ● LIVE follow",
+		logPane,
+		driver.PresentRegex(liveBadgeRe),
+		driver.PresentRegex(followOnHintRe),
+	); err != nil {
+		return err
+	}
+
+	// Wait for the build to complete on Jenkins and drain cleanly (badge clears).
+	build, err := waitForTriggeredBuild(waitCtx, sess, baseline, queueID)
+	if err != nil {
+		return err
+	}
+	if build.Result != "SUCCESS" {
+		return fmt.Errorf("live-follow build #%d finished with %s, want SUCCESS", build.Number, build.Result)
+	}
+	if err := mustWait(waitCtx, sess, "verifying live badge clears after build completes",
+		logPane,
+		driver.AbsentRegex(liveBadgeRe),
+		driver.AbsentRegex(pausedBadgeRe),
+	); err != nil {
+		return err
+	}
+	return snap(waitCtx, sess, "log-live-03-drained")
+}
