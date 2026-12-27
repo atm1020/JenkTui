@@ -1,7 +1,11 @@
 package main
 
 import (
+	"os"
+	"strings"
 	"testing"
+
+	"github.com/atm1020/jenktui/dev/driver"
 )
 
 func TestCountBackgroundLinesAboveFooter(t *testing.T) {
@@ -71,5 +75,32 @@ func TestCountBackgroundLinesAboveFooter(t *testing.T) {
 				t.Fatalf("countBackgroundLinesAboveFooter() = %d, want %d", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestMinSizeGuardBaselineOffline(t *testing.T) {
+	t.Parallel()
+
+	base, err := driver.LoadBaseline("baselines/guard/min-size-guard-79x24")
+	if err != nil {
+		t.Fatalf("LoadBaseline guard: %v", err)
+	}
+	m := base.Metadata
+	if m.SchemaVersion != driver.SnapshotSchemaVersion ||
+		m.Region != "full" ||
+		m.Width != 75 || m.Height != 24 ||
+		m.Theme == "" || m.Locale == "" || m.Terminal == "" || m.TmuxVersion == "" {
+		t.Fatalf("unexpected metadata for min-size guard baseline: %+v", m)
+	}
+	want := "Terminal too small: need at least 80x24, have 79x24. Resize to continue."
+	if got := strings.Join(strings.Fields(base.Frame.PlainText()), " "); !strings.Contains(got, want) {
+		t.Fatalf("expected guard baseline to contain %q, got %q", want, got)
+	}
+	raw, err := os.ReadFile("baselines/guard/min-size-guard-79x24.ansi")
+	if err != nil {
+		t.Fatalf("ReadFile guard ansi: %v", err)
+	}
+	if got := countAllBackgroundLines(string(raw)); got != 0 {
+		t.Fatalf("expected 0 SGR 48 background lines in guard baseline, got %d", got)
 	}
 }

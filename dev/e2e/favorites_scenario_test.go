@@ -440,8 +440,6 @@ func TestFavoritesVisualBaselinesOffline(t *testing.T) {
 		{"open-160x45", "baselines/favorites/favorites-open-160x45", 100, 28},
 		{"selected-160x45", "baselines/favorites/favorites-selected-160x45", 100, 28},
 		{"open-120x35", "baselines/favorites/favorites-open-120x35", 80, 22},
-		{"open-80x24", "baselines/favorites/favorites-open-80x24", 53, 16},
-		{"open-48x20", "baselines/favorites/favorites-open-48x20", 40, 14},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

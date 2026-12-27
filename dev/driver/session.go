@@ -31,8 +31,13 @@ const (
 
 // readyPattern: the home splash shows the Jenkins version only after an
 // authenticated round-trip; with several servers and no last_server_id the
-// app opens the startup server picker instead.
-var readyPattern = regexp.MustCompile(`Jenkins +[0-9]+\.[0-9]+|Select Jenkins server`)
+// app opens the startup server picker instead. Terminals smaller than the
+// minimum supported size render the resize guard immediately (it may wrap
+// across lines on very narrow terminals such as 20x20).
+var (
+	readyPattern    = regexp.MustCompile(`Jenkins +[0-9]+\.[0-9]+|Select Jenkins server|Terminal\s+too\s+small`)
+	tooSmallPattern = regexp.MustCompile(`Terminal\s+too\s+small`)
+)
 
 var ansiEscape = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 
@@ -434,8 +439,11 @@ func (s *Session) Up(ctx context.Context) (UpResult, error) {
 		return UpResult{}, fmt.Errorf("app did not reach the home view (%w)", err)
 	}
 	state := "home"
-	if strings.Contains(screen, "Select Jenkins server") {
+	switch {
+	case strings.Contains(screen, "Select Jenkins server"):
 		state = "server-picker"
+	case tooSmallPattern.MatchString(screen):
+		state = "terminal-too-small"
 	}
 	if err := s.transcriptf("ready: %s", state); err != nil {
 		return UpResult{}, err
