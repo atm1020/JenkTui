@@ -370,7 +370,15 @@ poll/stability observations. Missing, truncated, or redacted captures and
 assertions without a recoverable terminal predicate produce no verdict. Exit
 1 covers failed checks, no verdict, or invalid bundle; read the diagnostic to
 distinguish them. For live reproduction, rerun the scenario against disposable
-Jenkins as described below; offline inspection is not live proof.
+Jenkins as described below; offline inspection is not live proof. For exported CI failure archives, use
+`jt repro --repo OWNER/REPO --run ID --attempt N --rev SHA [--archive PATH] --dry-run`
+(or `--trust-pr-code --allow-mismatch` to replay in an isolated checkout; v1
+manifests do not record plugin digests, so `--allow-mismatch` is required for
+local replay). Partial output from an earlier `--dry-run`, identity-mismatch
+stop, archive failure, infrastructure failure, or interrupted replay can be
+retried with the same `--output` dir, while completed runs, partial dirs with
+unknown entries, and unrelated non-empty `--output` dirs are refused without
+deletion; see [docs/e2e.md](../../../docs/e2e.md).
 
 ## Cleanup
 

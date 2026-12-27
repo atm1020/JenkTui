@@ -181,6 +181,19 @@ jt snapshot demo favorites-open-160x45 --dir dev/e2e/baselines/favorites --dialo
 jt snapshot demo favorites-open-160x45 --dir dev/e2e/baselines/favorites --dialog Favorites --update   # local review only
 ```
 
+### Reproduce a CI failure from the CLI
+
+Use `jt repro` to resolve, validate, and replay an exported `terminal-e2e-failure` artifact without changing your branch, working tree, or Jenkins configuration. Supply `--archive PATH` for offline verification without GitHub API access, or omit it to use read-only `gh api --method GET` resolution:
+
+```bash
+go run ./dev/jt repro --repo OWNER/REPO --run RUN_ID --attempt 1 --rev <40-hex-sha> --archive ./failure.zip --dry-run
+go run ./dev/jt repro --repo OWNER/REPO --run RUN_ID --attempt 1 --rev <40-hex-sha> --trust-pr-code
+```
+
+`--dry-run` validates the archive paths, types, sizes, manifest integrity, and compares recorded revision, image, Jenkins version, fixture digest, and terminal identity against available local values without running PR code. Unrecorded manifest fields, unverified local values (including image, Jenkins version, fixture digest when not checked locally, and v1 plugin digests, which v1 manifests do not record), or mismatches mark identity as non-exact (`exact: false`) and stop before replay unless `--allow-mismatch` is passed. Building or running PR code in the isolated detached git worktree requires explicit `--trust-pr-code` approval. The replay environment is filtered to an allowlist (excluding secrets such as `GH_TOKEN`, `JENKINS_*`, `SSH_AUTH_SOCK`, and `DOCKER_CONFIG`), though env filtering is not an OS sandbox: PR code still runs as the invoking user.
+
+Both evidence sets (`ci-bundle/` and `replay-evidence/`) and `repro-report.json` are preserved under `--output` (default `dist/ci-repro/run-<run>-a<attempt>-<sha8>`). Partial output from an earlier `--dry-run`, identity-mismatch stop, archive-validation failure, infrastructure failure, or interrupted replay is cleared and reused on retry; a completed run, a partial directory holding an unknown entry, or an unrelated non-empty `--output` directory is refused without deletion so evidence and user files are not overwritten. On Unix, exit or handled interruption sends `SIGTERM` to the replay process group and waits a bounded grace period (60s, exceeding `dev/e2e`'s 45s teardown window) to give `dev/e2e`'s own handled-cancel cleanup a chance to remove its tmux server, state, Docker container, and volume before escalating to `SIGKILL`; cleanup is best-effort and not guaranteed if teardown hangs or exceeds the grace period. It then cleans up owned `jtv-*` tmux servers under the workspace's `TMUX_TMPDIR` (when the path fits Unix socket limits), the detached git worktree, and the disposable state directory. `SIGKILL` of `jt` itself cannot be caught; leftovers rely on the next non-`--dry-run` run's stale-state sweep (scoped to `jt`-owned `ci-repro-state-*` directories older than 24h; unrelated user worktrees are never pruned).
+
 ## Implementation roadmap (future)
 
 1. Expand route automation by risk: state-changing and persistence regressions first, then alternate paths and layout variants. Add minimal separate seed profiles only when an existing fixture cannot represent the contract.
