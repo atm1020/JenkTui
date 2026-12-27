@@ -109,13 +109,15 @@ func verifyLogOpenFromJob(ctx context.Context, sess DriverSession, buildNum int)
 }
 
 func verifyLogSidebarLifecycle(ctx context.Context, sess DriverSession, buildNum int, stages []fixtureStage) error {
+	sidebarPane := driver.PaneRegionRegex(logScopeSidebarRe)
+	logPane := driver.PaneRegionRegex(navLogRe)
+
 	if err := sess.SendKeys(ctx, `\`); err != nil {
 		return fmt.Errorf("opening zoomed log sidebar: %w", err)
 	}
-	if err := mustWait(ctx, sess, "waiting for zoomed log sidebar to open",
-		driver.ScreenRegion(),
-		driver.PresentRegex(logScopeSidebarRe),
-		driver.Present(stages[0].Name),
+	if err := mustWait(ctx, sess, fmt.Sprintf("waiting for zoomed log sidebar with %q selected", stages[0].Name),
+		sidebarPane,
+		selectedStage(stages[0].Name),
 	); err != nil {
 		return err
 	}
@@ -123,18 +125,20 @@ func verifyLogSidebarLifecycle(ctx context.Context, sess DriverSession, buildNum
 		return err
 	}
 
-	// Move down inside the sidebar and confirm the log border note updates or remains valid.
+	// Move down inside the sidebar and assert selection actually moved to stages[1].
 	if err := sess.SendKeys(ctx, "j"); err != nil {
 		return fmt.Errorf("moving down in zoomed log sidebar: %w", err)
 	}
-	if err := mustWait(ctx, sess, "verifying log sidebar stayed open after j",
-		driver.ScreenRegion(),
-		driver.PresentRegex(logScopeSidebarRe),
+	if err := mustWait(ctx, sess, fmt.Sprintf("verifying sidebar selection moved to %q after j", stages[1].Name),
+		sidebarPane,
+		selectedStage(stages[1].Name),
 	); err != nil {
 		return err
 	}
 
 	// Return focus to the log pane with Enter while keeping the sidebar visible.
+	// Prove focus moved to the log pane by sending j and confirming the log cursor
+	// advances while the sidebar selection stays on stages[1].
 	if err := sess.SendKeys(ctx, "Enter"); err != nil {
 		return fmt.Errorf("focusing log from sidebar with Enter: %w", err)
 	}
@@ -142,6 +146,22 @@ func verifyLogSidebarLifecycle(ctx context.Context, sess DriverSession, buildNum
 		driver.ScreenRegion(),
 		driver.PresentRegex(logScopeSidebarRe),
 		driver.Present("zoomed"),
+	); err != nil {
+		return err
+	}
+	lineBefore, err := waitLogLinePredicate(ctx, sess, func(n int) bool { return n >= 1 })
+	if err != nil {
+		return fmt.Errorf("reading log line after Enter from sidebar: %w", err)
+	}
+	if err := sess.SendKeys(ctx, "j"); err != nil {
+		return fmt.Errorf("moving down in log pane after Enter from sidebar: %w", err)
+	}
+	if _, err := waitLogLinePredicate(ctx, sess, func(n int) bool { return n > lineBefore }); err != nil {
+		return fmt.Errorf("expected log cursor line > %d after Enter->j (proving Enter focused log): %w", lineBefore, err)
+	}
+	if err := mustWait(ctx, sess, fmt.Sprintf("verifying sidebar selection stayed on %q after Enter->j", stages[1].Name),
+		sidebarPane,
+		selectedStage(stages[1].Name),
 	); err != nil {
 		return err
 	}
@@ -161,11 +181,76 @@ func verifyLogSidebarLifecycle(ctx context.Context, sess DriverSession, buildNum
 		return err
 	}
 
-	// Second Escape unzooms back to the split Build view.
-	if err := sess.SendKeys(ctx, "Escape"); err != nil {
-		return fmt.Errorf("unzooming log with second Escape: %w", err)
+	// Unzoom with z back to the split Build view, then re-zoom with z.
+	if err := sess.SendKeys(ctx, "z"); err != nil {
+		return fmt.Errorf("unzooming log with z: %w", err)
 	}
-	return mustWait(ctx, sess, fmt.Sprintf("verifying split build #%d layout after second Escape", buildNum),
+	if err := mustWait(ctx, sess, fmt.Sprintf("verifying split build #%d layout after z unzoom", buildNum),
+		driver.ScreenRegion(),
+		driver.Present("[1] stages"),
+		driver.Present("[2] steps"),
+		driver.Present("[3] log"),
+		driver.Absent("zoomed"),
+	); err != nil {
+		return err
+	}
+	if err := sess.SendKeys(ctx, "3"); err != nil {
+		return fmt.Errorf("focusing [3] log before re-zoom: %w", err)
+	}
+	if err := sess.SendKeys(ctx, "z"); err != nil {
+		return fmt.Errorf("re-zooming log with z: %w", err)
+	}
+	if err := mustWait(ctx, sess, "verifying log re-zoomed with z",
+		logPane,
+		driver.Present("Loaded:"),
+	); err != nil {
+		return err
+	}
+	if err := mustWait(ctx, sess, "verifying zoomed indicator after re-zoom",
+		driver.ScreenRegion(),
+		driver.Present("zoomed"),
+	); err != nil {
+		return err
+	}
+
+	// Unzoom and focus [1] stages directly via 1.
+	if err := sess.SendKeys(ctx, "1"); err != nil {
+		return fmt.Errorf("unzooming log with 1: %w", err)
+	}
+	if err := mustWait(ctx, sess, "verifying 1 unzoomed to split layout",
+		driver.ScreenRegion(),
+		driver.Present("[1] stages"),
+		driver.Present("[2] steps"),
+		driver.Present("[3] log"),
+		driver.Absent("zoomed"),
+	); err != nil {
+		return err
+	}
+	// Reset stage selection to stages[0] so inline focus test starts consistently.
+	if err := sess.SendKeys(ctx, "k"); err != nil {
+		return fmt.Errorf("returning to first stage with k: %w", err)
+	}
+	if err := mustWait(ctx, sess, fmt.Sprintf("verifying stage %q selected before inline focus test", stages[0].Name),
+		driver.PaneRegionRegex(navStagesRe),
+		selectedStage(stages[0].Name),
+	); err != nil {
+		return err
+	}
+
+	// Re-zoom and unzoom directly via 2 (steps pane).
+	if err := sess.SendKeys(ctx, "3", "z"); err != nil {
+		return fmt.Errorf("re-zooming log before testing 2 unzoom: %w", err)
+	}
+	if err := mustWait(ctx, sess, "verifying zoomed indicator before 2 unzoom",
+		driver.ScreenRegion(),
+		driver.Present("zoomed"),
+	); err != nil {
+		return err
+	}
+	if err := sess.SendKeys(ctx, "2"); err != nil {
+		return fmt.Errorf("unzooming log with 2: %w", err)
+	}
+	return mustWait(ctx, sess, "verifying 2 unzoomed to split layout",
 		driver.ScreenRegion(),
 		driver.Present("[1] stages"),
 		driver.Present("[2] steps"),
@@ -218,14 +303,46 @@ func verifyLogInlineFocusAndSearchBridge(ctx context.Context, sess DriverSession
 		return err
 	}
 
-	// Tab from [3] log wraps back to [1] stages -> k moves selection back to stages[0].
+	// Tab from [3] log wraps back to [1] stages -> confirm focused indicator / k moves selection back to stages[0].
 	if err := sess.SendKeys(ctx, "Tab"); err != nil {
 		return fmt.Errorf("cycling focus via Tab from [3] log: %w", err)
+	}
+	if err := mustWait(ctx, sess, "verifying Tab focused [1] stages (stage selection still visible)",
+		stagesPane, selectedStage(stages[1].Name)); err != nil {
+		return err
 	}
 	if err := sess.SendKeys(ctx, "k"); err != nil {
 		return fmt.Errorf("moving up in [1] stages after Tab: %w", err)
 	}
 	if err := mustWait(ctx, sess, fmt.Sprintf("verifying Tab returned focus to [1] stages (k selected %q)", stages[0].Name),
+		stagesPane, selectedStage(stages[0].Name)); err != nil {
+		return err
+	}
+
+	// Shift+Tab (BTab) from [1] stages wraps back to [3] log -> j advances log cursor without changing stages[0].
+	lineBeforeShiftTab, err := waitLogLinePredicate(ctx, sess, func(n int) bool { return n >= 1 })
+	if err != nil {
+		return fmt.Errorf("reading log line before Shift+Tab: %w", err)
+	}
+	if err := sess.SendKeys(ctx, "BTab"); err != nil {
+		return fmt.Errorf("cycling focus via Shift+Tab (BTab) from [1] stages: %w", err)
+	}
+	if err := sess.SendKeys(ctx, "j"); err != nil {
+		return fmt.Errorf("moving down in [3] log after Shift+Tab: %w", err)
+	}
+	if _, err := waitLogLinePredicate(ctx, sess, func(n int) bool { return n > lineBeforeShiftTab }); err != nil {
+		return fmt.Errorf("expected log cursor line > %d after Shift+Tab->j (proving Shift+Tab focused [3] log): %w", lineBeforeShiftTab, err)
+	}
+	if err := mustWait(ctx, sess, fmt.Sprintf("verifying stage stayed on %q during Shift+Tab->j", stages[0].Name),
+		stagesPane, selectedStage(stages[0].Name)); err != nil {
+		return err
+	}
+
+	// Return to [1] stages via Tab so search bridge runs from [1] stages.
+	if err := sess.SendKeys(ctx, "Tab"); err != nil {
+		return fmt.Errorf("returning focus to [1] stages via Tab: %w", err)
+	}
+	if err := mustWait(ctx, sess, fmt.Sprintf("verifying [1] stages active with %q selected", stages[0].Name),
 		stagesPane, selectedStage(stages[0].Name)); err != nil {
 		return err
 	}
@@ -300,9 +417,17 @@ func verifyFullLogScopeCycling(ctx context.Context, sess DriverSession, buildNum
 	if err := mustWait(ctx, sess, "waiting for step scope border note and settled load",
 		logPane,
 		driver.BorderNoteRegex(logScopeStepNoteRe),
+		driver.Present("Loaded:"),
 		driver.AbsentRegex(navLogPendingRe),
 	); err != nil {
 		return err
+	}
+	stepTotal, err := extractLoadedTotal(ctx, sess)
+	if err != nil {
+		return fmt.Errorf("reading step-scope loaded total: %w", err)
+	}
+	if stepTotal > stageTotal || stepTotal >= fullTotal {
+		return fmt.Errorf("step scope did not narrow/stay within stage output: step=%d stage=%d full=%d", stepTotal, stageTotal, fullTotal)
 	}
 	if err := snap(ctx, sess, "log-scope-06-scope-step"); err != nil {
 		return err
@@ -315,24 +440,40 @@ func verifyFullLogScopeCycling(ctx context.Context, sess DriverSession, buildNum
 	if err := mustWait(ctx, sess, "waiting for outside scope border note and settled load",
 		logPane,
 		driver.BorderNoteRegex(logScopeOutsideNoteRe),
+		driver.Present("Loaded:"),
 		driver.AbsentRegex(navLogPendingRe),
 	); err != nil {
 		return err
+	}
+	outsideTotal, err := extractLoadedTotal(ctx, sess)
+	if err != nil {
+		return fmt.Errorf("reading outside-scope loaded total: %w", err)
+	}
+	if outsideTotal >= fullTotal {
+		return fmt.Errorf("outside scope did not narrow full log output: outside=%d full=%d", outsideTotal, fullTotal)
 	}
 	if err := snap(ctx, sess, "log-scope-07-scope-outside"); err != nil {
 		return err
 	}
 
-	// Reverse cycle with S: outside -> step
+	// Reverse cycle with S: outside -> step (verify both border note and restored total).
 	if err := sess.SendKeys(ctx, "S"); err != nil {
 		return fmt.Errorf("reverse-cycling log scope outside->step with S: %w", err)
 	}
 	if err := mustWait(ctx, sess, "waiting for step scope after reverse cycle S",
 		logPane,
 		driver.BorderNoteRegex(logScopeStepNoteRe),
+		driver.Present("Loaded:"),
 		driver.AbsentRegex(navLogPendingRe),
 	); err != nil {
 		return err
+	}
+	revStepTotal, err := extractLoadedTotal(ctx, sess)
+	if err != nil {
+		return fmt.Errorf("reading step-scope loaded total after reverse cycle S: %w", err)
+	}
+	if revStepTotal != stepTotal {
+		return fmt.Errorf("reverse cycle S restored step total %d, want %d", revStepTotal, stepTotal)
 	}
 
 	// Forward cycle twice: step -> outside -> full
@@ -347,13 +488,20 @@ func verifyFullLogScopeCycling(ctx context.Context, sess DriverSession, buildNum
 	); err != nil {
 		return err
 	}
+	wrapFullTotal, err := extractLoadedTotal(ctx, sess)
+	if err != nil {
+		return fmt.Errorf("reading full-scope loaded total after wrap-around: %w", err)
+	}
+	if wrapFullTotal != fullTotal {
+		return fmt.Errorf("wrap-around full total %d != initial full total %d", wrapFullTotal, fullTotal)
+	}
 
 	// Sanity check consoleText line count correlates reasonably with fullTotal.
 	consoleLines := countLogicalLines(consoleText)
 	if !withinLineTolerance(fullTotal, consoleLines, 2) {
 		return fmt.Errorf("full log total %d does not match Jenkins consoleText line count %d (±2)", fullTotal, consoleLines)
 	}
-	return sess.Note(fmt.Sprintf("scope totals verified: full=%d (jenkins=%d), stage=%d", fullTotal, consoleLines, stageTotal))
+	return sess.Note(fmt.Sprintf("scope totals verified: full=%d (jenkins=%d), stage=%d, step=%d, outside=%d", fullTotal, consoleLines, stageTotal, stepTotal, outsideTotal))
 }
 
 var loadedTotalRe = regexp.MustCompile(`Loaded:\s*[0-9]+-[0-9]+/([0-9]+)`)
