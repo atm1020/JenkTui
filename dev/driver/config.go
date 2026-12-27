@@ -58,18 +58,18 @@ var runPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // Config configures isolated session paths, Jenkins target, and terminal geometry.
 type Config struct {
-	Repo         string
-	BinaryPath   string
-	JenkinsURL   string
-	CACertPath   string
-	User         string
-	Token        string
-	StateRoot    string
-	EvidenceRoot string
-	Cols         int
-	Rows         int
-	ConfigJSON   string
-	Editor       string
+	Repo                 string
+	BinaryPath           string
+	JenkinsURL           string
+	CACertPath           string
+	User                 string
+	Token                string
+	StateRoot            string
+	EvidenceRoot         string
+	Cols                 int
+	Rows                 int
+	ConfigJSON           string
+	Editor               string
 	SecondServer         bool
 	Development          bool
 	IsolateNotifications bool
