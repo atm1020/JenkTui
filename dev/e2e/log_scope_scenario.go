@@ -251,12 +251,26 @@ func verifyLogSidebarLifecycle(ctx context.Context, sess DriverSession, buildNum
 	if err := sess.SendKeys(ctx, "2"); err != nil {
 		return fmt.Errorf("unzooming log with 2: %w", err)
 	}
-	return mustWait(ctx, sess, "verifying 2 unzoomed to split layout",
+	if err := mustWait(ctx, sess, "verifying 2 unzoomed to split layout",
 		driver.ScreenRegion(),
 		driver.Present("[1] stages"),
 		driver.Present("[2] steps"),
 		driver.Present("[3] log"),
 		driver.Absent("zoomed"),
+	); err != nil {
+		return err
+	}
+
+	// Reset log cursor to top so full-scope stage sync returns to stages[0].
+	if err := sess.SendKeys(ctx, "3"); err != nil {
+		return fmt.Errorf("focusing [3] log to reset cursor: %w", err)
+	}
+	if err := sess.Type(ctx, "gg"); err != nil {
+		return fmt.Errorf("jumping log to top with gg: %w", err)
+	}
+	return mustWait(ctx, sess, "verifying log reset to Line: 1",
+		driver.PaneRegionRegex(navLogRe),
+		driver.PresentRegex(regexp.MustCompile(`Line:\s*1\b`)),
 	)
 }
 
