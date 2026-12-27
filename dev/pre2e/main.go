@@ -31,11 +31,18 @@ type prEvent struct {
 }
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "-summary" {
+		if err := formatSummaryReport(os.Args[2], os.Stdout); err != nil {
+			fmt.Fprintf(os.Stderr, "pre2e: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	var eventFile string
 	if len(os.Args) > 2 {
-		fmt.Fprintln(os.Stderr, "usage: pre2e [pull-request-event.json] (defaults to GITHUB_EVENT_PATH)")
+		fmt.Fprintln(os.Stderr, "usage: pre2e [pull-request-event.json] | pre2e -summary summary.json (defaults to GITHUB_EVENT_PATH)")
 		os.Exit(2)
 	}
 	if len(os.Args) == 2 {
