@@ -143,9 +143,28 @@ mkdir -p dist
 bash dev/pre2e/run-live.sh smoke dist/pr-smoke    # or full dist/pr-full; run only the selected suite
 ```
 
-The wrapper leaves Jenkins and session state disposable, removes its raw scratch evidence, and reports wall time including builds and cleanup. The runner also logs cold Jenkins startup and fixture preparation time; image build time is separate. The initial smoke target is five minutes, not a pass/fail threshold. The live executable has an eight-minute deadline plus a teardown grace period; failures are not retried. A handled signal gives the runner a chance to clean up; an abrupt kill can interrupt teardown. Only use owned-run cleanup locally.
+The wrapper leaves Jenkins and session state disposable, removes its raw scratch evidence, and reports wall time including builds and cleanup. The runner also logs cold Jenkins startup and fixture preparation time; image build time is separate. The initial targets (not pass/fail thresholds) are five minutes for smoke (`E2E_TARGET_SECONDS=300`, `E2E_TIMEOUT=8m`) and 30 minutes for full (`E2E_TARGET_SECONDS=1800`, `E2E_TIMEOUT=35m`). The live executable has that deadline plus a teardown grace period; failures are not retried. A handled signal gives the runner a chance to clean up; an abrupt kill can interrupt teardown. Only use owned-run cleanup locally.
 
 If a failed live scenario produces a sanitized bundle, the wrapper exports it under `NEW_OUTPUT_DIR/failure-bundles/`. It exports only allowlisted bundle files, with per-file and aggregate size caps (8 MiB total). The workflow uploads those files on live failure only, with requested 14-day retention. Setup or build failures may have no scenario bundle; consult the job log. Use `task test:e2e` directly for normal local evidence and route overlays.
+
+## Full E2E regression on `main` and release tags
+
+The **terminal E2E regression (advisory)** workflow ([`e2e-regression.yml`](../.github/workflows/e2e-regression.yml)) reuses the same runner (`dev/pre2e/run-live.sh`), single disposable Jenkins LTS image (`dev/docker/Dockerfile`), and evidence contract as the PR workflow:
+
+- **Unconditional full selection on `main` and releases:** every push to `main` and every `workflow_call` from [`release.yaml`](../.github/workflows/release.yaml) runs `-suite full`, which includes each `smoke` scenario exactly once alongside full-only scenarios, prepares one disposable LTS controller with the union of needed fixtures (`smoke` profile today), compiles JenkTui once, and runs isolated scenarios sequentially. There is no separate image, nightly matrix, or external AI service.
+- **Checkout-revision verification:** `actions/checkout` checks out the requested `ref` (or `github.sha` on `push`) with `fetch-depth: 0` and `persist-credentials: false`, then `bash dev/pre2e/verify-ref.sh` confirms `HEAD` resolves to that exact revision rather than silently falling back to the default branch.
+- **Manual smoke and full dispatch:** `workflow_dispatch` accepts an optional `ref` (branch, tag, or commit SHA) and `suite` (`full` default, or `smoke`).
+- **Reporting and initial target:** `summary.json` and `go run ./dev/pre2e -summary <summary.json>` report `selected`, `executed`, `missing` (with `missing_ids`), `passed`, `skipped`, `failed`, `expected_failure`, and `unexpected_pass` counts, resolved environment identity (Jenkins version, seed profile, fixture revision, image, container, volume, loopback URL), and phase timings (`build_ms`, `env_setup_ms`, `duration_ms`). The initial full-suite wall-time target is 30 minutes (`E2E_TARGET_SECONDS=1800`, `E2E_TIMEOUT=35m`, job timeout 45 minutes); the smoke target remains 5 minutes (`300s`, `8m`).
+- **Least privilege and advisory rollout:** both `e2e-regression.yml` and the `e2e-regression` job in `release.yaml` run with `permissions: contents: read` and no persisted credentials or secrets. Failures stay red (no `continue-on-error` and no retries), and sanitized `failure-bundles/` (on failure only) plus `summary.json` (always) are retained for 14 days while raw scratch evidence is deleted by the wrapper.
+- **Eventual release gate:** the `e2e-regression` job in `release.yaml` is intentionally not listed in `build-artifacts.needs` during advisory rollout. Once hosted runs demonstrate stable pass rates and reliable timing within the 30-minute target, promote it to a release gate by adding `e2e-regression` to `build-artifacts.needs` in `.github/workflows/release.yaml` (and optionally requiring the `main` regression check in branch protection).
+
+Reproduce locally from the repo root with a fresh output directory per run:
+
+```bash
+bash dev/pre2e/verify-ref.sh HEAD
+go run ./dev/e2e -validate
+bash dev/pre2e/run-live.sh smoke dist/regression-smoke   # or: full dist/regression-full
+```
 
 ## Implementation roadmap (future)
 

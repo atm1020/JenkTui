@@ -418,6 +418,10 @@ task test:e2e -- -scenario trigger-my-runs
 To distinguish registered routes from actual results, pass the run's
 `summary.json` to `-coverage -summary` as shown in the
 [route report guide](../../../docs/e2e.md#route-inventory-and-run-evidence).
+`summary.json` also records `counts` (`selected`, `executed`, `missing`,
+`passed`, `skipped`, `failed`, `expected_failure`, `unexpected_pass`),
+`missing_ids`, `build_ms`, and `env_setup_ms`; format it for reading with
+`go run ./dev/pre2e -summary <summary.json>`.
 Missing scenario coverage does not remove a route from the manual recipe.
 
 `dev/e2e` builds JenkTui once, reuses `dev/smoke` to start and tear down one
