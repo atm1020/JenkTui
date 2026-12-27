@@ -45,8 +45,8 @@ one isolated $HOME (config, runs.db, logs, cache) + one private tmux socket.
   jt jenkins RUN PATH       GET PATH from the local Jenkins (e.g. /job/QA/api/json)
   jt log     RUN [N]        tail the instance's jenktui.log (default 40 lines)
   jt down    RUN            stop instance, copy logs+db into evidence, delete state
-  jt attach  RUN            attach read-only to a live RUN's tmux session (no resize)
-  jt watch   [FLAGS]        follow E2E runner tmux sessions (read-only)
+  jt attach  RUN            view a live RUN's tmux pane without attaching a client
+  jt watch   [FLAGS]        follow E2E runner tmux sessions without attaching a client
   jt list                   list RUNs that still have state (candidates for down)
   jt inspect BUNDLE FLAGS   inspect a saved v1 failure bundle without a live RUN
   jt repro FLAGS            validate and replay a CI failure bundle in isolation
@@ -387,12 +387,12 @@ func cmdLog(_ context.Context, s *driver.Session, args []string, stdout, _ io.Wr
 	return nil
 }
 
-func cmdAttach(ctx context.Context, s *driver.Session, _ []string, _, stderr io.Writer) error {
-	env, err := defaultWatchEnv(stderr)
+func cmdAttach(ctx context.Context, s *driver.Session, _ []string, stdout, stderr io.Writer) error {
+	env, err := defaultWatchEnv(stdout, stderr)
 	if err != nil {
 		return err
 	}
-	return env.attachToSocket(ctx, s.SocketName())
+	return env.attachToSocket(ctx, s.SocketName(), defaultWatchPoll)
 }
 
 func cmdWatch(ctx context.Context, args []string, stdout, stderr io.Writer) error {
@@ -404,9 +404,9 @@ func cmdWatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	fs.SetOutput(io.Discard)
 	var opts watchOptions
 	fs.DurationVar(&opts.wait, "wait", 0, "how long to wait for an initial E2E run before exiting 1")
-	fs.DurationVar(&opts.poll, "poll", defaultWatchPoll, "poll interval while waiting for a jtv-* socket")
+	fs.DurationVar(&opts.poll, "poll", defaultWatchPoll, "poll interval while capturing frames and waiting for a jtv-* socket")
 	fs.DurationVar(&opts.gap, "gap", defaultWatchGap, "how long to wait for the next scenario after one ends")
-	fs.BoolVar(&opts.all, "all", false, "also attach to non-E2E manual jtv-* sessions when no E2E session is live")
+	fs.BoolVar(&opts.all, "all", false, "also view non-E2E manual jtv-* sessions when no E2E session is live")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(stdout, helpWatch)
@@ -421,12 +421,12 @@ func cmdWatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		return usageErr("--wait must be non-negative", "jt watch --wait 30s")
 	}
 	if opts.poll <= 0 {
-		return usageErr("--poll must be positive", "jt watch --poll 250ms")
+		return usageErr("--poll must be positive", "jt watch --poll 200ms")
 	}
 	if opts.gap <= 0 {
 		return usageErr("--gap must be positive", "jt watch --gap 15s")
 	}
-	env, err := defaultWatchEnv(stderr)
+	env, err := defaultWatchEnv(stdout, stderr)
 	if err != nil {
 		return err
 	}
