@@ -85,7 +85,17 @@ func registerDefaultScenarios(reg *Registry) error {
 		Suite:       "full",
 		SeedProfile: SeedProfileSmoke,
 		Description: "Direct shortcuts, command palette entry points, scope switching with preserved queries, Ctrl+R clear, empty results, focus toggle, and selection without accidental navigation",
-		Run:         runSearchShortcutsPaletteScope,
+		Exception: &ScenarioException{
+			Issue:   "ATM-71",
+			Reason:  "Global Search folder hits currently render generic \"Item\" instead of \"Folder\" when Jenkins suggestion API omits class/group metadata",
+			Expires: "2027-01-31",
+			Failure: &ExpectedAssertion{
+				Check:  searchFolderLabelCheckID,
+				Region: `dialog("Global Search")`,
+				Clause: `present(/\bFolder\s*$/)`,
+			},
+		},
+		Run: runSearchShortcutsPaletteScope,
 	}, {
 		ID: scenarioFolderNestedNavigation,
 		Routes: []string{

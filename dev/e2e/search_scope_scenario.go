@@ -14,18 +14,18 @@ const (
 	searchScopeEmptyQuery               = "zzz-no-such-item-atm58"
 	searchScopeFolderQuery              = "Backend"
 	searchScopeFolderParent             = "DevTeam"
+	searchFolderLabelCheckID            = "search-folder-type-label"
 )
 
 var (
 	searchScopeFolderLeafRe   = regexp.MustCompile(`\s` + regexp.QuoteMeta(searchScopeFolderQuery) + `(?:\s|$)`)
 	searchScopeFolderParentRe = regexp.MustCompile(`^\s*` + regexp.QuoteMeta(searchScopeFolderParent) + `\s*$`)
 	searchScopeHomeCrumbRe    = regexp.MustCompile(`(?i)Local.*home`)
-	// itemTypeLabel in src/ui/components/dialogs/globalsearch/row.go returns
-	// "Folder" only when kind is KindFolder or group is "folder"/"folders".
-	// When Jenkins' search suggestion API omits class/group metadata for a
-	// folder hit, itemTypeLabel falls through to "Item". Keep the check exact
-	// to those two rendered labels.
-	searchResultTypeLabelRe = regexp.MustCompile(`\b(?:Folder|Item)\s*$`)
+	// Tracked under ATM-71: itemTypeLabel in
+	// src/ui/components/dialogs/globalsearch/row.go falls through to "Item"
+	// when Jenkins' search suggestion API omits class/group metadata for a
+	// folder hit. Assert exact "Folder" as an expected failure.
+	searchResultFolderLabelRe = regexp.MustCompile(`\bFolder\s*$`)
 )
 
 // runSearchShortcutsPaletteScope exercises direct shortcuts, command palette
@@ -70,7 +70,11 @@ func runSearchShortcutsPaletteScope(ctx context.Context, sc *ScenarioContext) er
 		return err
 	}
 	// 4. Open Favorites directly via Command Palette (P -> Favorites).
-	return openFavoritesViaPalette(ctx, sess)
+	if err := openFavoritesViaPalette(ctx, sess); err != nil {
+		return err
+	}
+	// 5. Assert exact "Folder" type label for a folder search hit (expected failure: ATM-71).
+	return verifyFolderSearchTypeLabel(ctx, sess)
 }
 
 func openSearchViaPalette(ctx context.Context, sess DriverSession) error {
@@ -158,7 +162,6 @@ func verifySearchEmptyClearFocusAndSelect(ctx context.Context, sess DriverSessio
 	if err := mustWait(ctx, sess, "verifying folder result selected in Global Search", searchDialog,
 		driver.SelectedRegex(searchScopeFolderLeafRe),
 		driver.PresentRegex(searchScopeFolderParentRe),
-		driver.PresentRegex(searchResultTypeLabelRe),
 	); err != nil {
 		return err
 	}
@@ -307,4 +310,41 @@ func openFavoritesViaPalette(ctx context.Context, sess DriverSession) error {
 		return fmt.Errorf("closing Favorites opened from palette: %w", err)
 	}
 	return sess.WaitRegionGone(ctx, favDialog, driver.DefaultWaitTimeout)
+}
+
+// verifyFolderSearchTypeLabel asserts that a folder hit in Global Search renders
+// the exact "Folder" type label. Tracked under ATM-71.
+func verifyFolderSearchTypeLabel(ctx context.Context, sess DriverSession) error {
+	searchDialog := driver.DialogRegion(navSearchTitle)
+	if err := sess.SendKeys(ctx, "C-p"); err != nil {
+		return fmt.Errorf("opening Global Search for folder type label check: %w", err)
+	}
+	if err := mustWait(ctx, sess, "waiting for Global Search dialog", searchDialog,
+		driver.Present("Global Search..."),
+	); err != nil {
+		return err
+	}
+	if err := sess.SendKeys(ctx, "C-r"); err != nil {
+		return fmt.Errorf("clearing Global Search input: %w", err)
+	}
+	if err := sess.Type(ctx, searchScopeFolderQuery); err != nil {
+		return fmt.Errorf("typing folder query %q: %w", searchScopeFolderQuery, err)
+	}
+	if err := sess.SendKeys(ctx, "Enter"); err != nil {
+		return fmt.Errorf("submitting folder query %q: %w", searchScopeFolderQuery, err)
+	}
+	if err := waitDialogRightMeta(ctx, sess, navSearchTitle, "1 item", driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("waiting for 1 item folder result for %q: %w", searchScopeFolderQuery, err)
+	}
+	if err := mustWait(ctx, sess, "waiting for folder result selected before label check", searchDialog,
+		driver.SelectedRegex(searchScopeFolderLeafRe),
+		driver.PresentRegex(searchScopeFolderParentRe),
+	); err != nil {
+		return err
+	}
+	_, err := sess.AssertNow(ctx, driver.CheckSpec{
+		Region:  searchDialog,
+		Clauses: []driver.Clause{driver.PresentRegex(searchResultFolderLabelRe)},
+	})
+	return atScenarioCheck(searchFolderLabelCheckID, err)
 }
