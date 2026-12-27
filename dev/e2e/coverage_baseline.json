@@ -164,6 +164,20 @@
       ]
     },
     {
+      "scenario": "store-refuse-beta-v2",
+      "suite": "full",
+      "routes": [
+        "trigger-and-my-runs/store-beta-refused"
+      ]
+    },
+    {
+      "scenario": "store-upgrade-v1",
+      "suite": "full",
+      "routes": [
+        "trigger-and-my-runs/store-upgrade"
+      ]
+    },
+    {
       "scenario": "theme-selector-controls",
       "suite": "full",
       "routes": [
@@ -252,7 +266,6 @@
     "server-selector/private-ca",
     "trigger-and-my-runs/trigger-from-build",
     "trigger-and-my-runs/trigger-from-my-runs",
-    "trigger-and-my-runs/dynamic-params",
-    "trigger-and-my-runs/store-upgrade"
+    "trigger-and-my-runs/dynamic-params"
   ]
 }

@@ -149,7 +149,8 @@
       {"id":"my-runs-sort","entry":"My Runs → s or S","outcome":"Change sort field or direction"},
       {"id":"my-runs-delete","entry":"My Runs row → d","outcome":"Remove the run from local tracking"},
       {"id":"agent-trigger","entry":"Another process starts an agent-tagged run with My Runs open","outcome":"Refresh the tracked row with the agent indicator"},
-      {"id":"store-upgrade","entry":"Launch against an isolated version 1 runs.db","outcome":"Upgrade the schema and retain existing tracked runs"}
+      {"id":"store-upgrade","entry":"Launch against an isolated version 1 runs.db","outcome":"Upgrade the schema and retain existing tracked runs"},
+      {"id":"store-beta-refused","entry":"Launch against an isolated beta version 2 runs.db","outcome":"Refuse the beta file unchanged and surface the refusal error"}
     ]}
   ]
 }

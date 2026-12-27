@@ -33,6 +33,7 @@ var frameworkFiles = map[string]bool{
 	"registration_validation.go": true, "registration_validation_test.go": true,
 	"scenario_exception.go": true, "scenario_exception_test.go": true,
 	"agent_trigger.go": true,
+	"legacy_db.go":     true,
 }
 
 type diagnostic struct {
