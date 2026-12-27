@@ -16,8 +16,49 @@
       ]
     },
     {
+      "scenario": "help-palette-controls",
+      "suite": "full",
+      "routes": [
+        "command-palette/empty-filter",
+        "command-palette/input-capture",
+        "command-palette/notification-style",
+        "command-palette/open-key",
+        "home-theme-help/help-key",
+        "home-theme-help/help-palette",
+        "job-and-build/build-help"
+      ]
+    },
+    {
       "scenario": "home-authenticated",
       "suite": "smoke",
+      "routes": [
+        "home-theme-help/start-single-server"
+      ]
+    },
+    {
+      "scenario": "home-layout-120x35",
+      "suite": "full",
+      "routes": [
+        "home-theme-help/start-single-server"
+      ]
+    },
+    {
+      "scenario": "home-layout-20x20",
+      "suite": "full",
+      "routes": [
+        "home-theme-help/narrow-footer"
+      ]
+    },
+    {
+      "scenario": "home-layout-48x20",
+      "suite": "full",
+      "routes": [
+        "home-theme-help/narrow-footer"
+      ]
+    },
+    {
+      "scenario": "home-layout-80x24",
+      "suite": "full",
       "routes": [
         "home-theme-help/start-single-server"
       ]
@@ -57,6 +98,16 @@
       ]
     },
     {
+      "scenario": "theme-selector-controls",
+      "suite": "full",
+      "routes": [
+        "command-palette/open-key",
+        "home-theme-help/theme-key",
+        "home-theme-help/theme-palette",
+        "home-theme-help/theme-restart"
+      ]
+    },
+    {
       "scenario": "trigger-my-runs",
       "suite": "smoke",
       "routes": [
@@ -85,11 +136,7 @@
     "build-actions/cancel-from-job",
     "build-actions/cancel-from-build",
     "build-actions/cancel-from-my-runs",
-    "command-palette/open-key",
     "command-palette/open-custom-key",
-    "command-palette/input-capture",
-    "command-palette/empty-filter",
-    "command-palette/notification-style",
     "command-palette/copy-node-from-job",
     "command-palette/copy-node-from-build",
     "completion-footer/trigger-from-job",
@@ -115,10 +162,6 @@
     "favorites/history-container",
     "home-theme-help/start-remembered-server",
     "home-theme-help/start-from-picker",
-    "home-theme-help/narrow-footer",
-    "home-theme-help/theme-palette",
-    "home-theme-help/help-key",
-    "home-theme-help/help-palette",
     "job-and-build/job-from-folder",
     "job-and-build/job-from-favorites",
     "job-and-build/job-from-my-runs",
@@ -133,7 +176,6 @@
     "job-and-build/build-step-log",
     "job-and-build/build-zoom-stages",
     "job-and-build/build-params",
-    "job-and-build/build-help",
     "job-and-build/open-in-browser",
     "log-viewer/open-from-job",
     "log-viewer/open-from-my-runs",

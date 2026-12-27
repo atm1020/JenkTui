@@ -74,8 +74,16 @@ Steps:
     (no per-cell base background leaks above the footer).
 - **Narrow-terminal footer degradation.**
   - Launch `JT_COLS=48 JT_ROWS=20 $J up RUN`, run `$J crumb RUN 'admin.*home'`,
-    and snap `footer-narrow-48`. Verify `admin` stays visible while `· Local`
-    drops cleanly and `? help` remains intact.
+    and snap `footer-narrow-48`. Verify `admin · Local`, `home`, and `? help`
+    remain intact on a single footer row without wrapping or clipping.
+    *Intentional contract change (ATM-59):* previously this recipe expected
+    `admin` to stay visible while `· Local` dropped at `48×20`; however,
+    `src/ui/components/footer/footer.go` `renderFitted` allocates
+    `idBudget = 18` at 48 columns with no toast (`48 - 9 (help+sep) - 19 (minMid) - 2 = 18`),
+    and the badge ` admin · Local` is 17 columns, so `Local` legitimately stays
+    visible without wrapping or clipping (the identity badge degrades only when
+    narrower than the fitted budget). Confirmed live in
+    `home-layout-48x20` (`dist/e2e/e2e-12270107-579090c7`, 2328ms).
   - Launch `JT_COLS=20 JT_ROWS=20 $J up RUN2` (after `down` or with a separate
     RUN), wait for `home`, and snap `footer-narrow-20`. Verify `? help` compacts
     to `?` cleanly (widths 12–23) on a single footer row without wrapping or
@@ -127,3 +135,13 @@ and `48×13` scroll clamping `1-8/11` / `2-4/11` / `9-11/11`; plus 2026-12-21
   while help is expanded — use `$J wait` instead until `?` collapses help.
 - `ctrl+t` writes `config.json` in the isolated HOME only. Never copy
   that file over the developer's config.
+
+## Automated E2E scenarios
+
+- `home-authenticated` (smoke): `home-theme-help/start-single-server` (`160×45` baseline).
+- `home-restart-state` (smoke): `home-theme-help/theme-key`, `home-theme-help/theme-restart`.
+- `home-layout-120x35`, `home-layout-80x24` (full): Home splash, footer identity/route/`? help`, and zero SGR-48 leaks above the footer.
+- `home-layout-48x20`, `home-layout-20x20` (full): `home-theme-help/narrow-footer`.
+- `theme-selector-controls` (full): `home-theme-help/theme-key`, `home-theme-help/theme-palette`, `home-theme-help/theme-restart`, `command-palette/open-key`.
+- `help-palette-controls` (full): `home-theme-help/help-key`, `home-theme-help/help-palette`, `job-and-build/build-help` (pane-sensitive `zoom stages` vs `zoom log`).
+- Remaining recipe-only gaps: `home-theme-help/start-remembered-server`, `home-theme-help/start-from-picker`.
