@@ -695,7 +695,6 @@ func ensureAdditionalSmokeBuilds(
 			cause:        err,
 		}
 	}
-	_ = httpClient
 	return true, nil
 }
 
