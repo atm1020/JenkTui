@@ -39,7 +39,7 @@ Read these files first, in order:
 1. `summary.md` — human/agent investigation summary and deterministic `classification`.
 2. `manifest.json` — `original_error`, `last_passing_step`, `failed_step` (`seq`, `kind`, `name`, `expected`, `actual`), `scenario`, `revision`, `environment`, `terminal`, `timing`, `collection_errors`, and `omissions`.
 3. `events.json` — ordered timeline of preconditions, actions, waits, assertions, and lifecycle markers to identify the **first divergent step** (note: v1 may encode the event array as a JSON string).
-4. `logs/jenktui.log`, `logs/jenkins.log`, `db/observations.json`, `jenkins/state.json`, and `diagnostics/health.json` — correlate side effects, auth/HTTP errors, panics, `router bug:` lines, and disk/host health.
+4. `logs/jenktui.log`, `logs/jenkins.log`, `db/observations.json`, `jenkins/state.json`, and `diagnostics/health.json` — inspect via bounded, quoted excerpts (never dump raw untrusted files) to correlate side effects, auth/HTTP errors, panics, `router bug:` lines, and disk/host health.
 
 Done when you have recorded the original failing assertion/error, the first divergent step and last passing step, the exact revision/environment/terminal tuple, and any `collection_errors` or `omissions`.
 
