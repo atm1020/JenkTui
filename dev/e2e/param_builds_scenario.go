@@ -584,30 +584,31 @@ func verifyFailedTriggerIntent(ctx context.Context, sess DriverSession, jobURL s
 }
 
 func verifyParamTriggerPersistence(ctx context.Context, sess DriverSession, jobDisplay, jobURL string, build triggerBuild, expectPriorFailed bool) error {
-	if !expectPriorFailed {
-		return verifyJobTriggerPersistence(ctx, sess, jobDisplay, jobURL, build)
-	}
 	return driver.PollObservation(ctx, 30*time.Second, time.Second, func(ctx context.Context) (bool, error) {
 		runs, err := queryTriggerRows[observedTriggerRun](ctx, sess, triggerRunsQuery)
 		if err != nil {
 			return false, err
 		}
-		if len(runs) == 0 || runs[0].EndTime <= 0 {
+		if len(runs) == 0 || runs[0].Status != build.Result || runs[0].EndTime <= 0 {
 			return false, nil
 		}
 		intents, err := queryTriggerRows[observedTriggerIntent](ctx, sess, triggerIntentsQuery)
 		if err != nil {
 			return false, err
 		}
-		failed, rest := splitTriggerIntents(intents)
-		if len(failed) != 1 {
-			return false, fmt.Errorf("expected 1 failed intent from controlled HTTP 500, got %+v", intents)
+		rest := intents
+		if expectPriorFailed {
+			var failed []observedTriggerIntent
+			failed, rest = splitTriggerIntents(intents)
+			if len(failed) != 1 {
+				return false, fmt.Errorf("expected 1 failed intent from controlled HTTP 500, got %+v", intents)
+			}
+			f := failed[0]
+			if f.URL != jobURL || f.Server != favoritesServerID || f.QueueID != 0 || f.Build != "" || f.ResolvedAt <= 0 {
+				return false, fmt.Errorf("unexpected failed intent from controlled HTTP 500 on local/%s: %+v", jobURL, f)
+			}
 		}
-		f := failed[0]
-		if f.URL != jobURL || f.Server != favoritesServerID || f.QueueID != 0 || f.Build != "" || f.ResolvedAt <= 0 {
-			return false, fmt.Errorf("unexpected failed intent from controlled HTTP 500 on local/%s: %+v", jobURL, f)
-		}
-		if len(rest) != 1 || rest[0].ResolvedAt <= 0 {
+		if len(rest) != 1 || rest[0].State != "resolved" || rest[0].ResolvedAt <= 0 {
 			return false, nil
 		}
 		return true, validateJobTriggerPersistence(runs, rest, jobDisplay, jobURL, build)
