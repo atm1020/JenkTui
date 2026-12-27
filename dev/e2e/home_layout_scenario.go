@@ -24,16 +24,12 @@ type homeLayoutSpec struct {
 	wantFullHlp bool
 }
 
-var (
-	homeLayoutSpecs = []homeLayoutSpec{
-		{id: scenarioHomeLayout120x35, cols: 120, rows: 35, wantLocal: true, wantFullHlp: true},
-		{id: scenarioHomeLayout80x24, cols: 80, rows: 24, wantLocal: true, wantFullHlp: true},
-		{id: scenarioHomeLayout48x20, cols: 48, rows: 20, wantLocal: true, wantFullHlp: true},
-		{id: scenarioHomeLayout20x20, cols: 20, rows: 20, wantLocal: false, wantFullHlp: false},
-	}
-
-	sgrBGPattern = regexp.MustCompile(`(?:\x1b\[|\[)48;|;48;`)
-)
+var homeLayoutSpecs = []homeLayoutSpec{
+	{id: scenarioHomeLayout120x35, cols: 120, rows: 35, wantLocal: true, wantFullHlp: true},
+	{id: scenarioHomeLayout80x24, cols: 80, rows: 24, wantLocal: true, wantFullHlp: true},
+	{id: scenarioHomeLayout48x20, cols: 48, rows: 20, wantLocal: true, wantFullHlp: true},
+	{id: scenarioHomeLayout20x20, cols: 20, rows: 20, wantLocal: false, wantFullHlp: false},
+}
 
 func registerHomeLayoutScenarios(reg *Registry) error {
 	for _, spec := range homeLayoutSpecs {
@@ -173,9 +169,71 @@ func countBackgroundLinesAboveFooter(ansiScreen string) int {
 	above := lines[:len(lines)-1]
 	count := 0
 	for _, line := range above {
-		if sgrBGPattern.MatchString(line) {
+		if lineHasSGRBackground(line) {
 			count++
 		}
 	}
 	return count
+}
+
+// lineHasSGRBackground reports whether line contains an SGR 48 (extended
+// background color) parameter inside an ANSI CSI ...m escape sequence.
+// Extended foreground (38) and underline (58) parameter lists are skipped so
+// RGB/256-color values equal to 48 (e.g. 38;2;10;48;200) are not misclassified.
+func lineHasSGRBackground(line string) bool {
+	for i := 0; i < len(line); {
+		esc := strings.Index(line[i:], "\x1b[")
+		if esc < 0 {
+			return false
+		}
+		start := i + esc + 2
+		end := start
+		for end < len(line) {
+			b := line[end]
+			if (b >= '0' && b <= '9') || b == ';' || b == ':' {
+				end++
+				continue
+			}
+			break
+		}
+		if end >= len(line) {
+			return false
+		}
+		if line[end] == 'm' && sgrParamsHaveBackground(line[start:end]) {
+			return true
+		}
+		i = end + 1
+	}
+	return false
+}
+
+func sgrParamsHaveBackground(paramStr string) bool {
+	if paramStr == "" {
+		return false
+	}
+	params := strings.Split(paramStr, ";")
+	for i := 0; i < len(params); i++ {
+		p := params[i]
+		base := p
+		hasSub := false
+		if colon := strings.IndexByte(p, ':'); colon >= 0 {
+			base = p[:colon]
+			hasSub = true
+		}
+		switch base {
+		case "48":
+			return true
+		case "38", "58":
+			if hasSub || i+1 >= len(params) {
+				continue
+			}
+			switch params[i+1] {
+			case "5":
+				i += 2
+			case "2":
+				i += 4
+			}
+		}
+	}
+	return false
 }
