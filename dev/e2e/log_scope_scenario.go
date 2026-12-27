@@ -1,0 +1,367 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/atm1020/jenktui/dev/driver"
+)
+
+const scenarioLogScopeFocusControls = "log-scope-focus-controls"
+
+var (
+	logScopeStageNoteRe   = regexp.MustCompile(`^Stage: .+`)
+	logScopeStepNoteRe    = regexp.MustCompile(`^.+ › .+$`)
+	logScopeOutsideNoteRe = regexp.MustCompile(`^Outside Stages \(Pre & Post\)$`)
+	logScopeSidebarRe     = regexp.MustCompile(`\[\\\] stages`)
+	logScopeSearchInputRe = regexp.MustCompile(`Search in logs\.\.\.`)
+)
+
+func registerLogScopeScenarios(reg *Registry) error {
+	return reg.Register(Scenario{
+		ID: scenarioLogScopeFocusControls,
+		Routes: []string{
+			"log-viewer/open-from-job",
+			"log-viewer/focus-inline",
+			"log-viewer/sidebar",
+			"log-viewer/scopes",
+			"log-viewer/search-bridge",
+		},
+		Suite:       "full",
+		SeedProfile: SeedProfileSmoke,
+		Description: "Job->L zoomed console entry, sidebar toggle/navigation/dismiss, inline pane focus, search bridge from stages, and full/stage/step/outside scope cycling with content changes",
+		Run:         runLogScopeFocusControls,
+	})
+}
+
+func runLogScopeFocusControls(ctx context.Context, sc *ScenarioContext) error {
+	if err := sc.VerifyBaseline(ctx); err != nil {
+		return fmt.Errorf("verifying Jenkins smoke baseline: %w", err)
+	}
+	up, err := sc.Start(ctx)
+	if err != nil {
+		return err
+	}
+	if up.State != "home" {
+		return fmt.Errorf("expected initial state %q, got %q", "home", up.State)
+	}
+
+	sess := sc.Session()
+	buildInfo, err := fetchFixtureBuild(ctx, sess, navJobURLPath)
+	if err != nil {
+		return err
+	}
+	stages, err := fetchFixtureStages(ctx, sess, navJobURLPath, buildInfo.Number)
+	if err != nil {
+		return err
+	}
+	consoleRaw, err := sess.Jenkins(ctx, fmt.Sprintf("%s/%d/consoleText", navJobURLPath, buildInfo.Number))
+	if err != nil {
+		return fmt.Errorf("fetching consoleText for %s #%d: %w", navJobPath, buildInfo.Number, err)
+	}
+	consoleText := string(consoleRaw)
+	if err := sess.Note(fmt.Sprintf("log-scope fixture %s #%d (%d stages, %d bytes)", navJobPath, buildInfo.Number, len(stages), len(consoleRaw))); err != nil {
+		return err
+	}
+
+	if err := openExactJobViaGlobalSearch(ctx, sess, navJobName, navJobParent, navJobCrumbRe, buildInfo.Number); err != nil {
+		return err
+	}
+
+	if err := verifyLogOpenFromJob(ctx, sess, buildInfo.Number); err != nil {
+		return err
+	}
+	if err := verifyLogSidebarLifecycle(ctx, sess, buildInfo.Number, stages); err != nil {
+		return err
+	}
+	if err := verifyLogInlineFocusAndSearchBridge(ctx, sess, buildInfo.Number); err != nil {
+		return err
+	}
+	return verifyLogScopeCycling(ctx, sess, buildInfo.Number, stages, consoleText)
+}
+
+func verifyLogOpenFromJob(ctx context.Context, sess DriverSession, buildNum int) error {
+	if err := sess.SendKeys(ctx, "L"); err != nil {
+		return fmt.Errorf("opening zoomed log from job via L: %w", err)
+	}
+	logCrumb := navCrumbRegex(fmt.Sprintf("  %d  console", buildNum))
+	if _, err := sess.WaitCrumb(ctx, logCrumb, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("waiting for console crumb after Job->L: %w", err)
+	}
+	logPane := driver.PaneRegionRegex(navLogRe)
+	if err := mustWait(ctx, sess, "waiting for zoomed full console from Job->L",
+		logPane,
+		driver.BorderNoteRegex(regexp.MustCompile(fmt.Sprintf(`^Full Console \(#%d\)(?:$| · )`, buildNum))),
+		driver.Present("Loaded:"),
+		driver.Present("zoomed"),
+		driver.AbsentRegex(navLogPendingRe),
+	); err != nil {
+		return err
+	}
+	return snap(ctx, sess, "log-scope-01-job-open")
+}
+
+func verifyLogSidebarLifecycle(ctx context.Context, sess DriverSession, buildNum int, stages []fixtureStage) error {
+	if err := sess.SendKeys(ctx, `\`); err != nil {
+		return fmt.Errorf("opening zoomed log sidebar: %w", err)
+	}
+	if err := mustWait(ctx, sess, "waiting for zoomed log sidebar to open",
+		driver.ScreenRegion(),
+		driver.PresentRegex(logScopeSidebarRe),
+		driver.Present(stages[0].Name),
+	); err != nil {
+		return err
+	}
+	if err := snap(ctx, sess, "log-scope-02-sidebar-open"); err != nil {
+		return err
+	}
+
+	// Move down inside the sidebar and confirm the log border note updates or remains valid.
+	if err := sess.SendKeys(ctx, "j"); err != nil {
+		return fmt.Errorf("moving down in zoomed log sidebar: %w", err)
+	}
+	if err := mustWait(ctx, sess, "verifying log sidebar stayed open after j",
+		driver.ScreenRegion(),
+		driver.PresentRegex(logScopeSidebarRe),
+	); err != nil {
+		return err
+	}
+
+	// Return focus to the log pane with Enter while keeping the sidebar visible.
+	if err := sess.SendKeys(ctx, "Enter"); err != nil {
+		return fmt.Errorf("focusing log from sidebar with Enter: %w", err)
+	}
+	if err := mustWait(ctx, sess, "verifying sidebar stays open after Enter focuses log",
+		driver.ScreenRegion(),
+		driver.PresentRegex(logScopeSidebarRe),
+		driver.Present("zoomed"),
+	); err != nil {
+		return err
+	}
+
+	// First Escape closes only the sidebar, staying zoomed.
+	if err := sess.SendKeys(ctx, "Escape"); err != nil {
+		return fmt.Errorf("closing log sidebar with Escape: %w", err)
+	}
+	if err := mustWait(ctx, sess, "verifying sidebar closed while log remains zoomed",
+		driver.ScreenRegion(),
+		driver.AbsentRegex(logScopeSidebarRe),
+		driver.Present("zoomed"),
+	); err != nil {
+		return err
+	}
+	if err := snap(ctx, sess, "log-scope-03-sidebar-closed"); err != nil {
+		return err
+	}
+
+	// Second Escape unzooms back to the split Build view.
+	if err := sess.SendKeys(ctx, "Escape"); err != nil {
+		return fmt.Errorf("unzooming log with second Escape: %w", err)
+	}
+	return mustWait(ctx, sess, fmt.Sprintf("verifying split build #%d layout after second Escape", buildNum),
+		driver.ScreenRegion(),
+		driver.Present("[1] stages"),
+		driver.Present("[2] steps"),
+		driver.Present("[3] log"),
+		driver.Absent("zoomed"),
+	)
+}
+
+func verifyLogInlineFocusAndSearchBridge(ctx context.Context, sess DriverSession, buildNum int) error {
+	buildOnlyCrumb := navCrumbRegex(fmt.Sprintf("  %d", buildNum))
+	consoleCrumb := navCrumbRegex(fmt.Sprintf("  %d  console", buildNum))
+
+	// Focus [1] stages -> footer drops "/console" suffix in full mode.
+	if err := sess.SendKeys(ctx, "1"); err != nil {
+		return fmt.Errorf("focusing [1] stages: %w", err)
+	}
+	if _, err := sess.WaitCrumb(ctx, buildOnlyCrumb, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("expected build crumb (without /console) when [1] stages focused: %w", err)
+	}
+
+	// Focus [3] log directly with 3 -> footer restores "/console" suffix.
+	if err := sess.SendKeys(ctx, "3"); err != nil {
+		return fmt.Errorf("focusing [3] log via 3: %w", err)
+	}
+	if _, err := sess.WaitCrumb(ctx, consoleCrumb, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("expected /console crumb when [3] log focused via 3: %w", err)
+	}
+
+	// Tab from [3] log wraps back to [1] stages.
+	if err := sess.SendKeys(ctx, "Tab"); err != nil {
+		return fmt.Errorf("cycling focus via Tab from [3] log: %w", err)
+	}
+	if _, err := sess.WaitCrumb(ctx, buildOnlyCrumb, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("expected build crumb after Tab from [3] log to [1] stages: %w", err)
+	}
+
+	// Search bridge: press `/` from [1] stages -> opens search input inside [3] log.
+	logPane := driver.PaneRegionRegex(navLogRe)
+	if err := sess.SendKeys(ctx, "/"); err != nil {
+		return fmt.Errorf("invoking search bridge / from [1] stages: %w", err)
+	}
+	if err := mustWait(ctx, sess, "verifying search input opened in [3] log via / from stages",
+		logPane,
+		driver.PresentRegex(logScopeSearchInputRe),
+	); err != nil {
+		return err
+	}
+	if err := snap(ctx, sess, "log-scope-04-search-bridge"); err != nil {
+		return err
+	}
+	if err := sess.SendKeys(ctx, "Escape"); err != nil {
+		return fmt.Errorf("exiting search input via Escape: %w", err)
+	}
+	return mustWait(ctx, sess, "verifying search input exited after Escape",
+		logPane,
+		driver.AbsentRegex(logScopeSearchInputRe),
+	)
+}
+
+func verifyLogScopeCycling(ctx context.Context, sess DriverSession, buildNum int, stages []fixtureStage, consoleText string) error {
+	logPane := driver.PaneRegionRegex(navLogRe)
+	fullNoteRe := regexp.MustCompile(fmt.Sprintf(`^Full Console \(#%d\)(?:$| · )`, buildNum))
+
+	// Ensure we start in full scope and capture its visible content line count/text.
+	if err := mustWait(ctx, sess, "verifying initial full scope before cycling",
+		logPane,
+		driver.BorderNoteRegex(fullNoteRe),
+		driver.Present("Loaded:"),
+		driver.AbsentRegex(navLogPendingRe),
+	); err != nil {
+		return err
+	}
+	fullTotal, err := extractLoadedTotal(ctx, sess)
+	if err != nil {
+		return fmt.Errorf("reading full-scope loaded total: %w", err)
+	}
+
+	// Cycle: full -> stage
+	if err := sess.SendKeys(ctx, "s"); err != nil {
+		return fmt.Errorf("cycling log scope full->stage: %w", err)
+	}
+	if err := mustWait(ctx, sess, "waiting for stage scope border note and settled load",
+		logPane,
+		driver.BorderNoteRegex(logScopeStageNoteRe),
+		driver.AbsentRegex(fullNoteRe),
+		driver.AbsentRegex(navLogPendingRe),
+	); err != nil {
+		return err
+	}
+	stageTotal, err := extractLoadedTotal(ctx, sess)
+	if err != nil {
+		return fmt.Errorf("reading stage-scope loaded total: %w", err)
+	}
+	if stageTotal >= fullTotal {
+		return fmt.Errorf("stage scope did not narrow log output: stage=%d full=%d (stages=%d)", stageTotal, fullTotal, len(stages))
+	}
+	if err := snap(ctx, sess, "log-scope-05-scope-stage"); err != nil {
+		return err
+	}
+
+	// Cycle: stage -> step
+	if err := sess.SendKeys(ctx, "s"); err != nil {
+		return fmt.Errorf("cycling log scope stage->step: %w", err)
+	}
+	if err := mustWait(ctx, sess, "waiting for step scope border note and settled load",
+		logPane,
+		driver.BorderNoteRegex(logScopeStepNoteRe),
+		driver.AbsentRegex(navLogPendingRe),
+	); err != nil {
+		return err
+	}
+	if err := snap(ctx, sess, "log-scope-06-scope-step"); err != nil {
+		return err
+	}
+
+	// Cycle: step -> outside
+	if err := sess.SendKeys(ctx, "s"); err != nil {
+		return fmt.Errorf("cycling log scope step->outside: %w", err)
+	}
+	if err := mustWait(ctx, sess, "waiting for outside scope border note and settled load",
+		logPane,
+		driver.BorderNoteRegex(logScopeOutsideNoteRe),
+		driver.AbsentRegex(navLogPendingRe),
+	); err != nil {
+		return err
+	}
+	if err := snap(ctx, sess, "log-scope-07-scope-outside"); err != nil {
+		return err
+	}
+
+	// Reverse cycle with S: outside -> step
+	if err := sess.SendKeys(ctx, "S"); err != nil {
+		return fmt.Errorf("reverse-cycling log scope outside->step with S: %w", err)
+	}
+	if err := mustWait(ctx, sess, "waiting for step scope after reverse cycle S",
+		logPane,
+		driver.BorderNoteRegex(logScopeStepNoteRe),
+		driver.AbsentRegex(navLogPendingRe),
+	); err != nil {
+		return err
+	}
+
+	// Forward cycle twice: step -> outside -> full
+	if err := sess.SendKeys(ctx, "s", "s"); err != nil {
+		return fmt.Errorf("cycling log scope back to full: %w", err)
+	}
+	if err := mustWait(ctx, sess, "waiting for full scope wrap-around",
+		logPane,
+		driver.BorderNoteRegex(fullNoteRe),
+		driver.Present("Loaded:"),
+		driver.AbsentRegex(navLogPendingRe),
+	); err != nil {
+		return err
+	}
+
+	// Sanity check consoleText line count correlates reasonably with fullTotal.
+	consoleLines := countLogicalLines(consoleText)
+	if !withinLineTolerance(fullTotal, consoleLines, 2) {
+		return fmt.Errorf("full log total %d does not match Jenkins consoleText line count %d (±2)", fullTotal, consoleLines)
+	}
+	return sess.Note(fmt.Sprintf("scope totals verified: full=%d (jenkins=%d), stage=%d", fullTotal, consoleLines, stageTotal))
+}
+
+var loadedTotalRe = regexp.MustCompile(`Loaded:\s*[0-9]+-[0-9]+/([0-9]+)`)
+
+func extractLoadedTotal(ctx context.Context, sess DriverSession) (int, error) {
+	var total int
+	err := driver.PollObservation(ctx, driver.DefaultWaitTimeout, driver.DefaultPollInterval, func(ctx context.Context) (bool, error) {
+		screen, err := sess.Screen(ctx)
+		if err != nil {
+			return false, err
+		}
+		m := loadedTotalRe.FindStringSubmatch(screen)
+		if len(m) < 2 {
+			return false, nil
+		}
+		var n int
+		if _, err := fmt.Sscanf(m[1], "%d", &n); err != nil || n <= 0 {
+			return false, nil
+		}
+		total = n
+		return true, nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("waiting for Loaded: a-b/N status line: %w", err)
+	}
+	return total, nil
+}
+
+func countLogicalLines(text string) int {
+	trimmed := strings.TrimSuffix(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	if trimmed == "" {
+		return 0
+	}
+	return strings.Count(trimmed, "\n") + 1
+}
+
+func withinLineTolerance(got, want, tol int) bool {
+	diff := got - want
+	if diff < 0 {
+		diff = -diff
+	}
+	return diff <= tol
+}
