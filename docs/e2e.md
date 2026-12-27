@@ -109,14 +109,24 @@ go run ./dev/jt attach <RUN>     # read-only, ignore-size; detach with Ctrl+b d
 ```
 
 To follow an E2E suite run across scenario restarts (attaches read-only to the
-newest live `jtv-*` socket owned by your user under `${TMUX_TMPDIR:-/tmp}/tmux-<uid>/`,
-and reattaches automatically when the next scenario starts):
+newest live E2E runner socket matching `jtv-<digits>-<8hex>-NN-<scenario>` owned
+by your user under `${TMUX_TMPDIR:-/tmp}/tmux-<uid>/`, and reattaches
+automatically when the next scenario starts):
 
 ```bash
 go run ./dev/jt watch             # exits 1 if no E2E run is active
 go run ./dev/jt watch --wait 60s  # wait up to 60s for the first scenario
 go run ./dev/jt watch --gap 30s   # wait up to 30s between scenarios (default 15s)
+go run ./dev/jt watch --all       # fall back to manual jtv-* sessions when no E2E run is live
 ```
+
+Manual instances such as `jtv-demo` (from `jt up demo`) are ignored by default
+so `watch` waits for real E2E scenarios instead of getting stuck on a
+long-lived manual session. When manual sessions are ignored, `watch` logs them
+with the `jt attach <RUN>` command to view one directly. With `--all`, `watch`
+still prefers live E2E sessions over manual ones, and if it is attached to a
+manual session when a live E2E session appears it switches to that E2E session
+automatically (leaving the manual session running).
 
 Press `Ctrl+b d` while attached to detach and stop watching cleanly (`Ctrl+C`
 stops `watch` while waiting between scenarios). The driver's
