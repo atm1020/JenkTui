@@ -743,14 +743,14 @@ func waitAndVerifySmokeFixtures(
 	}
 
 	var (
-		mobileSpec smokeJobSpec
-		mobileDef  jobDef
-		smokeDef   jobDef
-		webappSpec smokeJobSpec
-		webappDef  jobDef
-		hasWebapp  bool
-		healthDef  jobDef
-		hasHealth  bool
+		mobileSpec  smokeJobSpec
+		mobileDef   jobDef
+		smokeDef    jobDef
+		webappSpec  smokeJobSpec
+		webappDef   jobDef
+		hasWebapp   bool
+		healthDef   jobDef
+		hasHealth   bool
 		allParamDef jobDef
 		hasAllParam bool
 		dynRefDef   jobDef
