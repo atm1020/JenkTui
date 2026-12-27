@@ -97,6 +97,18 @@ func registerDefaultScenarios(reg *Registry) error {
 		SeedProfile: SeedProfileSmoke,
 		Description: "Open DevTeam folder, filter and clear, navigate nested Frontend folder and mobile-app child job, verify back/forward and ready-vs-loading/error checks",
 		Run:         runFolderNestedNavigation,
+	}, {
+		ID: scenarioFavoritesFolderAndJob,
+		Routes: []string{
+			"favorites/remove-from-job", "favorites/toggle-from-folder",
+			"favorites/open-result", "favorites/history-job", "favorites/history-container",
+			"search-and-browse/folder-from-favorites", "job-and-build/job-from-favorites",
+			"trigger-and-my-runs/my-runs-from-favorites",
+		},
+		Suite:       "full",
+		SeedProfile: SeedProfileSmoke,
+		Description: "Favorite a folder and job, toggle off in place, verify type icons/alignment/SQLite rows, filter, container history warning, job history navigation, open both kinds, and remove folder",
+		Run:         runFavoritesFolderAndJob,
 	}} {
 		if err := reg.Register(sc); err != nil {
 			return err

@@ -34,7 +34,7 @@ func TestValidateRegistrationsCLI(t *testing.T) {
 		want string
 	}{
 		{"checkout", []string{"-validate"}, defaultRegistry(), 0, "scenario registrations valid"},
-		{"removed scenario", []string{"-validate"}, NewRegistry(), 1, `scenario "favorites-lifecycle" from coverage_baseline.json is unregistered`},
+		{"removed scenario", []string{"-validate"}, NewRegistry(), 1, `from coverage_baseline.json is unregistered`},
 		{"conflicting flag", []string{"-validate", "-list"}, defaultRegistry(), 2, "must be used alone"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -1,6 +1,20 @@
 {
   "registrations": [
     {
+      "scenario": "favorites-folder-and-job",
+      "suite": "full",
+      "routes": [
+        "favorites/history-container",
+        "favorites/history-job",
+        "favorites/open-result",
+        "favorites/remove-from-job",
+        "favorites/toggle-from-folder",
+        "job-and-build/job-from-favorites",
+        "search-and-browse/folder-from-favorites",
+        "trigger-and-my-runs/my-runs-from-favorites"
+      ]
+    },
+    {
       "scenario": "favorites-lifecycle",
       "suite": "smoke",
       "routes": [
@@ -129,18 +143,12 @@
     "error-details/ordinary-error",
     "error-details/copy-html",
     "error-details/close",
-    "favorites/remove-from-job",
-    "favorites/toggle-from-folder",
-    "favorites/open-result",
-    "favorites/history-job",
-    "favorites/history-container",
     "home-theme-help/start-remembered-server",
     "home-theme-help/start-from-picker",
     "home-theme-help/narrow-footer",
     "home-theme-help/theme-palette",
     "home-theme-help/help-key",
     "home-theme-help/help-palette",
-    "job-and-build/job-from-favorites",
     "job-and-build/job-from-my-runs",
     "job-and-build/job-from-build",
     "job-and-build/job-unsupported",
@@ -169,7 +177,6 @@
     "log-viewer/visual-yank",
     "log-viewer/live-follow",
     "log-viewer/retry",
-    "search-and-browse/folder-from-favorites",
     "server-selector/startup-picker",
     "server-selector/startup-setup",
     "server-selector/switch-key",
@@ -182,7 +189,6 @@
     "trigger-and-my-runs/trigger-from-my-runs",
     "trigger-and-my-runs/dynamic-params",
     "trigger-and-my-runs/my-runs-palette",
-    "trigger-and-my-runs/my-runs-from-favorites",
     "trigger-and-my-runs/my-runs-filter",
     "trigger-and-my-runs/my-runs-sort",
     "trigger-and-my-runs/my-runs-delete",
