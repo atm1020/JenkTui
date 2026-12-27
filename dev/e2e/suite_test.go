@@ -670,6 +670,7 @@ func TestSuiteReportCountsAndMissing(t *testing.T) {
 	)
 
 	t.Run("fail-fast records missing trailing scenario", func(t *testing.T) {
+		t.Parallel()
 		tmp := t.TempDir()
 		env := &fakeEnvBackend{}
 		runner := NewSuiteRunner(reg, SuiteConfig{
@@ -707,6 +708,7 @@ func TestSuiteReportCountsAndMissing(t *testing.T) {
 	})
 
 	t.Run("startup failure marks all selected missing", func(t *testing.T) {
+		t.Parallel()
 		tmp := t.TempDir()
 		env := &fakeEnvBackend{
 			startFn: func(context.Context, EnvStartOptions) (EnvInfo, error) {
