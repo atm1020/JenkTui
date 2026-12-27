@@ -5,7 +5,7 @@ Maintained source for verifying the user-facing behavior of `jenktui-cli`. Read 
 ## Baseline preconditions
 
 - A private, disposable Docker Jenkins container (`docker-jenkins-lts:latest`, `--rm`, no shared volumes) answers HTTP 200 on `127.0.0.1:$PORT` as `admin`/`admin`.
-- `QA` seed jobs are loaded via `go run ./dev/seed -url "$JT_JENKINS_URL" -user admin -pass admin -only QA jobs`.
+- `QA` seed jobs (`QA/smoke-tests`, `QA/integration-suite`) and `DevTeam/Backend/flaky-tests` are loaded via `go run ./dev/seed -url "$JT_JENKINS_URL" -user admin -pass admin -only QA jobs` and `-only flaky-tests jobs`.
 - `JT_JENKINS_URL`, `JT_JENKINS_USER`, and `JT_JENKINS_TOKEN` are exported for the session.
 - `$J cli "$RUN" version` exits `0` with valid JSON `ok: true`.
 - Never drive a shared or developer Jenkins container, and never touch `~/.config/JenkTui`.
@@ -36,6 +36,6 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 
 ## Features
 
-- [Trigger a build](./trigger.md) covers plain trigger, parameterized trigger, missing-job lookup error, usage error, `runs.db` `trigger_intents`/`completion_outbox`, and Jenkins build state.
+- [Trigger a build](./trigger.md) covers plain trigger, parameterized trigger, `trigger --wait` (pass/fail/abort/timeout), missing-job lookup error, usage error, `runs.db` `trigger_intents`/`completion_outbox`, and Jenkins build state.
 - [Abort a build](./abort.md) covers aborting a running build (exit `0`, Jenkins `ABORTED`), already-finished build (exit `6`), unknown build (exit `7`), and usage error (exit `2`).
 - [Version and help](./version-and-help.md) covers `version`/`--version`/`-v`, `help`/`--help`/`-h`, and unknown/missing subcommand errors.

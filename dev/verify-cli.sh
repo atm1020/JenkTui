@@ -138,9 +138,11 @@ while true; do
   sleep 2
 done
 
-echo "verify-cli: seeding QA jobs into private Jenkins"
+echo "verify-cli: seeding QA and flaky-tests jobs into private Jenkins"
 go run ./dev/seed -url "$JENKINS_URL" -user "$JENKINS_USER" -pass "$JENKINS_TOKEN" -only QA jobs \
   >"${EVID_DIR}/seed.log" 2>&1
+go run ./dev/seed -url "$JENKINS_URL" -user "$JENKINS_USER" -pass "$JENKINS_TOKEN" -only flaky-tests jobs \
+  >>"${EVID_DIR}/seed.log" 2>&1
 
 echo "verify-cli: creating disposable QA/abort-sleep freestyle job"
 abort_job_xml='<?xml version="1.1" encoding="UTF-8"?>
@@ -264,6 +266,16 @@ run_cli_capture "trigger-params" 0 trigger --param BROWSER=firefox --param HEADL
 assert_jq "trigger-params" "${EVID_DIR}/trigger-params.json" \
   '.ok == true and .status == "triggered" and .server_id == "local" and .actor == "agent" and (.queue_id > 0) and (.intent_id | length > 0) and (.job_url | length > 0)'
 
+wait_pass_baseline="$("$JT_BIN" jenkins "$RUN_ID" '/job/QA/job/smoke-tests/api/json?tree=nextBuildNumber' | jq -r '.nextBuildNumber')"
+run_cli_capture "trigger-wait-pass" 0 trigger --wait --timeout "${BUILD_TIMEOUT}s" QA/smoke-tests
+assert_jq "trigger-wait-pass" "${EVID_DIR}/trigger-wait-pass.json" \
+  ".ok == true and .status == \"completed\" and .server_id == \"local\" and .actor == \"agent\" and (.queue_id > 0) and (.build_number >= ${wait_pass_baseline}) and .result == \"SUCCESS\" and (.intent_id | length > 0) and (.job_url | length > 0) and (.build_url | length > 0)"
+
+wait_fail_baseline="$("$JT_BIN" jenkins "$RUN_ID" '/job/DevTeam/job/Backend/job/flaky-tests/api/json?tree=nextBuildNumber' | jq -r '.nextBuildNumber')"
+run_cli_capture "trigger-wait-fail" 8 trigger --wait --timeout "${BUILD_TIMEOUT}s" DevTeam/Backend/flaky-tests
+assert_jq "trigger-wait-fail" "${EVID_DIR}/trigger-wait-fail.json" \
+  ".ok == false and .status == \"failed\" and .server_id == \"local\" and .actor == \"agent\" and (.queue_id > 0) and (.build_number >= ${wait_fail_baseline}) and .result == \"FAILURE\" and (.intent_id | length > 0) and (.job_url | length > 0) and (.build_url | length > 0) and .error.code == \"build_failed\""
+
 run_cli_capture "abort-usage-error" 2 abort QA/abort-sleep
 assert_jq "abort-usage-error" "${EVID_DIR}/abort-usage-error.json" \
   '.ok == false and .status == "usage_error" and .error.code == "usage_error"'
@@ -285,6 +297,16 @@ abort_intent="$(jq -r '.intent_id' "${EVID_DIR}/trigger-abort-target.json")"
 abort_server="$(jq -r '.server_id' "${EVID_DIR}/trigger-abort-target.json")"
 abort_queue="$(jq -r '.queue_id' "${EVID_DIR}/trigger-abort-target.json")"
 abort_actor="$(jq -r '.actor' "${EVID_DIR}/trigger-abort-target.json")"
+wait_pass_intent="$(jq -r '.intent_id' "${EVID_DIR}/trigger-wait-pass.json")"
+wait_pass_server="$(jq -r '.server_id' "${EVID_DIR}/trigger-wait-pass.json")"
+wait_pass_queue="$(jq -r '.queue_id' "${EVID_DIR}/trigger-wait-pass.json")"
+wait_pass_build="$(jq -r '.build_number' "${EVID_DIR}/trigger-wait-pass.json")"
+wait_pass_actor="$(jq -r '.actor' "${EVID_DIR}/trigger-wait-pass.json")"
+wait_fail_intent="$(jq -r '.intent_id' "${EVID_DIR}/trigger-wait-fail.json")"
+wait_fail_server="$(jq -r '.server_id' "${EVID_DIR}/trigger-wait-fail.json")"
+wait_fail_queue="$(jq -r '.queue_id' "${EVID_DIR}/trigger-wait-fail.json")"
+wait_fail_build="$(jq -r '.build_number' "${EVID_DIR}/trigger-wait-fail.json")"
+wait_fail_actor="$(jq -r '.actor' "${EVID_DIR}/trigger-wait-fail.json")"
 
 echo "verify-cli: verifying saved trigger_intents and empty completion_outbox in runs.db"
 "$JT_BIN" db "$RUN_ID" \
@@ -297,8 +319,10 @@ echo "verify-cli: verifying saved trigger_intents and empty completion_outbox in
 assert_intent_row "trigger-plain" "${EVID_DIR}/db-trigger-intents.txt" "$plain_intent" "$plain_server" "$plain_queue" "accepted" "$plain_actor"
 assert_intent_row "trigger-params" "${EVID_DIR}/db-trigger-intents.txt" "$params_intent" "$params_server" "$params_queue" "accepted" "$params_actor"
 assert_intent_row "trigger-abort-target" "${EVID_DIR}/db-trigger-intents.txt" "$abort_intent" "$abort_server" "$abort_queue" "accepted" "$abort_actor"
+assert_intent_row "trigger-wait-pass" "${EVID_DIR}/db-trigger-intents.txt" "$wait_pass_intent" "$wait_pass_server" "$wait_pass_queue" "accepted" "$wait_pass_actor"
+assert_intent_row "trigger-wait-fail" "${EVID_DIR}/db-trigger-intents.txt" "$wait_fail_intent" "$wait_fail_server" "$wait_fail_queue" "accepted" "$wait_fail_actor"
 assert_outbox_zero "${EVID_DIR}/db-completion-outbox.txt"
-echo "verify-cli: ok   [runs.db] exact rows matched for all three intents (accepted/agent); completion_outbox=0"
+echo "verify-cli: ok   [runs.db] exact rows matched for all 5 intents (accepted/agent); completion_outbox=0"
 
 wait_for_jenkins_build() {
   local label="$1"
@@ -394,6 +418,18 @@ run_cli_capture "abort-unknown" 7 abort QA/abort-sleep 99999
 assert_jq "abort-unknown" "${EVID_DIR}/abort-unknown.json" \
   '.ok == false and .status == "not_found" and .build == "99999" and .error.code == "build_not_found"'
 
+"$JT_BIN" jenkins "$RUN_ID" "/job/QA/job/smoke-tests/${wait_pass_build}/api/json?tree=number,queueId,result,building" \
+  >"${EVID_DIR}/jenkins-wait-pass.json"
+assert_jq "jenkins-wait-pass" "${EVID_DIR}/jenkins-wait-pass.json" \
+  ".number == ${wait_pass_build} and .queueId == ${wait_pass_queue} and .building == false and .result == \"SUCCESS\""
+echo "verify-cli: ok   [jenkins:wait-pass] verified build #${wait_pass_build} queue_id=${wait_pass_queue} result=SUCCESS"
+
+"$JT_BIN" jenkins "$RUN_ID" "/job/DevTeam/job/Backend/job/flaky-tests/${wait_fail_build}/api/json?tree=number,queueId,result,building" \
+  >"${EVID_DIR}/jenkins-wait-fail.json"
+assert_jq "jenkins-wait-fail" "${EVID_DIR}/jenkins-wait-fail.json" \
+  ".number == ${wait_fail_build} and .queueId == ${wait_fail_queue} and .building == false and .result == \"FAILURE\""
+echo "verify-cli: ok   [jenkins:wait-fail] verified build #${wait_fail_build} queue_id=${wait_fail_queue} result=FAILURE"
+
 assert_jq "jenkins-params-values" "${EVID_DIR}/jenkins-params.json" \
   "(.builds[] | select(.queueId == ${params_queue}) | [.actions[]?.parameters[]? | {(.name): (.value | tostring)}] | add) as \$p | \$p.BROWSER == \"firefox\" and \$p.HEADLESS == \"true\""
 echo "verify-cli: ok   [jenkins:params] verified BROWSER=firefox and HEADLESS=true"
@@ -409,6 +445,8 @@ params_build="$(jq -r ".builds[] | select(.queueId == ${params_queue}) | .number
   echo "plain_job=QA/smoke-tests baseline=${plain_baseline} queue_id=${plain_queue} build=${plain_build} intent_id=${plain_intent}"
   echo "params_job=QA/integration-suite baseline=${params_baseline} queue_id=${params_queue} build=${params_build} intent_id=${params_intent} params=BROWSER=firefox,HEADLESS=true"
   echo "abort_job=QA/abort-sleep baseline=${abort_baseline} queue_id=${abort_queue} build=${abort_build} intent_id=${abort_intent} stopped_result=ABORTED finished_exit=6 unknown_exit=7"
+  echo "wait_pass_job=QA/smoke-tests baseline=${wait_pass_baseline} queue_id=${wait_pass_queue} build=${wait_pass_build} result=SUCCESS intent_id=${wait_pass_intent}"
+  echo "wait_fail_job=DevTeam/Backend/flaky-tests baseline=${wait_fail_baseline} queue_id=${wait_fail_queue} build=${wait_fail_build} result=FAILURE intent_id=${wait_fail_intent}"
   echo "completion_outbox_rows=0"
   echo "status=PASS"
 } >"${EVID_DIR}/summary.txt"
@@ -416,7 +454,7 @@ params_build="$(jq -r ".builds[] | select(.queueId == ${params_queue}) | .number
 cleanup
 
 # Confirm retained evidence survives cleanup and never contains credentials.
-for req in commit.txt build.txt transcript.log runs.db version.json usage-error.json missing-job.json trigger-plain.json trigger-params.json abort-usage-error.json trigger-abort-target.json abort-running.json abort-finished.json abort-unknown.json db-trigger-intents.txt db-completion-outbox.txt jenkins-plain.json jenkins-params.json jenkins-abort-running.json jenkins-abort-stopped.json summary.txt; do
+for req in commit.txt build.txt transcript.log runs.db version.json usage-error.json missing-job.json trigger-plain.json trigger-params.json trigger-wait-pass.json trigger-wait-fail.json abort-usage-error.json trigger-abort-target.json abort-running.json abort-finished.json abort-unknown.json db-trigger-intents.txt db-completion-outbox.txt jenkins-plain.json jenkins-params.json jenkins-wait-pass.json jenkins-wait-fail.json jenkins-abort-running.json jenkins-abort-stopped.json summary.txt; do
   if [ ! -s "${EVID_DIR}/${req}" ]; then
     echo "verify-cli: FAIL missing or empty retained evidence file: ${EVID_DIR}/${req}" >&2
     exit 1

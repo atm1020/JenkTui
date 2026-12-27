@@ -6,6 +6,9 @@
 
 - `trigger-plain` triggers an unparameterized pipeline job (`QA/smoke-tests`) and returns `ok: true`, `status: "triggered"`, `actor: "agent"`, `intent_id`, and `queue_id`.
 - `trigger-params` triggers a parameterized job (`QA/integration-suite`) with repeatable `--param` / `-p` flags and delivers those parameter values to Jenkins.
+- `trigger-wait-pass` waits for a passing build (`QA/smoke-tests`) and exits `0` with `status: "completed"`, `build_number`, `build_url`, and `result: "SUCCESS"`.
+- `trigger-wait-fail` waits for a failing build (`DevTeam/Backend/flaky-tests`) and exits `8` with `status: "failed"`, `build_number`, `build_url`, `result: "FAILURE"`, and `error.code: "build_failed"`.
+- `trigger-wait-abort-timeout` defines exit `9` (`aborted`) and exit `10` (`timeout` / `interrupted`, build not aborted, JSON names running build or `queue_id`).
 - `trigger-missing` fails with exit `1` and `error.code: "job_lookup_failed"` for a nonexistent job.
 - `trigger-usage` fails with exit `2` and `status: "usage_error"` when `<job>` or required flag values are missing or malformed.
 - `trigger-store` persists `trigger_intents` with `server_id='local'`, `actor='agent'`, `state='accepted'`, and matching `queue_id`, while leaving `completion_outbox` empty (`0` rows).
@@ -15,6 +18,7 @@
 
 - Run `jenktui-cli trigger <job>` with a folder path (e.g. `QA/smoke-tests`) or job URL.
 - Run `jenktui-cli trigger --param KEY=VALUE -p KEY=VALUE <job>` (flags precede `<job>`).
+- Run `jenktui-cli trigger --wait [--timeout <duration>] <job>`.
 - Run `jenktui-cli trigger --server <id> --timeout <duration> --json <job>`.
 
 ## Driving it with jt
@@ -30,6 +34,8 @@ Preconditions:
 - **Missing job.** Trigger a nonexistent job. Run `$J cli "$RUN" trigger QA/does-not-exist >"$EVID/missing-job.json" 2>"$EVID/missing-job.stderr"; echo $? >"$EVID/missing-job.exit"`. Exit is `1`, stderr is empty, and JSON matches `.ok == false and .status == "error" and .error.code == "job_lookup_failed"`.
 - **Plain trigger.** Record baseline `BASE_PLAIN=$($J jenkins "$RUN" '/job/QA/job/smoke-tests/api/json?tree=nextBuildNumber' | jq -r '.nextBuildNumber')`, then run `$J cli "$RUN" trigger QA/smoke-tests >"$EVID/trigger-plain.json" 2>"$EVID/trigger-plain.stderr"; echo $? >"$EVID/trigger-plain.exit"`. Exit is `0`, JSON has `ok: true`, `status: "triggered"`, `server_id: "local"`, `actor: "agent"`, `queue_id > 0`, and non-empty `intent_id` and `job_url`.
 - **Parameterized trigger.** Record baseline `BASE_PARAMS=$($J jenkins "$RUN" '/job/QA/job/integration-suite/api/json?tree=nextBuildNumber' | jq -r '.nextBuildNumber')`, then run `$J cli "$RUN" trigger --param BROWSER=firefox --param HEADLESS=true QA/integration-suite >"$EVID/trigger-params.json" 2>"$EVID/trigger-params.stderr"; echo $? >"$EVID/trigger-params.exit"`. Exit is `0` with the same success fields.
+- **Wait for passing build.** Record baseline `BASE_WP=$($J jenkins "$RUN" '/job/QA/job/smoke-tests/api/json?tree=nextBuildNumber' | jq -r '.nextBuildNumber')`, then run `$J cli "$RUN" trigger --wait --timeout 60s QA/smoke-tests >"$EVID/trigger-wait-pass.json" 2>"$EVID/trigger-wait-pass.stderr"; echo $? >"$EVID/trigger-wait-pass.exit"`. Exit is `0`, JSON has `ok: true`, `status: "completed"`, `build_number >= BASE_WP`, non-empty `build_url`, and `result: "SUCCESS"`.
+- **Wait for failing build.** Record baseline `BASE_WF=$($J jenkins "$RUN" '/job/DevTeam/job/Backend/job/flaky-tests/api/json?tree=nextBuildNumber' | jq -r '.nextBuildNumber')`, then run `$J cli "$RUN" trigger --wait --timeout 60s DevTeam/Backend/flaky-tests >"$EVID/trigger-wait-fail.json" 2>"$EVID/trigger-wait-fail.stderr"; echo $? >"$EVID/trigger-wait-fail.exit"`. Exit is `8`, JSON has `ok: false`, `status: "failed"`, `build_number >= BASE_WF`, non-empty `build_url`, `result: "FAILURE"`, and `error.code: "build_failed"`.
 - **Verify `runs.db`.** Run `$J db "$RUN" "SELECT intent_id, server_id, queue_id, state, actor, baseline_build FROM trigger_intents ORDER BY created_at" >"$EVID/db-trigger-intents.txt"` and `$J db "$RUN" "SELECT count(*) AS count FROM completion_outbox" >"$EVID/db-completion-outbox.txt"`. Assert the exact persisted row `(intent_id, server_id, queue_id, state="accepted", actor="agent")` for each receipt and strict zero outbox count (missing/empty/non-zero result fails):
   ```bash
   for f in "$EVID/trigger-plain.json" "$EVID/trigger-params.json"; do
