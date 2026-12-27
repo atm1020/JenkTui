@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/atm1020/jenktui/dev/driver"
@@ -241,6 +242,10 @@ func verifyVisualSelectionNoYank(ctx context.Context, sess DriverSession, logPan
 	if err != nil {
 		return fmt.Errorf("capturing visual-before ANSI screen: %w", err)
 	}
+	rowsBefore := highlightedLogRows(screenBefore)
+	if !rowsBefore[lineBefore] {
+		return fmt.Errorf("expected visual anchor row %d to be highlighted on entry (highlighted=%v)", lineBefore, rowsBefore)
+	}
 	if err := snap(ctx, sess, "log-visual-00-before"); err != nil {
 		return err
 	}
@@ -255,13 +260,19 @@ func verifyVisualSelectionNoYank(ctx context.Context, sess DriverSession, logPan
 	if err != nil {
 		return fmt.Errorf("capturing visual-after ANSI screen: %w", err)
 	}
-	if screenAfter == screenBefore {
-		return fmt.Errorf("visual selection screen did not change after j,j (line %d -> %d)", lineBefore, lineAfter)
+	rowsAfter := highlightedLogRows(screenAfter)
+	if rowsBefore[lineAfter] {
+		return fmt.Errorf("row %d was already highlighted before extending selection (before=%v after=%v)", lineAfter, rowsBefore, rowsAfter)
+	}
+	for r := lineBefore; r <= lineAfter; r++ {
+		if !rowsAfter[r] {
+			return fmt.Errorf("visual selection did not stay highlighted across %d..%d: missing row %d (before=%v after=%v)", lineBefore, lineAfter, r, rowsBefore, rowsAfter)
+		}
 	}
 	if err := snap(ctx, sess, "log-visual-01-selected"); err != nil {
 		return err
 	}
-	if err := sess.Note(fmt.Sprintf("visual selection extended: line %d -> %d (no yank)", lineBefore, lineAfter)); err != nil {
+	if err := sess.Note(fmt.Sprintf("visual selection extended: %d..%d (%d highlighted rows, no yank)", lineBefore, lineAfter, lineAfter-lineBefore+1)); err != nil {
 		return err
 	}
 	// Exit with Escape without pressing `y` (must not touch host clipboard).
@@ -270,6 +281,32 @@ func verifyVisualSelectionNoYank(ctx context.Context, sess DriverSession, logPan
 	}
 	return mustWait(ctx, sess, "verifying VISUAL badge cleared after Escape",
 		logPane, driver.AbsentRegex(visualBadgeRe))
+}
+
+var (
+	ansiCSISGRRe   = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+	logRowNumberRe = regexp.MustCompile(`^│\s*(\d+)\s*│`)
+)
+
+// highlightedLogRows returns log row numbers whose rendered ANSI line contains
+// a 24-bit/256-color background SGR sequence (\x1b[48;...), excluding the
+// toolbar VISUAL badge line.
+func highlightedLogRows(screenANSI string) map[int]bool {
+	rows := make(map[int]bool)
+	for _, line := range strings.Split(screenANSI, "\n") {
+		if !strings.Contains(line, "\x1b[48;") || strings.Contains(line, " VISUAL ") {
+			continue
+		}
+		plain := ansiCSISGRRe.ReplaceAllString(line, "")
+		m := logRowNumberRe.FindStringSubmatch(plain)
+		if len(m) < 2 {
+			continue
+		}
+		if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
+			rows[n] = true
+		}
+	}
+	return rows
 }
 
 func runLogTimestampCustomConfig(ctx context.Context, sc *ScenarioContext) error {
