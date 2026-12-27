@@ -72,6 +72,37 @@
       ]
     },
     {
+      "scenario": "job-build-master-detail",
+      "suite": "full",
+      "routes": [
+        "job-and-build/build-from-job-stage",
+        "job-and-build/build-params",
+        "job-and-build/build-zoom-stages",
+        "job-and-build/job-filter-builds",
+        "job-and-build/job-from-build",
+        "job-and-build/job-stage-preview",
+        "search-and-browse/forward"
+      ]
+    },
+    {
+      "scenario": "job-states-recovery",
+      "suite": "full",
+      "routes": [
+        "job-and-build/job-poll-failure",
+        "job-and-build/job-unsupported"
+      ]
+    },
+    {
+      "scenario": "parallel-build-logs",
+      "suite": "full",
+      "routes": [
+        "job-and-build/build-parallel-stages",
+        "job-and-build/build-step-log",
+        "log-viewer/focus-inline",
+        "log-viewer/scopes"
+      ]
+    },
+    {
       "scenario": "replay-build-navigation",
       "suite": "full",
       "routes": [
@@ -165,23 +196,11 @@
     "job-and-build/job-from-folder",
     "job-and-build/job-from-favorites",
     "job-and-build/job-from-my-runs",
-    "job-and-build/job-from-build",
-    "job-and-build/job-unsupported",
-    "job-and-build/job-poll-failure",
-    "job-and-build/job-stage-preview",
-    "job-and-build/job-filter-builds",
-    "job-and-build/build-from-job-stage",
     "job-and-build/build-from-my-runs",
-    "job-and-build/build-parallel-stages",
-    "job-and-build/build-step-log",
-    "job-and-build/build-zoom-stages",
-    "job-and-build/build-params",
     "job-and-build/open-in-browser",
     "log-viewer/open-from-job",
     "log-viewer/open-from-my-runs",
-    "log-viewer/focus-inline",
     "log-viewer/sidebar",
-    "log-viewer/scopes",
     "log-viewer/scroll",
     "log-viewer/search-bridge",
     "log-viewer/search-next-prev",
@@ -198,7 +217,6 @@
     "search-and-browse/folder-from-favorites",
     "search-and-browse/folder-from-folder",
     "search-and-browse/filter-folder",
-    "search-and-browse/forward",
     "server-selector/startup-picker",
     "server-selector/startup-setup",
     "server-selector/switch-key",

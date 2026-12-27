@@ -11,10 +11,12 @@ with `J=dist/bin/jt` (build it once per session with
 - The local Jenkins LTS answers at `http://127.0.0.1:8080` as `admin`/`admin`
   and has the seed data loaded. Use `task jenkins:lts` and then `task seed`.
   For minimal disposable smoke runs isolated from developer state, use
-  `task jenkins:smoke:up` (provisions only `DevTeam/Frontend/mobile-app` and
-  `QA/smoke-tests` on `127.0.0.1:18080`) and `task jenkins:smoke:down`. Once
-  `QA/smoke-tests` has a build, `up` and `verify` fail on purpose until you
-  reset disposable storage with `down` then `up` (or `up -fresh`).
+  `task jenkins:smoke:up` (provisions only `DevTeam/Frontend/mobile-app` with
+  1 build, `DevTeam/Frontend/webapp-build` with 2 builds, `QA/smoke-tests`
+  with 0 builds, and `quick-health-check` with 0 builds on `127.0.0.1:18080`)
+  and `task jenkins:smoke:down`. Once `QA/smoke-tests` or `quick-health-check`
+  has a build, `up` and `verify` fail on purpose until you reset disposable
+  storage with `down` then `up` (or `up -fresh`).
 - `$J up <RUN>` printed `ready`, and `$J doctor <RUN>` exits 0.
 - Each RUN starts with an empty `runs.db`: no favorites, no My Runs history.
   Recipes that need prior state create it themselves through the UI.

@@ -570,7 +570,7 @@ task jenkins:smoke:verify                      # verify readiness and fixture st
 task jenkins:smoke:down                        # remove only the owned smoke container and volume
 ```
 
-Smoke mode (`task seed:smoke` / `go run ./dev/seed smoke`) selects only `DevTeam/Frontend/mobile-app` (one completed, verified `SUCCESS` build with expected stages and console log) and `QA/smoke-tests` (trigger-ready, zero historical builds), suppresses startup demo jobs so `mobile-app` selection is unambiguous, and skips re-triggering builds on repeated preparation. Once `QA/smoke-tests` has a build (for example after running a smoke suite), `up` and `verify` fail on purpose until you reset disposable storage with `task jenkins:smoke:down` then `task jenkins:smoke:up` (or `task jenkins:smoke:up -- -fresh`).
+Smoke mode (`task seed:smoke` / `go run ./dev/seed smoke`) selects only `DevTeam/Frontend/mobile-app` (one completed, verified `SUCCESS` build with expected stages and console log), `DevTeam/Frontend/webapp-build` (two completed, verified `SUCCESS` builds with parallel branches), `QA/smoke-tests` (trigger-ready pipeline, zero historical builds), and `quick-health-check` (root freestyle job, zero historical builds), suppresses startup demo jobs so job selection is unambiguous, and skips re-triggering builds on repeated preparation. Once `QA/smoke-tests` or `quick-health-check` has a build (for example after running a smoke suite), `up` and `verify` fail on purpose until you reset disposable storage with `task jenkins:smoke:down` then `task jenkins:smoke:up` (or `task jenkins:smoke:up -- -fresh`).
 
 ### End-to-end scenarios
 
