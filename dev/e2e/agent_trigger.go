@@ -43,7 +43,11 @@ func (sc *ScenarioContext) TriggerAsAgent(ctx context.Context, serverID, jobURLP
 	if err := cmd.Run(); err != nil {
 		return 0, fmt.Errorf("running agenttrigger helper: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
-	for line := range strings.SplitSeq(strings.TrimSpace(stdout.String()), "\n") {
+	return parseAgentTriggerQueueID(stdout.String())
+}
+
+func parseAgentTriggerQueueID(stdout string) (int64, error) {
+	for line := range strings.SplitSeq(strings.TrimSpace(stdout), "\n") {
 		if after, ok := strings.CutPrefix(strings.TrimSpace(line), "queue_id="); ok {
 			id, err := strconv.ParseInt(after, 10, 64)
 			if err != nil || id <= 0 {
@@ -52,7 +56,7 @@ func (sc *ScenarioContext) TriggerAsAgent(ctx context.Context, serverID, jobURLP
 			return id, nil
 		}
 	}
-	return 0, fmt.Errorf("agenttrigger did not emit queue_id (stdout=%q)", stdout.String())
+	return 0, fmt.Errorf("agenttrigger did not emit queue_id (stdout=%q)", stdout)
 }
 
 // ResizePane resizes the scenario's isolated tmux pane to cols x rows so
@@ -61,11 +65,5 @@ func (sc *ScenarioContext) ResizePane(ctx context.Context, cols, rows int) error
 	if sc.session == nil {
 		return errors.New("cannot resize pane before Start")
 	}
-	cmd := exec.CommandContext(ctx, "tmux", "-L", sc.session.SocketName(), "resize-window", "-t", "jt", "-x", fmt.Sprint(cols), "-y", fmt.Sprint(rows))
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("resizing pane to %dx%d: %w: %s", cols, rows, err, strings.TrimSpace(stderr.String()))
-	}
-	return nil
+	return sc.session.Resize(ctx, cols, rows)
 }

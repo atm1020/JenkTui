@@ -90,37 +90,50 @@ func (s *Session) sendKeys(ctx context.Context, sensitive bool, keys ...string) 
 // Recorded type events are marked Sensitive by default so failure-bundle export
 // redacts arbitrary typed text as [REDACTED_INPUT].
 func (s *Session) Type(ctx context.Context, text string) error {
-	start := time.Now()
-	if err := s.needRunning(ctx); err != nil {
-		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "type", Input: text, Outcome: outcomeForError(err), Error: err.Error(), Sensitive: true, DurationMS: time.Since(start).Milliseconds()})
-		return err
-	}
-	s.history.add("type", "")
-	if _, err := s.runTmux(ctx, true, "send-keys", "-t", "jt", "-l", "--", text); err != nil {
-		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "type", Input: text, Outcome: outcomeForError(err), Error: err.Error(), Sensitive: true, DurationMS: time.Since(start).Milliseconds()})
-		return err
-	}
-	err := s.transcriptf("type: %s", text)
-	s.recordEvent(RecordedEvent{Kind: EventAction, Name: "type", Input: text, Outcome: outcomeForError(err), Error: errString(err), Sensitive: true, DurationMS: time.Since(start).Milliseconds()})
-	return err
+	return s.typeText(ctx, text, false)
 }
 
 // TypeRedacted types text literally into the active tmux pane without recording
 // the plaintext value in the transcript or event recorder.
 func (s *Session) TypeRedacted(ctx context.Context, text string) error {
+	return s.typeText(ctx, text, true)
+}
+
+func (s *Session) typeText(ctx context.Context, text string, redacted bool) error {
 	start := time.Now()
+	logged := text
+	if redacted {
+		logged = "<redacted>"
+	}
 	if err := s.needRunning(ctx); err != nil {
-		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "type", Input: "<redacted>", Outcome: outcomeForError(err), Error: err.Error(), Sensitive: true, DurationMS: time.Since(start).Milliseconds()})
+		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "type", Input: logged, Outcome: outcomeForError(err), Error: err.Error(), Sensitive: true, DurationMS: time.Since(start).Milliseconds()})
 		return err
 	}
 	s.history.add("type", "")
 	if _, err := s.runTmux(ctx, true, "send-keys", "-t", "jt", "-l", "--", text); err != nil {
-		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "type", Input: "<redacted>", Outcome: outcomeForError(err), Error: err.Error(), Sensitive: true, DurationMS: time.Since(start).Milliseconds()})
+		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "type", Input: logged, Outcome: outcomeForError(err), Error: err.Error(), Sensitive: true, DurationMS: time.Since(start).Milliseconds()})
 		return err
 	}
-	err := s.transcriptf("type: <redacted>")
-	s.recordEvent(RecordedEvent{Kind: EventAction, Name: "type", Input: "<redacted>", Outcome: outcomeForError(err), Error: errString(err), Sensitive: true, DurationMS: time.Since(start).Milliseconds()})
+	err := s.transcriptf("type: %s", logged)
+	s.recordEvent(RecordedEvent{Kind: EventAction, Name: "type", Input: logged, Outcome: outcomeForError(err), Error: errString(err), Sensitive: true, DurationMS: time.Since(start).Milliseconds()})
 	return err
+}
+
+// Resize resizes the live tmux pane to cols x rows and updates the session's
+// tracked dimensions so margin-tab expansion matches the new terminal width.
+func (s *Session) Resize(ctx context.Context, cols, rows int) error {
+	if cols <= 0 || rows <= 0 {
+		return fmt.Errorf("%w: invalid terminal size %dx%d", ErrInvalidArg, cols, rows)
+	}
+	if err := s.needRunning(ctx); err != nil {
+		return err
+	}
+	if _, err := s.runTmux(ctx, false, "resize-window", "-t", "jt", "-x", fmt.Sprint(cols), "-y", fmt.Sprint(rows)); err != nil {
+		return fmt.Errorf("resizing pane to %dx%d: %w", cols, rows, err)
+	}
+	s.cfg.Cols = cols
+	s.cfg.Rows = rows
+	return nil
 }
 
 func errString(err error) string {

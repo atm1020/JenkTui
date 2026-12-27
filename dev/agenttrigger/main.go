@@ -30,8 +30,21 @@ func run() error {
 	jobURLPath := os.Getenv("AGENT_TRIGGER_JOB_PATH")
 	user := os.Getenv("AGENT_TRIGGER_USER")
 	token := os.Getenv("AGENT_TRIGGER_TOKEN")
-	if dataDir == "" || serverID == "" || jenkinsURL == "" || jobURLPath == "" || user == "" || token == "" {
-		return fmt.Errorf("missing required AGENT_TRIGGER_* environment variable")
+	required := []struct {
+		name string
+		val  string
+	}{
+		{"AGENT_TRIGGER_DATA_DIR", dataDir},
+		{"AGENT_TRIGGER_SERVER_ID", serverID},
+		{"AGENT_TRIGGER_JENKINS_URL", jenkinsURL},
+		{"AGENT_TRIGGER_JOB_PATH", jobURLPath},
+		{"AGENT_TRIGGER_USER", user},
+		{"AGENT_TRIGGER_TOKEN", token},
+	}
+	for _, r := range required {
+		if r.val == "" {
+			return fmt.Errorf("missing required environment variable %s", r.name)
+		}
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

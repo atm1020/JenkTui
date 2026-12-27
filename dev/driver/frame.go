@@ -448,9 +448,6 @@ func expandMarginTabs(raw string, cols int) string {
 					out.WriteString(strings.Repeat(" ", next-col))
 					col = next
 				}
-			case "\r":
-				out.WriteString(seq)
-				col = 0
 			default:
 				out.WriteString(seq)
 				if width > 0 {

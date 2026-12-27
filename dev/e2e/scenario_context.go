@@ -41,6 +41,8 @@ type DriverSession interface {
 	ObserveKeyTransition(ctx context.Context, key string, interim, finished driver.CheckSpec) (driver.TransitionResult, error)
 	SendKeys(ctx context.Context, keys ...string) error
 	Type(ctx context.Context, text string) error
+	TypeRedacted(ctx context.Context, text string) error
+	Resize(ctx context.Context, cols, rows int) error
 	QueryDB(ctx context.Context, query string) (string, error)
 	Jenkins(ctx context.Context, path string) ([]byte, error)
 	LogTail(n int) (string, error)
@@ -286,13 +288,7 @@ func (sc *ScenarioContext) TypeDisposableToken(ctx context.Context) error {
 	if sc.Env.Token == "" {
 		return errors.New("missing disposable Jenkins token in environment info")
 	}
-	typer, ok := sc.session.(interface {
-		TypeRedacted(context.Context, string) error
-	})
-	if !ok {
-		return errors.New("session does not support redacted input")
-	}
-	return typer.TypeRedacted(ctx, sc.Env.Token)
+	return sc.session.TypeRedacted(ctx, sc.Env.Token)
 }
 
 // OwnedJobName returns a deterministic job name scoped exclusively to this
