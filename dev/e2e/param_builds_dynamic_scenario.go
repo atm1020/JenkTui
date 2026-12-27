@@ -242,6 +242,15 @@ func runParamBuildsDynamic(ctx context.Context, sc *ScenarioContext) error {
 		return err
 	}
 
+	// Known product defect ATM-73: propagateChange re-resolves DynamicReferenceParameter
+	// dependents, overwriting their fallback banner with "request failed". Capture the
+	// assertion now so submit/Jenkins/SQLite checks below still execute, then return it
+	// at the end under Scenario.Exception.
+	_, refErr := sess.AssertNow(ctx, driver.CheckSpec{
+		Region:  dialog,
+		Clauses: []driver.Clause{driver.Absent("request failed")},
+	})
+
 	// Submit through UI and verify Jenkins build parameters and SQLite tracking.
 	if err := sess.SendKeys(ctx, "C-s"); err != nil {
 		return fmt.Errorf("submitting dynamic parameter form: %w", err)
@@ -279,8 +288,8 @@ func runParamBuildsDynamic(ctx context.Context, sc *ScenarioContext) error {
 		"FEATURES":      "new-checkout,dark-mode",
 		"OPERATOR_NOTE": submittedNote,
 		"NOTIFY":        "false",
-		// JenkTui omits omitValueField parameters from buildWithParameters;
-		// Jenkins records each omitted DynamicReferenceParameter's default fallback.
+		// Recorded as UNAVAILABLE default fallback by Jenkins; omission of omitValueField
+		// parameters is unit-tested in src/ui/components/dialogs/buildparams/buildparams_test.go:631.
 		"PLAN_SUMMARY": "UNAVAILABLE",
 		"CHECKLIST":    "UNAVAILABLE",
 	}
@@ -290,5 +299,8 @@ func runParamBuildsDynamic(ctx context.Context, sc *ScenarioContext) error {
 	if err := sess.Note(fmt.Sprintf("verified dynamic Jenkins build #%d params=%v result=%s", build.Number, params, details.Result)); err != nil {
 		return err
 	}
-	return verifyParamTriggerPersistence(ctx, sess, dynRefJobDisplay, jobURL, build, false)
+	if err := verifyParamTriggerPersistence(ctx, sess, dynRefJobDisplay, jobURL, build, false); err != nil {
+		return err
+	}
+	return atScenarioCheck("dynamic-ref-no-request-failed", refErr)
 }

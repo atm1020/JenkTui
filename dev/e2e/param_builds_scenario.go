@@ -68,8 +68,18 @@ func registerParamBuildScenarios(reg *Registry) error {
 		},
 		Suite:       FullSuiteName,
 		SeedProfile: SeedProfileSmoke,
-		Description: "Dynamic Active Choices parameterized build on Dynamic/dynamic-reference-summary: dependent refresh after parent change drops obsolete option, submit with Jenkins (including UNAVAILABLE default recorded for omitted omitValueField reference params) and SQLite verification",
-		Run:         runParamBuildsDynamic,
+		Description: "Dynamic Active Choices parameterized build on Dynamic/dynamic-reference-summary: dependent refresh after parent change drops obsolete option, submit with Jenkins (including UNAVAILABLE default recorded for omitValueField reference params) and SQLite verification; expected failure on ATM-73 (propagateChange re-resolves DynamicReferenceParameter)",
+		Exception: &ScenarioException{
+			Issue:   "ATM-73",
+			Reason:  "propagateChange (src/ui/components/dialogs/buildparams/dynamic.go:215-242) does not skip DynamicReferenceParameter dependents, overwriting their fallback banner with \"request failed\" when a parent choice resolves or changes",
+			Expires: "2027-03-27",
+			Failure: &ExpectedAssertion{
+				Check:  "dynamic-ref-no-request-failed",
+				Region: `dialog("Build dynamic-reference-summary")`,
+				Clause: `absent("request failed")`,
+			},
+		},
+		Run: runParamBuildsDynamic,
 	})
 }
 
