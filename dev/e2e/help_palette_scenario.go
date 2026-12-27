@@ -22,7 +22,6 @@ var (
 	helpZoomStagesRe         = regexp.MustCompile(`zoom stages`)
 	helpZoomLogRe            = regexp.MustCompile(`zoom log`)
 	noMatchingCommandsRe     = regexp.MustCompile(`No matching commands`)
-	helpCtrlGAbsentRe        = regexp.MustCompile(`ctrl\+g\s+more`)
 )
 
 func registerHelpPaletteScenarios(reg *Registry) error {
@@ -118,7 +117,7 @@ func verifyHomeHelpToggle(ctx context.Context, sess DriverSession) error {
 		if err != nil {
 			return false, err
 		}
-		return !helpCtrlGAbsentRe.MatchString(screen) && !helpGlobalThemeRe.MatchString(screen), nil
+		return !helpLocalMoreRe.MatchString(screen) && !helpGlobalThemeRe.MatchString(screen), nil
 	}); err != nil {
 		return fmt.Errorf("help did not collapse on ?: %w", err)
 	}
