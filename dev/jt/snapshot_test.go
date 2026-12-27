@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/atm1020/jenktui/dev/driver"
@@ -46,5 +49,14 @@ func TestParseSnapshotArgsRejectsInvalid(t *testing.T) {
 		if _, _, _, err := parseSnapshotArgs(args); err == nil {
 			t.Fatalf("expected error for args %v", args)
 		}
+	}
+}
+
+func TestCmdSnapshotUsageError(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	err := cmdSnapshot(context.Background(), nil, []string{"only-name"}, &stdout, &stderr)
+	var ue *usageError
+	if !errors.As(err, &ue) {
+		t.Fatalf("expected usageError, got %T: %v", err, err)
 	}
 }
