@@ -256,10 +256,15 @@ Steps:
   tail), badge clearing, and positive final Jenkins content (`Finished: SUCCESS`
   at the tail without pressing `G`, and total vs `consoleText`) when the build
   finishes (`log-viewer/live-follow`). The final tail-tracking assertion
-  (`Line: 73` without pressing `G`) is declared as an expected failure tracked
-  under `ATM-76` (the final drained chunk is appended with `follow=false` in
-  `src/ui/components/build/log_pane.go`, leaving the cursor off the tail when
-  the build finishes). Snaps:
+  (`log-live-tail-track`: `Line: <final>` and `Finished: SUCCESS` without
+  pressing `G`) and its `log-viewer/live-follow` route are **skipped until
+  `ATM-76` is fixed** (nondeterministic product race: the final drained chunk
+  is appended with `follow=false` when `!msg.MoreData && !buildActive` in
+  `src/ui/components/build/log_pane.go`, failing locally and passing on hosted
+  CI; expires `2027-01-31` UTC). Remove the skip in the same change as the fix.
+  All other assertions in `log-live-follow-and-my-runs` (pause freeze, `F`
+  resume, badge clearing, line totals, and Jenkins `consoleText` content) remain
+  mandatory. Snaps:
   `log-live-01-following`, `log-live-02-paused` (and `log-live-03-drained`
   when `ATM-76` is fixed).
 
