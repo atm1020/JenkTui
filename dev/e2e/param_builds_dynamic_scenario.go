@@ -191,7 +191,7 @@ func runParamBuildsDynamic(ctx context.Context, sc *ScenarioContext) error {
 		return err
 	}
 
-	// Submit through UI and verify Jenkins build parameters, omitted read-only fields, and SQLite tracking.
+	// Submit through UI and verify Jenkins build parameters and SQLite tracking.
 	if err := sess.SendKeys(ctx, "C-s"); err != nil {
 		return fmt.Errorf("submitting dynamic parameter form: %w", err)
 	}
@@ -228,16 +228,13 @@ func runParamBuildsDynamic(ctx context.Context, sc *ScenarioContext) error {
 		"FEATURES":      "new-checkout,dark-mode",
 		"OPERATOR_NOTE": submittedNote,
 		"NOTIFY":        "false",
+		// JenkTui omits omitValueField parameters from buildWithParameters;
+		// Jenkins records each omitted DynamicReferenceParameter's default fallback.
+		"PLAN_SUMMARY": "UNAVAILABLE",
+		"CHECKLIST":    "UNAVAILABLE",
 	}
-	// Note: Jenkins / uno-choice may record fallback "UNAVAILABLE" on omitted
-	// DynamicReferenceParameter fields whose Groovy script triggers the fallback
-	// or fails doUpdate; we assert all submitted values and that obsolete
-	// choice "search-v2" was not accepted.
-	if err := validateSubmittedParameters(params, wantParams, nil); err != nil {
+	if err := validateSubmittedParameters(params, wantParams); err != nil {
 		return err
-	}
-	if strings.Contains(params["FEATURES"], "search-v2") {
-		return fmt.Errorf("obsolete option search-v2 leaked into submitted FEATURES=%q", params["FEATURES"])
 	}
 	if err := sess.Note(fmt.Sprintf("verified dynamic Jenkins build #%d params=%v result=%s", build.Number, params, details.Result)); err != nil {
 		return err

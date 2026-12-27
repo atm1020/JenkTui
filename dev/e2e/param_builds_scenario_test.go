@@ -47,12 +47,16 @@ func TestValidateSubmittedParameters(t *testing.T) {
 		"ENV":      "production",
 		"FEATURES": "dark-mode",
 	}
-	if err := validateSubmittedParameters(got, want, []string{"PLAN_SUMMARY", "CHECKLIST"}); err != nil {
+	if err := validateSubmittedParameters(got, want); err != nil {
 		t.Fatalf("expected valid parameters to pass, got %v", err)
 	}
-	got["PLAN_SUMMARY"] = "should-not-be-sent"
-	if err := validateSubmittedParameters(got, want, []string{"PLAN_SUMMARY"}); err == nil || !strings.Contains(err.Error(), "PLAN_SUMMARY") {
-		t.Fatalf("expected omitted parameter error, got %v", err)
+	want["PLAN_SUMMARY"] = "UNAVAILABLE"
+	if err := validateSubmittedParameters(got, want); err == nil || !strings.Contains(err.Error(), "PLAN_SUMMARY") {
+		t.Fatalf("expected missing parameter error, got %v", err)
+	}
+	got["PLAN_SUMMARY"] = "other"
+	if err := validateSubmittedParameters(got, want); err == nil || !strings.Contains(err.Error(), "PLAN_SUMMARY") {
+		t.Fatalf("expected mismatched parameter error, got %v", err)
 	}
 }
 

@@ -84,7 +84,7 @@ func registerParamBuildScenarios(reg *Registry) error {
 		},
 		Suite:       FullSuiteName,
 		SeedProfile: SeedProfileSmoke,
-		Description: "Dynamic Active Choices parameterized build on Dynamic/dynamic-reference-summary: read-only omitted reference parameters, dependent refresh after parent change drops obsolete option, submit with Jenkins and SQLite verification",
+		Description: "Dynamic Active Choices parameterized build on Dynamic/dynamic-reference-summary: dependent refresh after parent change drops obsolete option, submit with Jenkins (including UNAVAILABLE default recorded for omitted omitValueField reference params) and SQLite verification",
 		Run:         runParamBuildsDynamic,
 	})
 }
@@ -140,10 +140,7 @@ func runParamBuildsOrdinary(ctx context.Context, sc *ScenarioContext) error {
 		return err
 	}
 
-	// 2. Reopen form, exercise string/text/bool/choice/password fields, including known
-	//    buildparams.go keyboard routing defect documentation (non-sensitive values only).
-	//    Note: j, k, ? are intercepted as nav/help keys in buildparams.go; Enter opens
-	//    the picker rather than inserting a newline in multiline text fields.
+	// 2. Reopen form and exercise string/text/bool/choice/password fields (non-sensitive values only).
 	const (
 		submittedAppName   = "verify-app"
 		submittedChangelog = "release-note"
@@ -238,7 +235,7 @@ func runParamBuildsOrdinary(ctx context.Context, sc *ScenarioContext) error {
 		"NOTIFY_SLACK": "false",
 		"REGION":       submittedRegion,
 	}
-	if err := validateSubmittedParameters(params, wantParams, nil); err != nil {
+	if err := validateSubmittedParameters(params, wantParams); err != nil {
 		return err
 	}
 	if err := sess.Note(fmt.Sprintf("verified Jenkins build #%d params=%v result=%s", build.Number, params, details.Result)); err != nil {
@@ -324,7 +321,7 @@ func fillOrdinaryParamForm(ctx context.Context, sess DriverSession, appName, cha
 		return err
 	}
 
-	// Move to CHANGELOG (text): clear default and type synthetic value (no Enter newline due to OpenPicker defect).
+	// Move to CHANGELOG (text): clear default and type synthetic value.
 	if err := sess.SendKeys(ctx, "Tab"); err != nil {
 		return fmt.Errorf("tabbing to CHANGELOG: %w", err)
 	}
@@ -546,7 +543,7 @@ func extractBuildParameters(details paramBuildDetails) map[string]string {
 	return out
 }
 
-func validateSubmittedParameters(got, want map[string]string, mustOmit []string) error {
+func validateSubmittedParameters(got, want map[string]string) error {
 	for k, w := range want {
 		v, ok := got[k]
 		if !ok {
@@ -554,11 +551,6 @@ func validateSubmittedParameters(got, want map[string]string, mustOmit []string)
 		}
 		if v != w {
 			return fmt.Errorf("parameter %q = %q, want %q", k, v, w)
-		}
-	}
-	for _, k := range mustOmit {
-		if v, ok := got[k]; ok {
-			return fmt.Errorf("omitted read-only parameter %q was unexpectedly sent with value %q", k, v)
 		}
 	}
 	return nil

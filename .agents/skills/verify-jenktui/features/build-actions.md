@@ -204,13 +204,15 @@ Cancel from the build page (#119) and My Runs (#120) verified 2026-12-22
   (`build-actions/params-from-my-runs`).
 - `param-builds-dynamic` (`full` suite, `smoke` seed profile): drives
   `Dynamic/dynamic-reference-summary` (`trigger-and-my-runs/dynamic-params`),
-  verifies read-only `omitValueField` reference parameters show
-  `display-only; not sent with the build` and are omitted from Jenkins build
-  parameters, selects `search-v2` under `ENV=dev`, switches `ENV` to
-  `production`, verifies the dependent refresh removes `search-v2` (both in the
-  form and in the picker) without accepting the obsolete option, submits with
-  `dark-mode`, and verifies parameters and final `SUCCESS` status in Jenkins
-  and `runs.db`.
+  verifies `DynamicReferenceParameter` fields render with the unsupported
+  fallback banner (`omitValueField` params initially show
+  `display-only; not sent with the build` and are recorded by Jenkins as
+  `UNAVAILABLE` default fallback when omitted from `buildWithParameters`),
+  selects `search-v2` under `ENV=dev`, switches `ENV` to `production`, verifies
+  the dependent refresh removes `search-v2` (both in the form and in the
+  picker) without accepting the obsolete option, submits with `dark-mode`, and
+  verifies parameters (including `PLAN_SUMMARY=UNAVAILABLE` and
+  `CHECKLIST=UNAVAILABLE`) and final `SUCCESS` status in Jenkins and `runs.db`.
 
 Run both with:
 
@@ -220,6 +222,17 @@ task test:e2e -- -scenario param-builds-ordinary,param-builds-dynamic
 
 ## Gotchas
 
+- **App bug in `buildparams/dynamic.go` (`DynamicReferenceParameter`):**
+  `gojenkins` (`BuildForm.Resolve`) explicitly rejects `DynamicReferenceParameter`
+  as unsupported (it renders markup, not choices), so `handleFormLoaded` degrades
+  it to a text input (`display-only; not sent with the build` for `omitValueField`
+  params, or `dynamic reference parameters are not supported`). However,
+  `propagateChange` does not skip `DynamicReferenceParameter`, so whenever a
+  parent choice resolves or changes (`FEATURES`, `ENV`), it calls `form.Resolve`
+  on dependent reference parameters and `shortResolveError` overwrites the
+  reason with `request failed`. When `JenkTui` omits `omitValueField` params from
+  `buildWithParameters`, Jenkins records their `defaultParameterValue`
+  (`UNAVAILABLE`) in `build.actions[parameters]`.
 - **App bugs in `buildparams.go`:**
   - String and text parameters cannot contain `j`, `k`, or `?` (navigation and
     help keys are matched before the focused field in `handleKeyPress`; typing
