@@ -203,8 +203,8 @@ func TestIsE2ESocket(t *testing.T) {
 		{"jtv-live1", false},
 		{"jtv-decoy", false},
 		{"jtv-scen-1", false},
-		{"jtv-331-1037332f-1-short", false},    // index is always %02d
-		{"jtv-331-DEADBEEF-01-upper", false},   // newSuiteRunID uses lowercase hex
+		{"jtv-331-1037332f-1-short", false},     // index is always %02d
+		{"jtv-331-DEADBEEF-01-upper", false},    // newSuiteRunID uses lowercase hex
 		{"jtv-331-1037332f-01--leading", false}, // sanitizeSlug trims leading '-'
 		{"default", false},
 	}
