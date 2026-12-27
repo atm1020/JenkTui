@@ -341,9 +341,7 @@ func (env watchEnv) watch(ctx context.Context, opts watchOptions) error {
 		switchCh := make(chan socketInfo, 1)
 		var wg sync.WaitGroup
 		if opts.all && !isE2ESocket(sock.Name) {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				for {
 					if err := env.sleep(pollCtx, opts.poll); err != nil {
 						return
@@ -358,7 +356,7 @@ func (env watchEnv) watch(ctx context.Context, opts watchOptions) error {
 						return
 					}
 				}
-			}()
+			})
 		}
 
 		attachErr := env.runner.Attach(attachCtx, sock.Path)
