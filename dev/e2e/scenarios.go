@@ -103,6 +103,9 @@ func registerDefaultScenarios(reg *Registry) error {
 	if err := registerServerIdentityScenarios(reg); err != nil {
 		return err
 	}
+	if err := registerMyRunsScenarios(reg); err != nil {
+		return err
+	}
 	return nil
 }
 

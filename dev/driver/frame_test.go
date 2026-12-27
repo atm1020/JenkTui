@@ -2,6 +2,7 @@ package driver
 
 import (
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -233,5 +234,25 @@ func TestParseColor(t *testing.T) {
 		if _, err := ParseColor(bad); err == nil {
 			t.Errorf("ParseColor(%q) succeeded, want error", bad)
 		}
+	}
+}
+
+func TestExpandMarginTabs(t *testing.T) {
+	t.Parallel()
+
+	// Mimic a 160-column My Runs row where tmux compresses trailing spaces
+	// from column 143..158 into three tabs before the right border at col 159.
+	line := "│" + strings.Repeat("x", 142) + "\x1b[39m\t\t\t\x1b[49m│"
+	got := expandMarginTabs(line, 160)
+	f := ParseFrame(got)
+	if f.Width() != 160 {
+		t.Fatalf("got frame width %d, want 160", f.Width())
+	}
+	if last, ok := f.Cell(0, 159); !ok || last.Text != "│" {
+		t.Fatalf("got col 159 %q (ok=%t), want %q", last.Text, ok, "│")
+	}
+	// Normal non-margin tabs still expand to 8-column stops.
+	if got := expandMarginTabs("ab\tc", 80); got != "ab      c" {
+		t.Fatalf("got %q, want %q", got, "ab      c")
 	}
 }

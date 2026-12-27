@@ -93,6 +93,20 @@
       ]
     },
     {
+      "scenario": "my-runs-controls",
+      "suite": "full",
+      "routes": [
+        "job-and-build/build-from-my-runs",
+        "job-and-build/job-from-my-runs",
+        "trigger-and-my-runs/my-runs-delete",
+        "trigger-and-my-runs/my-runs-filter",
+        "trigger-and-my-runs/my-runs-from-favorites",
+        "trigger-and-my-runs/my-runs-key",
+        "trigger-and-my-runs/my-runs-palette",
+        "trigger-and-my-runs/my-runs-sort"
+      ]
+    },
+    {
       "scenario": "parallel-build-logs",
       "suite": "full",
       "routes": [
@@ -207,8 +221,6 @@
     "favorites/history-container",
     "job-and-build/job-from-folder",
     "job-and-build/job-from-favorites",
-    "job-and-build/job-from-my-runs",
-    "job-and-build/build-from-my-runs",
     "job-and-build/open-in-browser",
     "log-viewer/open-from-job",
     "log-viewer/open-from-my-runs",
@@ -234,11 +246,6 @@
     "trigger-and-my-runs/trigger-from-build",
     "trigger-and-my-runs/trigger-from-my-runs",
     "trigger-and-my-runs/dynamic-params",
-    "trigger-and-my-runs/my-runs-palette",
-    "trigger-and-my-runs/my-runs-from-favorites",
-    "trigger-and-my-runs/my-runs-filter",
-    "trigger-and-my-runs/my-runs-sort",
-    "trigger-and-my-runs/my-runs-delete",
     "trigger-and-my-runs/agent-trigger",
     "trigger-and-my-runs/store-upgrade"
   ]

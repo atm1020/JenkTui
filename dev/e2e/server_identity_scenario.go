@@ -20,9 +20,9 @@ const (
 )
 
 var (
-	localHomeCrumbRe   = regexp.MustCompile(`Local\s*│\s*home`)
-	localBHomeCrumbRe  = regexp.MustCompile(`Local B\s*│\s*home`)
-	localC2HomeCrumbRe = regexp.MustCompile(`Local C2\s*│\s*home`)
+	localHomeCrumbRe   = regexp.MustCompile(`Local\s*│\s*[Hh]ome`)
+	localBHomeCrumbRe  = regexp.MustCompile(`Local B\s*│\s*[Hh]ome`)
+	localC2HomeCrumbRe = regexp.MustCompile(`Local C2\s*│\s*[Hh]ome`)
 )
 
 func registerServerIdentityScenarios(reg *Registry) error {

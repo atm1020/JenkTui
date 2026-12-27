@@ -417,6 +417,52 @@ func parseLineCells(line string, rowIdx int, curStyle *Style, p *ansi.Parser) []
 	return row
 }
 
+// expandMarginTabs expands horizontal tabs to 8-column stops while clamping at
+// the terminal's right margin (cols-1), matching VT100/tmux cursor behavior.
+// Without clamping, tmux capture-pane's trailing tab compression before a right
+// box border pushes the border to column cols instead of cols-1.
+func expandMarginTabs(raw string, cols int) string {
+	if cols <= 0 || !strings.ContainsRune(raw, '\t') {
+		return raw
+	}
+	lines := strings.Split(raw, "\n")
+	for i, line := range lines {
+		if !strings.ContainsRune(line, '\t') {
+			continue
+		}
+		var out strings.Builder
+		col := 0
+		var state byte
+		rest := line
+		for len(rest) > 0 {
+			seq, width, n, newState := ansi.DecodeSequence(rest, state, nil)
+			state = newState
+			rest = rest[n:]
+			switch {
+			case seq == "\t":
+				next := col + (8 - (col % 8))
+				if next >= cols {
+					next = cols - 1
+				}
+				if next > col {
+					out.WriteString(strings.Repeat(" ", next-col))
+					col = next
+				}
+			case seq == "\r":
+				out.WriteString(seq)
+				col = 0
+			default:
+				out.WriteString(seq)
+				if width > 0 {
+					col += width
+				}
+			}
+		}
+		lines[i] = out.String()
+	}
+	return strings.Join(lines, "\n")
+}
+
 func isAttachableCombining(seq string) bool {
 	r, _ := utf8.DecodeRuneInString(seq)
 	if r == utf8.RuneError {
