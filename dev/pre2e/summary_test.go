@@ -108,6 +108,15 @@ func TestVerifyRefScript(t *testing.T) {
 		return string(out), err
 	}
 
+	if out, err := run(); err == nil {
+		t.Fatalf("expected empty args to fail, got out=%s", out)
+	}
+	if out, err := run("", ""); err == nil {
+		t.Fatalf("expected empty ref and SHA to fail, got out=%s", out)
+	}
+	if out, err := run("main\ninjected=1"); err == nil {
+		t.Fatalf("expected newline in ref to fail, got out=%s", out)
+	}
 	if out, err := run("main", c2); err != nil || !strings.Contains(out, "verified_sha="+c2) {
 		t.Fatalf("expected main@c2 to pass, got err=%v out=%s", err, out)
 	}

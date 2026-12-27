@@ -7,6 +7,14 @@ set -euo pipefail
 expected_ref=${1:-}
 expected_sha=${2:-}
 
+if [[ -z $expected_ref && -z $expected_sha ]]; then
+  echo "verify-ref: at least one of EXPECTED_REF or EXPECTED_SHA is required" >&2
+  exit 2
+fi
+if [[ $expected_ref == *$'\n'* || $expected_ref == *$'\r'* ]]; then
+  echo "verify-ref: expected ref must not contain newlines" >&2
+  exit 2
+fi
 if [[ -n $expected_ref && $expected_ref == -* ]]; then
   echo "verify-ref: invalid ref starting with '-': $expected_ref" >&2
   exit 2
