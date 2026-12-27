@@ -16,6 +16,7 @@ const (
 
 var (
 	treeBranchRe    = regexp.MustCompile(`[├└]─`)
+	fullConsoleNote = regexp.MustCompile(`^Full Console\b`)
 	stageScopeNote  = regexp.MustCompile(`^Stage: Unit(?:$| · )`)
 	stepScopeBorder = regexp.MustCompile(`^Unit › .+`)
 	outsideScopeRe  = regexp.MustCompile(`^Outside Stages`)
@@ -134,23 +135,33 @@ func runParallelBuildLogs(ctx context.Context, sc *ScenarioContext) error {
 		return err
 	}
 
-	// Focus [2] steps and press Enter to drill into [3] log inline (staying scoped, no console in footer).
+	// Wait for the full console log to load and index so Enter on a step
+	// deterministically jumps within full-log mode instead of racing loadFullLog.
+	logPane := driver.PaneRegionRegex(navLogRe)
+	if err := mustWait(ctx, sess, "waiting for full console log to load in [3] log",
+		logPane,
+		driver.BorderNoteRegex(fullConsoleNote),
+		driver.Present("Loaded:"),
+	); err != nil {
+		return err
+	}
+
+	// Focus [2] steps and press Enter to drill into [3] log inline (full-log jump keeps console in footer).
 	if err := sess.SendKeys(ctx, "2"); err != nil {
 		return fmt.Errorf("focusing [2] steps pane: %w", err)
 	}
 	if err := sess.SendKeys(ctx, "Enter"); err != nil {
 		return fmt.Errorf("focusing [3] log inline from [2] steps: %w", err)
 	}
-	logPane := driver.PaneRegionRegex(navLogRe)
 	if err := mustWait(ctx, sess, "verifying inline [3] log shows Unit output",
 		logPane,
 		driver.Present(webappUnitLogMarker),
 	); err != nil {
 		return err
 	}
-	if err := mustWait(ctx, sess, "verifying footer stays scoped without console suffix",
+	if err := mustWait(ctx, sess, "verifying footer keeps console suffix in full-log mode",
 		driver.FooterRegion(),
-		driver.Absent("console"),
+		driver.Present("console"),
 	); err != nil {
 		return err
 	}
