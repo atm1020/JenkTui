@@ -304,9 +304,12 @@ $J watch --wait 60s      # wait up to 60s for the first scenario
 ```
 
 Both commands only touch `jtv-*` sockets owned by the current user and never
-send keys, create, or kill tmux servers. Press `Ctrl+b d` to detach cleanly
-from the current view, or `Ctrl+C` to stop `watch`. Use a viewer terminal of at
-least 160x45 to see the whole screen.
+send keys, create, or kill tmux servers. Press `Ctrl+b d` while attached to
+detach and stop `watch` cleanly (`Ctrl+C` stops it while waiting between
+scenarios). The driver's `window-size manual` setting pins the app's pane
+size; `-f ignore-size` is passed as well but does not prevent resizing a lone
+client on all tmux versions. Use a viewer terminal of at least 160x45 to see
+the whole screen.
 
 ## Evidence
 

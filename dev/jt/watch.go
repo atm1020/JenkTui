@@ -263,7 +263,7 @@ func (env watchEnv) watch(ctx context.Context, opts watchOptions) error {
 
 	for {
 		if env.stderr != nil {
-			fmt.Fprintf(env.stderr, "jt: watching %s (read-only, no resize; Ctrl+b d detaches, Ctrl+C stops watch)\n", sock.Name)
+			fmt.Fprintf(env.stderr, "jt: watching %s (read-only; Ctrl+b d detaches, Ctrl+C stops while waiting)\n", sock.Name)
 		}
 		attachErr := env.runner.Attach(ctx, sock.Path)
 		if ctx.Err() != nil || errors.Is(attachErr, context.Canceled) {

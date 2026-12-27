@@ -118,9 +118,12 @@ go run ./dev/jt watch --wait 60s  # wait up to 60s for the first scenario
 go run ./dev/jt watch --gap 30s   # wait up to 30s between scenarios (default 15s)
 ```
 
-Press `Ctrl+C` to stop watching, or `Ctrl+b d` to detach cleanly from the
-current session. Both commands only touch `jtv-*` sockets owned by the current
-user and never send keys, create, or kill tmux servers.
+Press `Ctrl+b d` while attached to detach and stop watching cleanly (`Ctrl+C`
+stops `watch` while waiting between scenarios). The driver's
+`window-size manual` setting pins the app's pane size; `-f ignore-size` is
+passed as well but does not prevent resizing a lone client on all tmux
+versions. Both commands only touch `jtv-*` sockets owned by the current user
+and never send keys, create, or kill tmux servers.
 
 ## Replay a recorded failure
 
