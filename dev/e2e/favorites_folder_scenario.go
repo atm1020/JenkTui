@@ -104,31 +104,15 @@ func runFavoritesFolderAndJob(ctx context.Context, sc *ScenarioContext) error {
 		return err
 	}
 
+	// Scoped exception (Router.pushToStack duplicate-eviction defect):
 	// Restart with the same isolated state before revisiting Backend/mobile-app
 	// from Favorites. Without a fresh router stack, navigating home -> Backend ->
 	// mobile-app -> Backend -> My Runs -> mobile-app triggers a pre-existing
-	// duplicate-ID eviction log in src/ui/router/router.go:58 (doctor-after fails).
-	if err := sess.SendKeys(ctx, "C-c"); err != nil {
-		return fmt.Errorf("closing Favorites picker before restart: %w", err)
-	}
-	if err := sess.WaitRegionGone(ctx, driver.DialogRegion(favoritesTitle), driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("waiting for Favorites picker to close before restart: %w", err)
-	}
-	restarted, err := sc.Restart(ctx)
-	if err != nil {
+	// "router bug: evicting view that is still in backStack" log in
+	// Router.pushToStack (src/ui/router/router.go), which fails doctor-after.
+	// ScenarioException.Failure cannot waive doctor-after diagnostics.
+	if err := restartForRouterDoubleEvictionException(ctx, sc); err != nil {
 		return err
-	}
-	if restarted.State != "home" {
-		return fmt.Errorf("expected post-restart state %q, got %q", "home", restarted.State)
-	}
-	if err := assertHomeScreen(ctx, sc); err != nil {
-		return fmt.Errorf("after restart: %w", err)
-	}
-	if err := sess.SendKeys(ctx, "f"); err != nil {
-		return fmt.Errorf("reopening Favorites after restart: %w", err)
-	}
-	if err := waitDialogRightMeta(ctx, sess, favoritesTitle, "2 items", driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("waiting for 2 items after restart: %w", err)
 	}
 
 	// 5. Container restriction: `r` on Backend warns "Containers have no run history".
@@ -153,6 +137,33 @@ func runFavoritesFolderAndJob(ctx context.Context, sc *ScenarioContext) error {
 
 	// 9. Remove Backend folder from Favorites and verify only the job row remains.
 	return removeFavoriteFolderAndVerifyJobRemains(ctx, sess, baseURL+favoritesJobURLPath)
+}
+
+func restartForRouterDoubleEvictionException(ctx context.Context, sc *ScenarioContext) error {
+	sess := sc.Session()
+	if err := sess.SendKeys(ctx, "C-c"); err != nil {
+		return fmt.Errorf("closing Favorites picker before restart: %w", err)
+	}
+	if err := sess.WaitRegionGone(ctx, driver.DialogRegion(favoritesTitle), driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("waiting for Favorites picker to close before restart: %w", err)
+	}
+	restarted, err := sc.Restart(ctx)
+	if err != nil {
+		return err
+	}
+	if restarted.State != "home" {
+		return fmt.Errorf("expected post-restart state %q, got %q", "home", restarted.State)
+	}
+	if err := assertHomeScreen(ctx, sc); err != nil {
+		return fmt.Errorf("after restart: %w", err)
+	}
+	if err := sess.SendKeys(ctx, "f"); err != nil {
+		return fmt.Errorf("reopening Favorites after restart: %w", err)
+	}
+	if err := waitDialogRightMeta(ctx, sess, favoritesTitle, "2 items", driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("waiting for 2 items after restart: %w", err)
+	}
+	return nil
 }
 
 func toggleJobFavoriteAddRemoveReadd(ctx context.Context, sess DriverSession, wantJobURL string) error {

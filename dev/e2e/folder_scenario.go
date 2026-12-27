@@ -16,16 +16,21 @@ const (
 	folderBackendName              = "Backend"
 	folderFrontendName             = "Frontend"
 	folderChildJobName             = "mobile-app"
+	folderLoadingText              = "Loading children..."
+	folderErrorText                = "Could not load children."
 )
 
 var (
 	folderRootCrumbRe     = regexp.MustCompile(`│\s+DevTeam\s+(?:│\s+)?\? help\s*$`)
 	folderFrontendCrumbRe = regexp.MustCompile(`│\s+DevTeam  Frontend\s+(?:│\s+)?\? help\s*$`)
 	folderItemsPaneRe     = regexp.MustCompile(`^items$`)
-	folderCountRe         = regexp.MustCompile(`^[0-9]+ items$`)
+	folderCountRe         = regexp.MustCompile(`^[0-9]+ items?$`)
+	// Scoped exception: single-item folder panes currently render "1 items"
+	// instead of "1 item". Match both forms so the check stays valid once the
+	// pluralization defect is fixed without encoding the defect as the contract.
+	folderSingleCountRe   = regexp.MustCompile(`^1 items?$`)
+	folderTwoCountRe      = regexp.MustCompile(`^2 items$`)
 	folderFilteredCountRe = regexp.MustCompile(`^1/2 items$`)
-	folderLoadingText     = "Loading children..."
-	folderErrorText       = "Could not load children."
 )
 
 // readyFolderCheck distinguishes a loaded folder listing from a still-loading
@@ -219,7 +224,7 @@ func verifyFolderFilterAndClear(ctx context.Context, sess DriverSession) error {
 	if err := sess.SendKeys(ctx, "Escape"); err != nil {
 		return fmt.Errorf("clearing folder filter with Escape: %w", err)
 	}
-	if err := waitPaneRightMeta(ctx, sess, folderItemsPaneRe, regexp.MustCompile(`^2 items$`), driver.DefaultWaitTimeout); err != nil {
+	if err := waitPaneRightMeta(ctx, sess, folderItemsPaneRe, folderTwoCountRe, driver.DefaultWaitTimeout); err != nil {
 		return err
 	}
 	return waitNavCheck(ctx, sess, "verifying cleared DevTeam folder restores both child folders",
@@ -252,7 +257,7 @@ func openNestedFrontendFolder(ctx context.Context, sess DriverSession) error {
 	if _, err := sess.WaitCrumb(ctx, folderFrontendCrumbRe, driver.DefaultWaitTimeout); err != nil {
 		return fmt.Errorf("waiting for DevTeam/Frontend breadcrumb: %w", err)
 	}
-	if err := waitPaneRightMeta(ctx, sess, folderItemsPaneRe, regexp.MustCompile(`^1 items$`), driver.DefaultWaitTimeout); err != nil {
+	if err := waitPaneRightMeta(ctx, sess, folderItemsPaneRe, folderSingleCountRe, driver.DefaultWaitTimeout); err != nil {
 		return err
 	}
 	if err := waitNavCheck(ctx, sess, "waiting for ready DevTeam/Frontend folder listing",
@@ -286,7 +291,7 @@ func verifyFolderBackAndForward(ctx context.Context, sess DriverSession, wantBui
 	if _, err := sess.WaitCrumb(ctx, folderFrontendCrumbRe, driver.DefaultWaitTimeout); err != nil {
 		return fmt.Errorf("waiting for DevTeam/Frontend breadcrumb after back: %w", err)
 	}
-	if err := waitPaneRightMeta(ctx, sess, folderItemsPaneRe, regexp.MustCompile(`^1 items$`), driver.DefaultWaitTimeout); err != nil {
+	if err := waitPaneRightMeta(ctx, sess, folderItemsPaneRe, folderSingleCountRe, driver.DefaultWaitTimeout); err != nil {
 		return err
 	}
 	if err := waitNavCheck(ctx, sess, "verifying mobile-app remains selected after back",

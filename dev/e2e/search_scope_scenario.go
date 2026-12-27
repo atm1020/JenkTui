@@ -20,7 +20,12 @@ var (
 	searchScopeFolderLeafRe   = regexp.MustCompile(`\s` + regexp.QuoteMeta(searchScopeFolderQuery) + `(?:\s|$)`)
 	searchScopeFolderParentRe = regexp.MustCompile(`^\s*` + regexp.QuoteMeta(searchScopeFolderParent) + `\s*$`)
 	searchScopeHomeCrumbRe    = regexp.MustCompile(`(?i)Local.*home`)
-	searchResultTypeLabelRe   = regexp.MustCompile(`\b(?:Folder|Item)\s*$`)
+	// itemTypeLabel in src/ui/components/dialogs/globalsearch/row.go returns
+	// "Folder" only when kind is KindFolder or group is "folder"/"folders".
+	// When Jenkins' search suggestion API omits class/group metadata for a
+	// folder hit, itemTypeLabel falls through to "Item". Keep the check exact
+	// to those two rendered labels.
+	searchResultTypeLabelRe = regexp.MustCompile(`\b(?:Folder|Item)\s*$`)
 )
 
 // runSearchShortcutsPaletteScope exercises direct shortcuts, command palette
