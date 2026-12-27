@@ -11,11 +11,10 @@ import (
 )
 
 const (
-	scenarioCrumbPreflight      = "crumb-preflight-flows"
-	strictCrumbPath             = "/crumbIssuer/api/json"
-	malformedCrumbPath          = "/crumbIssuer/api/json/api/json"
-	syntheticUnavailableIssuer  = "<!doctype html><html><head><title>404</title></head><body>Synthetic unavailable crumb issuer</body></html>"
-	crumbReplayLoadedScriptWait = 30 * time.Second
+	scenarioCrumbPreflight     = "crumb-preflight-flows"
+	strictCrumbPath            = "/crumbIssuer/api/json"
+	malformedCrumbPath         = "/crumbIssuer/api/json/api/json"
+	syntheticUnavailableIssuer = "<!doctype html><html><head><title>404</title></head><body>Synthetic unavailable crumb issuer</body></html>"
 )
 
 var (
@@ -85,7 +84,7 @@ func runCrumbPreflightFlows(ctx context.Context, sc *ScenarioContext) error {
 		return err
 	}
 	triggerReqs := proxy.Requests()
-	if err := validatePreflightRequests(triggerReqs, strictCrumbPath, 200, navJobURLPath+"/build", false); err != nil {
+	if err := validatePreflightRequests(triggerReqs, 200, navJobURLPath+"/build", false); err != nil {
 		return fmt.Errorf("trigger preflight request check: %w", err)
 	}
 	_ = sess.Note(formatRequestMetadataSummary("trigger preflight", triggerReqs))
@@ -136,10 +135,8 @@ func runCrumbPreflightFlows(ctx context.Context, sc *ScenarioContext) error {
 	if err := snap(ctx, sess, "crumb-03-replay-accepted"); err != nil {
 		return err
 	}
-	proxy.Clear()
-
 	replayReqs := proxy.Requests()
-	if err := validatePreflightRequests(replayReqs, strictCrumbPath, 404, "/replay/run", true); err != nil {
+	if err := validatePreflightRequests(replayReqs, 404, "/replay/run", true); err != nil {
 		return fmt.Errorf("replay unavailable-issuer request check: %w", err)
 	}
 	_ = sess.Note(formatRequestMetadataSummary("replay unavailable-issuer preflight", replayReqs))
@@ -152,17 +149,21 @@ func runCrumbPreflightFlows(ctx context.Context, sc *ScenarioContext) error {
 	return assertTableRowCount(ctx, sess, "trigger_intents", 2)
 }
 
-func validatePreflightRequests(reqs []FaultProxyRequest, wantCrumbPath string, wantCrumbStatus int, wantWriteSubstr string, expectCrumbless bool) error {
+func validatePreflightRequests(reqs []FaultProxyRequest, wantCrumbStatus int, wantWriteSuffix string, expectCrumbless bool) error {
 	var (
 		crumbCount int
-		writeSeen  bool
+		crumbIdx   = -1
+		writeIdx   = -1
 	)
-	for _, r := range reqs {
-		if strings.Contains(r.Path, malformedCrumbPath) {
+	for i, r := range reqs {
+		if r.Path == malformedCrumbPath {
 			return fmt.Errorf("malformed duplicated crumb URL observed: %s %s", r.Method, r.Path)
 		}
-		if r.Method == "GET" && r.Path == wantCrumbPath {
+		if r.Method == "GET" && r.Path == strictCrumbPath {
 			crumbCount++
+			if crumbIdx < 0 {
+				crumbIdx = i
+			}
 			if !r.HasAuthHeader {
 				return fmt.Errorf("crumb preflight GET %s lacked Authorization header", r.Path)
 			}
@@ -170,8 +171,10 @@ func validatePreflightRequests(reqs []FaultProxyRequest, wantCrumbPath string, w
 				return fmt.Errorf("crumb preflight GET %s returned HTTP %d, want %d", r.Path, r.Status, wantCrumbStatus)
 			}
 		}
-		if r.Method == "POST" && strings.Contains(r.Path, wantWriteSubstr) {
-			writeSeen = true
+		if r.Method == "POST" && strings.HasSuffix(r.Path, wantWriteSuffix) {
+			if writeIdx < 0 {
+				writeIdx = i
+			}
 			if !r.HasAuthHeader {
 				return fmt.Errorf("write POST %s lacked Authorization header", r.Path)
 			}
@@ -183,11 +186,14 @@ func validatePreflightRequests(reqs []FaultProxyRequest, wantCrumbPath string, w
 			}
 		}
 	}
-	if crumbCount == 0 {
-		return fmt.Errorf("expected strict crumb preflight GET %s, saw none in %d requests", wantCrumbPath, len(reqs))
+	if crumbCount != 1 {
+		return fmt.Errorf("expected exactly 1 strict crumb preflight GET %s, saw %d in %d requests", strictCrumbPath, crumbCount, len(reqs))
 	}
-	if !writeSeen {
-		return fmt.Errorf("expected write POST containing %q, saw none in %d requests", wantWriteSubstr, len(reqs))
+	if writeIdx < 0 {
+		return fmt.Errorf("expected write POST ending in %q, saw none in %d requests", wantWriteSuffix, len(reqs))
+	}
+	if crumbIdx > writeIdx {
+		return fmt.Errorf("expected crumb preflight GET (index %d) before write POST (index %d)", crumbIdx, writeIdx)
 	}
 	return nil
 }
