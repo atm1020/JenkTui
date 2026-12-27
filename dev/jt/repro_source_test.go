@@ -273,6 +273,43 @@ func TestValidateAndExtractArchive(t *testing.T) {
 		}
 	})
 
+	t.Run("accepts abbreviated manifest revision matching full prefix", func(t *testing.T) {
+		shortManifest := makeTestManifestJSON(t, "replay-build-navigation", ref.Revision[:7], map[string][]byte{"events.json": events})
+		data := makeZip(t, map[string][]byte{
+			"failure-bundle/manifest.json": shortManifest,
+			"failure-bundle/events.json":   events,
+		})
+		if _, err := ValidateAndExtractArchive(data, filepath.Join(t.TempDir(), "short"), ref); err != nil {
+			t.Fatalf("expected 7-char manifest revision %s to match %s, got %v", ref.Revision[:7], ref.Revision, err)
+		}
+	})
+
+	t.Run("rejects abbreviated manifest revision mismatches and too-short prefixes", func(t *testing.T) {
+		cases := []struct {
+			name     string
+			manifest string
+			wantRev  string
+		}{
+			{"different 7-char prefix", "deadbee", ref.Revision},
+			{"same 7-char prefix different 8th char", ref.Revision[:7] + "f", ref.Revision},
+			{"6-char prefix too short", ref.Revision[:6], ref.Revision},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				m := makeTestManifestJSON(t, "replay-build-navigation", tc.manifest, map[string][]byte{"events.json": events})
+				data := makeZip(t, map[string][]byte{
+					"failure-bundle/manifest.json": m,
+					"failure-bundle/events.json":   events,
+				})
+				req := ref
+				req.Revision = tc.wantRev
+				if _, err := ValidateAndExtractArchive(data, t.TempDir(), req); err == nil || !strings.Contains(err.Error(), "revision") {
+					t.Fatalf("expected revision mismatch for manifest %q vs %q, got %v", tc.manifest, tc.wantRev, err)
+				}
+			})
+		}
+	})
+
 	t.Run("rejects hash mismatch", func(t *testing.T) {
 		data := makeZip(t, map[string][]byte{
 			"failure-bundle/manifest.json": manifest,
