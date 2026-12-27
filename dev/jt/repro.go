@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -363,8 +364,43 @@ func defaultReplayRunner(ctx context.Context, checkoutDir, ciBundleDir, replayOu
 	if err := json.Unmarshal(raw, &res); err != nil {
 		return ReplayResult{}, fmt.Errorf("parse replay.json: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(replayOutDir, "replay.json"), raw, 0o600); err != nil {
-		return res, fmt.Errorf("preserve replay.json: %w", err)
+	if err := preserveReplayDir(filepath.Dir(latest), replayOutDir); err != nil {
+		return res, fmt.Errorf("preserve replay evidence: %w", err)
 	}
 	return res, runErr
+}
+
+// preserveReplayDir copies all regular files from srcDir into dstDir,
+// preserving subdirectory layout while skipping symlinks and special files.
+func preserveReplayDir(srcDir, dstDir string) error {
+	return filepath.WalkDir(srcDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(srcDir, path)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return os.MkdirAll(dstDir, 0o700)
+		}
+		target := filepath.Join(dstDir, rel)
+		if d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o700)
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, 0o600)
+	})
 }

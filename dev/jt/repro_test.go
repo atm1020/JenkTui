@@ -176,3 +176,44 @@ func TestCmdReproRefusesIdentityMismatchWithoutFlag(t *testing.T) {
 		t.Fatalf("expected identity mismatch error, got %v", err)
 	}
 }
+
+func TestPreserveReplayDirCopiesAllFilesAndSubdirs(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "replay-20261226-120000")
+	dst := filepath.Join(t.TempDir(), "replay-evidence")
+
+	want := map[string]string{
+		"replay.json":                `{"verdict":"reproduced","step":"build-header"}`,
+		"after.ansi":                 "\x1b[32mOK\x1b[0m\n",
+		"failure-bundle/summary.md":  "# replay failure\n",
+		"failure-bundle/events.json": `[{"seq":1}]`,
+	}
+	for rel, content := range want {
+		full := filepath.Join(src, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Symlinks must be skipped rather than copied out.
+	if err := os.Symlink(filepath.Join(src, "replay.json"), filepath.Join(src, "link.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := preserveReplayDir(src, dst); err != nil {
+		t.Fatalf("preserveReplayDir failed: %v", err)
+	}
+	for rel, content := range want {
+		got, err := os.ReadFile(filepath.Join(dst, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatalf("missing preserved file %s: %v", rel, err)
+		}
+		if string(got) != content {
+			t.Fatalf("file %s content = %q, want %q", rel, got, content)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(dst, "link.json")); !os.IsNotExist(err) {
+		t.Fatalf("expected symlink to be skipped, got err=%v", err)
+	}
+}
