@@ -252,7 +252,7 @@ func openNestedFrontendFolder(ctx context.Context, sess DriverSession) error {
 	if _, err := sess.WaitCrumb(ctx, folderFrontendCrumbRe, driver.DefaultWaitTimeout); err != nil {
 		return fmt.Errorf("waiting for DevTeam/Frontend breadcrumb: %w", err)
 	}
-	if err := waitPaneRightMeta(ctx, sess, folderItemsPaneRe, regexp.MustCompile(`^1 item$`), driver.DefaultWaitTimeout); err != nil {
+	if err := waitPaneRightMeta(ctx, sess, folderItemsPaneRe, regexp.MustCompile(`^1 items$`), driver.DefaultWaitTimeout); err != nil {
 		return err
 	}
 	if err := waitNavCheck(ctx, sess, "waiting for ready DevTeam/Frontend folder listing",
@@ -286,7 +286,7 @@ func verifyFolderBackAndForward(ctx context.Context, sess DriverSession, wantBui
 	if _, err := sess.WaitCrumb(ctx, folderFrontendCrumbRe, driver.DefaultWaitTimeout); err != nil {
 		return fmt.Errorf("waiting for DevTeam/Frontend breadcrumb after back: %w", err)
 	}
-	if err := waitPaneRightMeta(ctx, sess, folderItemsPaneRe, regexp.MustCompile(`^1 item$`), driver.DefaultWaitTimeout); err != nil {
+	if err := waitPaneRightMeta(ctx, sess, folderItemsPaneRe, regexp.MustCompile(`^1 items$`), driver.DefaultWaitTimeout); err != nil {
 		return err
 	}
 	if err := waitNavCheck(ctx, sess, "verifying mobile-app remains selected after back",
