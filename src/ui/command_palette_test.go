@@ -127,18 +127,26 @@ func TestCommandPaletteAndNotificationStyleRenderInFramedOverlay(t *testing.T) {
 		t.Fatalf("App.View() exceeded window height: %d > 24", len(lines))
 	}
 
-	// Short terminal resize keeps the framed overlay inside bounds.
+	// Below the 80x24 minimum terminal size, the guard screen replaces the
+	// overlay and preserves the open palette until the terminal grows back.
 	_, _ = a.Update(tea.WindowSizeMsg{Width: 40, Height: 11})
 	shortPlain := ansi.Strip(a.View().Content)
-	if !strings.Contains(shortPlain, "╭─ Command Palette ") {
-		t.Fatalf("expected framed Command Palette on short terminal:\n%s", shortPlain)
+	if !strings.Contains(shortPlain, "Terminal too small:") || !strings.Contains(shortPlain, "40x11") {
+		t.Fatalf("expected min-size guard on 40x11 terminal:\n%s", shortPlain)
+	}
+	if strings.Contains(shortPlain, "Command Palette") {
+		t.Fatalf("expected Command Palette to be hidden by min-size guard:\n%s", shortPlain)
 	}
 	if lines := strings.Split(shortPlain, "\n"); len(lines) > 11 {
 		t.Fatalf("short App.View() exceeded window height: %d > 11", len(lines))
 	}
 
-	// Open Notification Style from palette and verify framed overlay.
+	// Open Notification Style from palette and verify framed overlay after resize recovery.
 	_, _ = a.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	recoveredPlain := ansi.Strip(a.View().Content)
+	if !strings.Contains(recoveredPlain, "╭─ Command Palette ") {
+		t.Fatalf("expected Command Palette to recover after resize to 80x24:\n%s", recoveredPlain)
+	}
 	_, _ = a.Update(tea.PasteMsg{Content: "notification"})
 	_, cmd := a.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd == nil {
