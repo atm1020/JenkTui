@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/atm1020/jenktui/dev/driver"
 )
@@ -173,37 +172,28 @@ func runTerminalMinSizeBoundaries(ctx context.Context, sc *ScenarioContext) erro
 func assertMinSizeGuardScreen(ctx context.Context, sess DriverSession, cols, rows int) error {
 	want := fmt.Sprintf("Terminal too small: need at least %dx%d, have %dx%d. Resize to continue.",
 		minTerminalWidth, minTerminalHeight, cols, rows)
-	deadline := time.Now().Add(driver.DefaultWaitTimeout)
-	var last string
-	for {
-		screen, err := sess.Screen(ctx)
-		if err != nil {
-			return fmt.Errorf("capturing screen for %dx%d guard: %w", cols, rows, err)
-		}
-		last = screen
-		normalized := strings.Join(strings.Fields(screen), " ")
-		if strings.Contains(normalized, want) {
-			if strings.Contains(screen, "Server") || strings.Contains(screen, "? help") {
-				return fmt.Errorf("%dx%d guard screen leaked app chrome:\n%s", cols, rows, screen)
-			}
-			raw, err := sess.ScreenANSI(ctx)
-			if err != nil {
-				return fmt.Errorf("capturing ANSI for %dx%d guard: %w", cols, rows, err)
-			}
-			if got := countAllBackgroundLines(raw); got != 0 {
-				return fmt.Errorf("%dx%d guard screen: expected 0 line(s) with SGR 48 background escape, got %d", cols, rows, got)
-			}
-			return nil
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("timed out waiting for guard message %q on %dx%d screen; last screen:\n%s", want, cols, rows, last)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(100 * time.Millisecond):
-		}
+	words := strings.Fields(want)
+	quoted := make([]string, len(words))
+	for i, w := range words {
+		quoted[i] = regexp.QuoteMeta(w)
 	}
+	guardRe := regexp.MustCompile(strings.Join(quoted, `\s+`))
+
+	screen, err := sess.Wait(ctx, guardRe, driver.DefaultWaitTimeout)
+	if err != nil {
+		return fmt.Errorf("waiting for guard message %q on %dx%d screen: %w", want, cols, rows, err)
+	}
+	if strings.Contains(screen, "Server") || strings.Contains(screen, "? help") {
+		return fmt.Errorf("%dx%d guard screen leaked app chrome:\n%s", cols, rows, screen)
+	}
+	raw, err := sess.ScreenANSI(ctx)
+	if err != nil {
+		return fmt.Errorf("capturing ANSI for %dx%d guard: %w", cols, rows, err)
+	}
+	if got := countAllBackgroundLines(raw); got != 0 {
+		return fmt.Errorf("%dx%d guard screen: expected 0 line(s) with SGR 48 background escape, got %d", cols, rows, got)
+	}
+	return nil
 }
 
 func countAllBackgroundLines(ansiScreen string) int {
@@ -212,7 +202,7 @@ func countAllBackgroundLines(ansiScreen string) int {
 		return 0
 	}
 	count := 0
-	for _, line := range strings.Split(trimmed, "\n") {
+	for line := range strings.SplitSeq(trimmed, "\n") {
 		if lineHasSGRBackground(line) {
 			count++
 		}
