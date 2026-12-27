@@ -323,6 +323,11 @@ func (w *IsolatedWorkspace) DisposableEnv(base []string) []string {
 		"XDG_STATE_HOME":  filepath.Join(w.StateDir, "state"),
 		"JT_STATE_ROOT":   filepath.Join(w.StateDir, "jt-state"),
 	}
+	if tmuxDir := ownedTmuxDir(w.StateDir); tmuxDir != "" {
+		if err := os.MkdirAll(tmuxDir, 0o700); err == nil {
+			overrides["TMUX_TMPDIR"] = tmuxDir
+		}
+	}
 	out := make([]string, 0, len(allowedReplayEnvVars)+len(overrides))
 	for _, kv := range base {
 		k, _, ok := strings.Cut(kv, "=")
@@ -343,12 +348,39 @@ func (w *IsolatedWorkspace) DisposableEnv(base []string) []string {
 	return out
 }
 
-// sweepStaleState prunes deleted git worktrees and removes abandoned
-// ci-repro-state-* directories older than staleReproStateAge.
-func sweepStaleState(ctx context.Context, repoRoot, stateParent string, pruneWorktrees bool) {
-	if pruneWorktrees && repoRoot != "" {
-		_ = exec.CommandContext(ctx, "git", "-C", repoRoot, "worktree", "prune").Run()
+// maxOwnedTmuxDirLen leaves headroom for "/tmux-<uid>/jtv-<runID>" under Unix sun_path limits.
+const maxOwnedTmuxDirLen = 70
+
+func ownedTmuxDir(stateDir string) string {
+	if stateDir == "" {
+		return ""
 	}
+	tmuxDir := filepath.Join(stateDir, "tmux")
+	if len(tmuxDir) > maxOwnedTmuxDirLen {
+		return ""
+	}
+	return tmuxDir
+}
+
+func killOwnedTmuxServers(ctx context.Context, stateDir string) {
+	tmuxDir := ownedTmuxDir(stateDir)
+	if tmuxDir == "" {
+		return
+	}
+	matches, err := filepath.Glob(filepath.Join(tmuxDir, "tmux-*", "jtv-*"))
+	if err != nil {
+		return
+	}
+	for _, sock := range matches {
+		_ = exec.CommandContext(ctx, "tmux", "-S", sock, "kill-server").Run()
+	}
+}
+
+// sweepStaleState removes abandoned jt-owned ci-repro-state-* directories
+// (marked with reproStateMarker) older than staleReproStateAge. Any git
+// worktree inside a swept directory is removed via `git worktree remove --force`
+// so unrelated user worktrees are never pruned.
+func sweepStaleState(ctx context.Context, repoRoot, stateParent string, removeWorktrees bool) {
 	if stateParent == "" {
 		return
 	}
@@ -361,16 +393,28 @@ func sweepStaleState(ctx context.Context, repoRoot, stateParent string, pruneWor
 		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "ci-repro-state-") {
 			continue
 		}
+		dir := filepath.Join(stateParent, entry.Name())
+		if _, err := os.Stat(filepath.Join(dir, reproStateMarker)); err != nil {
+			continue
+		}
 		info, err := entry.Info()
 		if err != nil || info.ModTime().After(cutoff) {
 			continue
 		}
-		_ = os.RemoveAll(filepath.Join(stateParent, entry.Name()))
+		killOwnedTmuxServers(ctx, dir)
+		if removeWorktrees && repoRoot != "" {
+			checkoutDir := filepath.Join(dir, "checkout")
+			if _, err := os.Stat(checkoutDir); err == nil {
+				_ = exec.CommandContext(ctx, "git", "-C", repoRoot, "worktree", "remove", "--force", checkoutDir).Run()
+			}
+		}
+		_ = os.RemoveAll(dir)
 	}
 }
 
-// Cleanup removes the owned git worktree and disposable state directory while
-// leaving EvidenceDir (ci-bundle and replay-evidence) intact. It is idempotent.
+// Cleanup removes owned tmux servers, the owned git worktree, and the
+// disposable state directory while leaving EvidenceDir (ci-bundle and
+// replay-evidence) intact. It is idempotent.
 func (w *IsolatedWorkspace) Cleanup(ctx context.Context) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -379,6 +423,7 @@ func (w *IsolatedWorkspace) Cleanup(ctx context.Context) error {
 	}
 	w.cleaned = true
 	var errs []error
+	killOwnedTmuxServers(ctx, w.StateDir)
 	if w.hasWT && w.CheckoutDir != "" {
 		cmd := exec.CommandContext(ctx, "git", "-C", w.RepoRoot, "worktree", "remove", "--force", w.CheckoutDir)
 		if out, err := cmd.CombinedOutput(); err != nil {

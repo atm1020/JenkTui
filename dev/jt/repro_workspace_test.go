@@ -217,34 +217,38 @@ func TestIsolatedWorkspacePreservesUserRepoAndCleansUp(t *testing.T) {
 	}
 }
 
-func TestSweepStaleStateRemovesOldDirsOnly(t *testing.T) {
+func TestSweepStaleStateRemovesOldOwnedDirsOnly(t *testing.T) {
 	parent := t.TempDir()
 	stale := filepath.Join(parent, "ci-repro-state-stale")
+	foreign := filepath.Join(parent, "ci-repro-state-foreign")
 	fresh := filepath.Join(parent, "ci-repro-state-fresh")
 	other := filepath.Join(parent, "unrelated-dir")
-	for _, dir := range []string{stale, fresh, other} {
+	for _, dir := range []string{stale, foreign, fresh, other} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	oldTime := time.Now().Add(-48 * time.Hour)
-	if err := os.Chtimes(stale, oldTime, oldTime); err != nil {
-		t.Fatal(err)
+	for _, owned := range []string{stale, fresh} {
+		if err := os.WriteFile(filepath.Join(owned, reproStateMarker), []byte("jt-repro\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.Chtimes(other, oldTime, oldTime); err != nil {
-		t.Fatal(err)
+	oldTime := time.Now().Add(-48 * time.Hour)
+	for _, old := range []string{stale, foreign, other} {
+		if err := os.Chtimes(old, oldTime, oldTime); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	sweepStaleState(context.Background(), "", parent, false)
 
 	if _, err := os.Stat(stale); !os.IsNotExist(err) {
-		t.Fatalf("expected stale state dir to be removed, err=%v", err)
+		t.Fatalf("expected stale jt-owned state dir to be removed, err=%v", err)
 	}
-	if _, err := os.Stat(fresh); err != nil {
-		t.Fatalf("expected fresh state dir to be kept: %v", err)
-	}
-	if _, err := os.Stat(other); err != nil {
-		t.Fatalf("expected unrelated dir to be kept: %v", err)
+	for _, keep := range []string{foreign, fresh, other} {
+		if _, err := os.Stat(keep); err != nil {
+			t.Fatalf("expected %s to be kept: %v", keep, err)
+		}
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -336,5 +337,127 @@ func TestCmdReproRetryFlowsWithSameDefaultOutputDir(t *testing.T) {
 	}
 	if err := run("--archive", validArchive, "--trust-pr-code", "--allow-mismatch"); err == nil || !strings.Contains(err.Error(), "completed repro run") {
 		t.Fatalf("expected completed run refusal, got %v", err)
+	}
+}
+
+func TestCmdReproCancelCleansUpWorktreeAndState(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", repo}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v failed: %v (%s)", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runGit("init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(repo, "file.txt"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "file.txt")
+	runGit("commit", "-m", "initial")
+	sha := runGit("rev-parse", "HEAD")
+
+	// Add an unrelated missing worktree and verify dry-run / sweep never prune it.
+	unrelatedWT := filepath.Join(t.TempDir(), "user-other-wt")
+	runGit("worktree", "add", "--detach", unrelatedWT, sha)
+	if err := os.RemoveAll(unrelatedWT); err != nil {
+		t.Fatal(err)
+	}
+
+	stateParent := t.TempDir()
+	staleDir := filepath.Join(stateParent, "ci-repro-state-stale")
+	if err := os.MkdirAll(staleDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staleDir, reproStateMarker), []byte("jt-repro\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := time.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(staleDir, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+
+	ref := makeTestRef()
+	ref.Revision = sha
+	archive := writeControlledFailureArchive(t, "replay-build-navigation", sha)
+	outDir := filepath.Join(t.TempDir(), "out")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var seenCheckout, seenState string
+	deps := reproDeps{
+		now:            func() time.Time { return time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC) },
+		repoRoot:       repo,
+		stateParent:    stateParent,
+		createWorktree: true,
+		localIdentity: func(r ReproRef) LocalIdentity {
+			return LocalIdentity{Revision: r.Revision}
+		},
+		replay: func(rctx context.Context, checkoutDir, _, _ string, _ []string) (ReplayResult, error) {
+			seenCheckout = checkoutDir
+			seenState = filepath.Dir(checkoutDir)
+			if _, err := os.Stat(checkoutDir); err != nil {
+				t.Fatalf("expected checkout dir during replay: %v", err)
+			}
+			cancel()
+			<-rctx.Done()
+			return ReplayResult{Verdict: "unmet precondition", Step: "setup"}, rctx.Err()
+		},
+	}
+
+	// --dry-run must NOT run the stale-state sweep.
+	var stdout, stderr bytes.Buffer
+	if err := runRepro(context.Background(), []string{
+		"--repo", ref.Repo, "--run", "42", "--attempt", "1", "--rev", sha,
+		"--archive", archive, "--output", outDir, "--dry-run",
+	}, deps, &stdout, &stderr); err != nil {
+		t.Fatalf("dry-run failed: %v", err)
+	}
+	if _, err := os.Stat(staleDir); err != nil {
+		t.Fatalf("--dry-run must not sweep stale state dir: %v", err)
+	}
+
+	// Real run cancelled mid-replay must sweep stale owned state, clean up its
+	// own worktree and state dir, leave user's unrelated worktree registration
+	// alone, and not mark the output dir complete.
+	stdout.Reset()
+	err := runRepro(ctx, []string{
+		"--repo", ref.Repo, "--run", "42", "--attempt", "1", "--rev", sha,
+		"--archive", archive, "--output", outDir, "--trust-pr-code", "--allow-mismatch",
+	}, deps, &stdout, &stderr)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+	if seenCheckout == "" || seenState == "" {
+		t.Fatal("replay runner was not invoked")
+	}
+	if _, err := os.Stat(seenCheckout); !os.IsNotExist(err) {
+		t.Fatalf("expected checkout dir %s to be removed after cancel, err=%v", seenCheckout, err)
+	}
+	if _, err := os.Stat(seenState); !os.IsNotExist(err) {
+		t.Fatalf("expected state dir %s to be removed after cancel, err=%v", seenState, err)
+	}
+	if _, err := os.Stat(staleDir); !os.IsNotExist(err) {
+		t.Fatalf("expected stale jt-owned state dir %s to be swept on real run, err=%v", staleDir, err)
+	}
+	if _, err := os.Stat(filepath.Join(outDir, reproCompleteMarker)); !os.IsNotExist(err) {
+		t.Fatalf("cancelled run must not write %s", reproCompleteMarker)
+	}
+	wtList := runGit("worktree", "list", "--porcelain")
+	if strings.Contains(wtList, seenCheckout) {
+		t.Fatalf("cancelled checkout %s still registered in git worktree list:\n%s", seenCheckout, wtList)
+	}
+	if !strings.Contains(wtList, unrelatedWT) {
+		t.Fatalf("sweep pruned unrelated user worktree %s:\n%s", unrelatedWT, wtList)
 	}
 }
