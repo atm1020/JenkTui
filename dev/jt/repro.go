@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -202,12 +203,7 @@ func runRepro(ctx context.Context, args []string, deps reproDeps, stdout, _ io.W
 	if err != nil {
 		return err
 	}
-	defer func() {
-		// Cleanup uses a detached context so handled interrupts still release resources.
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		_ = ws.Cleanup(cleanupCtx)
-	}()
+	defer func() { _ = cleanupWorkspace(ws) }()
 
 	extracted, err := ValidateAndExtractArchive(archiveBytes, ws.CIBundleDir, ref)
 	if err != nil {
@@ -262,9 +258,7 @@ func runRepro(ctx context.Context, args []string, deps reproDeps, stdout, _ io.W
 	report.ReplayEvidenceDir = ws.ReplayDir
 	report.StepComparison = compareSteps(extracted.Manifest, replayRes)
 
-	cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if cerr := ws.Cleanup(cleanupCtx); cerr != nil {
+	if cerr := cleanupWorkspace(ws); cerr != nil {
 		report.CleanupError = cerr.Error()
 	}
 	if werr := writeReproReport(outDir, report); werr != nil {
@@ -333,8 +327,31 @@ func printReproSummary(w io.Writer, format, outDir string, report ReproReport) e
 	return nil
 }
 
+func cleanupWorkspace(ws *IsolatedWorkspace) error {
+	// Cleanup uses a detached context so handled interrupts still release resources.
+	cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return ws.Cleanup(cleanupCtx)
+}
+
+func newProcessGroupCmd(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.WaitDelay = 5 * time.Second
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+			return cmd.Process.Kill()
+		}
+		return nil
+	}
+	return cmd
+}
+
 func defaultReplayRunner(ctx context.Context, checkoutDir, ciBundleDir, replayOutDir string, env []string) (ReplayResult, error) {
-	cmd := exec.CommandContext(ctx, "go", "run", "./dev/e2e", "-replay", ciBundleDir)
+	cmd := newProcessGroupCmd(ctx, "go", "run", "./dev/e2e", "-replay", ciBundleDir)
 	cmd.Dir = checkoutDir
 	cmd.Env = env
 	var stdout, stderr bytes.Buffer

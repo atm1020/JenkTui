@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRequireTrustApproval(t *testing.T) {
@@ -213,5 +214,36 @@ func TestIsolatedWorkspacePreservesUserRepoAndCleansUp(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(ws.ReplayDir, "replay.json")); err != nil {
 		t.Fatalf("evidence was not preserved: %v", err)
+	}
+}
+
+func TestSweepStaleStateRemovesOldDirsOnly(t *testing.T) {
+	parent := t.TempDir()
+	stale := filepath.Join(parent, "ci-repro-state-stale")
+	fresh := filepath.Join(parent, "ci-repro-state-fresh")
+	other := filepath.Join(parent, "unrelated-dir")
+	for _, dir := range []string{stale, fresh, other} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldTime := time.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(stale, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(other, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+
+	sweepStaleState(context.Background(), "", parent, false)
+
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("expected stale state dir to be removed, err=%v", err)
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Fatalf("expected fresh state dir to be kept: %v", err)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Fatalf("expected unrelated dir to be kept: %v", err)
 	}
 }

@@ -10,7 +10,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
+
+const staleReproStateAge = 24 * time.Hour
 
 // TrustRequiredError is returned when building or running PR code without explicit approval.
 type TrustRequiredError struct {
@@ -191,6 +194,7 @@ type IsolatedWorkspace struct {
 // When createWorktree is true, it checks out sha into a detached git worktree
 // without altering the user's current branch or working tree.
 func CreateIsolatedWorkspace(ctx context.Context, repoRoot, evidenceDir, stateParent, sha string, createWorktree bool) (*IsolatedWorkspace, error) {
+	sweepStaleState(ctx, repoRoot, stateParent, createWorktree)
 	if err := os.MkdirAll(evidenceDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create evidence directory: %w", err)
 	}
@@ -288,6 +292,32 @@ func (w *IsolatedWorkspace) DisposableEnv(base []string) []string {
 		out = append(out, k+"="+v)
 	}
 	return out
+}
+
+// sweepStaleState prunes deleted git worktrees and removes abandoned
+// ci-repro-state-* directories older than staleReproStateAge.
+func sweepStaleState(ctx context.Context, repoRoot, stateParent string, pruneWorktrees bool) {
+	if pruneWorktrees && repoRoot != "" {
+		_ = exec.CommandContext(ctx, "git", "-C", repoRoot, "worktree", "prune").Run()
+	}
+	if stateParent == "" {
+		return
+	}
+	entries, err := os.ReadDir(stateParent)
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-staleReproStateAge)
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "ci-repro-state-") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || info.ModTime().After(cutoff) {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(stateParent, entry.Name()))
+	}
 }
 
 // Cleanup removes the owned git worktree and disposable state directory while
