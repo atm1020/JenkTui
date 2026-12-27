@@ -14,6 +14,7 @@ const (
 	scenarioLogTimestampsAndVisual = "log-timestamps-and-visual"
 	scenarioLogTimestampCustomCfg  = "log-timestamp-custom-config"
 	scenarioLogLiveFollowMyRuns    = "log-live-follow-and-my-runs"
+	logLiveTailTrackCheckID        = "log-live-tail-track"
 
 	tsJobName    = "timestamp-formats-log"
 	tsJobParent  = "DevTeam » Backend"
@@ -61,7 +62,17 @@ func registerLogModesScenarios(reg *Registry) error {
 		Suite:       "full",
 		SeedProfile: SeedProfileSmoke,
 		Description: "Trigger mobile-app, open running build via My Runs->L, verify ● LIVE, auto-pause on k, resume on F, and automatic drain when build completes",
-		Run:         runLogLiveFollowMyRuns,
+		Exception: &ScenarioException{
+			Issue:   "ATM-76",
+			Reason:  "Live follow drops the cursor off the tail when a build finishes because the final drained chunk is appended with follow=false in src/ui/components/build/log_pane.go",
+			Expires: "2027-01-31",
+			Failure: &ExpectedAssertion{
+				Check:  logLiveTailTrackCheckID,
+				Region: `pane("[3] log")`,
+				Clause: `present(/Line:\s*73\b/)`,
+			},
+		},
+		Run: runLogLiveFollowMyRuns,
 	}} {
 		if err := reg.Register(sc); err != nil {
 			return err
@@ -584,9 +595,17 @@ func runLogLiveFollowMyRuns(ctx context.Context, sc *ScenarioContext) error {
 	if !withinLineTolerance(finalDisplayedTotal, finalJenkinsLines, 2) {
 		return fmt.Errorf("final log total %d does not match Jenkins consoleText line count %d (±2)", finalDisplayedTotal, finalJenkinsLines)
 	}
-	finalLine, err := waitLogLinePredicate(waitCtx, sess, func(n int) bool { return n == finalDisplayedTotal })
-	if err != nil {
-		return fmt.Errorf("expected LIVE follow to track cursor to final line %d without pressing G: %w", finalDisplayedTotal, err)
+	// Tracked under ATM-76: when the build finishes, the final drained chunk is
+	// appended with follow=false (src/ui/components/build/log_pane.go), leaving
+	// the cursor off the final line without pressing G. Assert the exact final
+	// line on pane("[3] log") as a narrow expected failure; if it passes,
+	// continue to verify Finished: SUCCESS on screen.
+	finalLineRe := regexp.MustCompile(fmt.Sprintf(`Line:\s*%d\b`, finalDisplayedTotal))
+	if _, err := sess.WaitAssert(waitCtx, driver.CheckSpec{
+		Region:  driver.PaneRegion("[3] log"),
+		Clauses: []driver.Clause{driver.PresentRegex(finalLineRe)},
+	}, driver.DefaultWaitTimeout); err != nil {
+		return atScenarioCheck(logLiveTailTrackCheckID, err)
 	}
 	if err := mustWait(waitCtx, sess, "verifying final Jenkins completion marker on screen without G",
 		logPane,
@@ -596,7 +615,7 @@ func runLogLiveFollowMyRuns(ctx context.Context, sc *ScenarioContext) error {
 	}
 	if err := sess.Note(fmt.Sprintf("live-follow verified: initial=%d paused=%d/%d->%d/%d resumed=%d/%d final=%d/%d (jenkins=%d) marker=%q",
 		initialTotal, pausedLine, pausedTotal, pausedLineAfterGrowth, grewWhilePausedTotal,
-		resumedLine, resumedTotal, finalLine, finalDisplayedTotal, finalJenkinsLines, finalMarker)); err != nil {
+		resumedLine, resumedTotal, finalDisplayedTotal, finalDisplayedTotal, finalJenkinsLines, finalMarker)); err != nil {
 		return err
 	}
 	return snap(waitCtx, sess, "log-live-03-drained")

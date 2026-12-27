@@ -255,8 +255,13 @@ Steps:
   output grows), resume on `F` (`● LIVE`, proving the cursor returns to the live
   tail), badge clearing, and positive final Jenkins content (`Finished: SUCCESS`
   at the tail without pressing `G`, and total vs `consoleText`) when the build
-  finishes (`log-viewer/live-follow`). Snaps:
-  `log-live-01-following`, `log-live-02-paused`, `log-live-03-drained`.
+  finishes (`log-viewer/live-follow`). The final tail-tracking assertion
+  (`Line: 73` without pressing `G`) is declared as an expected failure tracked
+  under `ATM-76` (the final drained chunk is appended with `follow=false` in
+  `src/ui/components/build/log_pane.go`, leaving the cursor off the tail when
+  the build finishes). Snaps:
+  `log-live-01-following`, `log-live-02-paused` (and `log-live-03-drained`
+  when `ATM-76` is fixed).
 
 Remaining recipe-only gaps: `log-viewer/visual-yank` (pressing `y` writes the
 host clipboard, so automated runs intentionally stop at visual selection exit),
