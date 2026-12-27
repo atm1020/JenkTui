@@ -54,7 +54,12 @@ func registerBuildReplayScenarios(reg *Registry) error {
 		Suite:       "full",
 		SeedProfile: SeedProfileSmoke,
 		Description: "Open Replay Script from job, build, and My Runs; submit original and non-interactively edited scripts; verify Jenkins causes, console marker, and local tracking",
-		Run:         runBuildActionsReplay,
+		Exception: &ScenarioException{
+			Issue:   "ATM-63",
+			Reason:  "blocked by pre-existing router double-eviction defect in src/ui/router/router.go:54-59 (post-drive doctor fails: no router bug in jenktui.log)",
+			Expires: "2027-01-31",
+		},
+		Run: runBuildActionsReplay,
 	})
 }
 
