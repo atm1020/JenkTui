@@ -104,13 +104,14 @@ func runFavoritesFolderAndJob(ctx context.Context, sc *ScenarioContext) error {
 		return err
 	}
 
-	// Scoped exception (Router.pushToStack duplicate-eviction defect):
+	// Scoped exception (ATM-69: Router.pushToStack duplicate-eviction defect):
 	// Restart with the same isolated state before revisiting Backend/mobile-app
 	// from Favorites. Without a fresh router stack, navigating home -> Backend ->
 	// mobile-app -> Backend -> My Runs -> mobile-app triggers a pre-existing
 	// "router bug: evicting view that is still in backStack" log in
 	// Router.pushToStack (src/ui/router/router.go), which fails doctor-after.
-	// ScenarioException.Failure cannot waive doctor-after diagnostics.
+	// ScenarioException.Failure cannot waive doctor-after diagnostics, and a skip
+	// exception would drop all 9 steps. Tracked under ATM-69.
 	if err := restartForRouterDoubleEvictionException(ctx, sc); err != nil {
 		return err
 	}
