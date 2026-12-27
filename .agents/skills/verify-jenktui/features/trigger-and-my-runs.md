@@ -110,7 +110,15 @@ In `task test:e2e -- -coverage`, the scenario registers
 `trigger-from-job`, `my-runs-key`, and `my-runs-trigger-feedback` under
 `trigger-and-my-runs`. Submitting a second build from My Runs
 (`trigger-from-my-runs`) and submitting from the build page (`trigger-from-build`)
-remain separate recipe checks.
+remain separate recipe checks. Additional full-suite scenarios:
+`my-runs-controls` (palette and Favorites `r` entries, job-scoped `m`, server
+isolation, `/` and `t` filters, `R` reset, `s`/`S` sort, `Enter` build, `ctrl+j`
+job, immediate `d` delete and reload persistence),
+`my-runs-actors-second-process` (`core.ActorAgent` second-process trigger via
+`dev/agenttrigger`, live reload without user refresh, and `56x24` narrow-width
+truncation keeping `agent` visible), `store-upgrade-v1` (synthetic v1→v3 upgrade
+retaining rows and favorites), and `store-refuse-beta-v2` (synthetic beta v2
+refusal leaving `runs.db` unchanged).
 
 ## Driving it with jt
 
