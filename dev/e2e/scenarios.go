@@ -91,6 +91,15 @@ func registerDefaultScenarios(reg *Registry) error {
 	if err := registerHelpPaletteScenarios(reg); err != nil {
 		return err
 	}
+	if err := registerLogScopeScenarios(reg); err != nil {
+		return err
+	}
+	if err := registerLogNavScenarios(reg); err != nil {
+		return err
+	}
+	if err := registerLogModesScenarios(reg); err != nil {
+		return err
+	}
 	return nil
 }
 

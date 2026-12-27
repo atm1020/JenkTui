@@ -12,7 +12,8 @@ with `J=dist/bin/jt` (build it once per session with
   and has the seed data loaded. Use `task jenkins:lts` and then `task seed`.
   For minimal disposable smoke runs isolated from developer state, use
   `task jenkins:smoke:up` (provisions only `DevTeam/Frontend/mobile-app` and
-  `QA/smoke-tests` on `127.0.0.1:18080`) and `task jenkins:smoke:down`. Once
+  `QA/smoke-tests`, `DevTeam/Backend/log-heavy-job`, and
+  `DevTeam/Backend/timestamp-formats-log` on `127.0.0.1:18080`) and `task jenkins:smoke:down`. Once
   `QA/smoke-tests` has a build, `up` and `verify` fail on purpose until you
   reset disposable storage with `down` then `up` (or `up -fresh`).
 - `$J up <RUN>` printed `ready`, and `$J doctor <RUN>` exits 0.
