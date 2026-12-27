@@ -12,6 +12,7 @@
 - `trigger-missing` fails with exit `1` and `error.code: "job_lookup_failed"` for a nonexistent job.
 - `trigger-usage` fails with exit `2` and `status: "usage_error"` when `<job>` or required flag values are missing or malformed.
 - `trigger-store` persists `trigger_intents` with `server_id='local'`, `actor='agent'`, `state='accepted'`, and matching `queue_id`, while leaving `completion_outbox` empty (`0` rows).
+- `trigger-no-db` runs without creating or modifying `runs.db` or the data directory via `--no-db` flag (highest priority), `JENKTUI_NO_DB` env var, or `config.json` `"no_db": true`, omitting `intent_id` from stdout JSON while still queuing the Jenkins build.
 - `trigger-fault-codes` defines exit codes `3` (`refused`), `4` (`unknown` timeout, intent left `prepared`), and `5` (`queued_save_failed`, `queue_id` included) in [`docs/cli.md`](../../../../docs/cli.md).
 
 ## How to get to it (user POV)
@@ -19,7 +20,8 @@
 - Run `jenktui-cli trigger <job>` with a folder path (e.g. `QA/smoke-tests`) or job URL.
 - Run `jenktui-cli trigger --param KEY=VALUE -p KEY=VALUE <job>` (flags precede `<job>`).
 - Run `jenktui-cli trigger --wait [--timeout <duration>] <job>`.
-- Run `jenktui-cli trigger --server <id> --timeout <duration> --json <job>`.
+- Run `jenktui-cli trigger --server <id> --timeout <duration> --no-db --json <job>`.
+- Set `JENKTUI_NO_DB=true` (or `1`) or add `"no_db": true` in `config.json`.
 
 ## Driving it with jt
 
@@ -48,7 +50,8 @@ Preconditions:
     "$EVID/db-completion-outbox.txt"
   ```
 - **Verify Jenkins builds.** Poll `$J jenkins "$RUN" '/job/QA/job/smoke-tests/api/json?tree=builds[number,queueId,result,building]' >"$EVID/jenkins-plain.json"` until `.builds | any(.queueId == Q_PLAIN and .number >= BASE_PLAIN)`. Poll `$J jenkins "$RUN" '/job/QA/job/integration-suite/api/json?tree=builds[number,queueId,result,building,actions[parameters[name,value]]]' >"$EVID/jenkins-params.json"` until the matching build appears and verify `BROWSER == "firefox"` and `HEADLESS == "true"`.
-- **Clean up and verify retention.** Run `$J down "$RUN"` and `docker rm -f "$CONTAINER"`. Confirm `$EVID` still contains `commit.txt`, `transcript.log`, `runs.db`, `trigger-plain.json`, `trigger-params.json`, `db-trigger-intents.txt`, `db-completion-outbox.txt`, `jenkins-plain.json`, `jenkins-params.json`, and no `server.json`.
+- **No-database mode.** `./dev/verify-cli.sh` exercises `--no-db` (no config), `JENKTUI_NO_DB=1` (overriding `"no_db": false`), and `"no_db": true` in a fresh isolated `HOME`, asserting `exit 0`, `ok: true`, `queue_id > 0`, absent `intent_id`, no `runs.db*` or data directory created, and matching builds on Jenkins (`trigger-nodb-{flag,env,config}.json`, `jenkins-nodb.json`, `nodb-check.txt`).
+- **Clean up and verify retention.** Run `$J down "$RUN"` and `docker rm -f "$CONTAINER"`. Confirm `$EVID` still contains `commit.txt`, `transcript.log`, `runs.db`, `trigger-plain.json`, `trigger-params.json`, `trigger-nodb-flag.json`, `trigger-nodb-env.json`, `trigger-nodb-config.json`, `db-trigger-intents.txt`, `db-completion-outbox.txt`, `jenkins-plain.json`, `jenkins-params.json`, `jenkins-nodb.json`, `nodb-check.txt`, and no `server.json`.
 
 ## Gotchas
 

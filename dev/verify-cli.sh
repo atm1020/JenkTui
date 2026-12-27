@@ -437,6 +437,85 @@ echo "verify-cli: ok   [jenkins:params] verified BROWSER=firefox and HEADLESS=tr
 plain_build="$(jq -r ".builds[] | select(.queueId == ${plain_queue}) | .number" "${EVID_DIR}/jenkins-plain.json")"
 params_build="$(jq -r ".builds[] | select(.queueId == ${params_queue}) | .number" "${EVID_DIR}/jenkins-params.json")"
 
+# Verify no-database mode in a separate isolated HOME with no preexisting data dir.
+echo "verify-cli: verifying no-database mode (flag, env, config) creates no runs.db"
+CLI_BIN="${STATE_DIR}/jenktui-cli"
+NODB_HOME="${STATE_DIR}/nodb-home"
+NODB_CFG="${NODB_HOME}/.config/JenkTui"
+mkdir -p -m 0700 "$NODB_HOME" "$NODB_CFG"
+cp "${STATE_DIR}/home/.config/JenkTui/server.json" "${NODB_CFG}/server.json"
+chmod 0600 "${NODB_CFG}/server.json"
+
+assert_no_db() {
+  local label="$1"
+  local found
+  found="$(find "$NODB_HOME" -name 'runs.db*' -print)"
+  if [ -n "$found" ]; then
+    echo "verify-cli: FAIL [$label] database file created in no-db mode: $found" >&2
+    exit 1
+  fi
+  if [ -e "${NODB_HOME}/.local/share/JenkTui" ]; then
+    echo "verify-cli: FAIL [$label] data directory created in no-db mode" >&2
+    exit 1
+  fi
+}
+
+run_nodb_capture() {
+  local label="$1"
+  local env_val="$2"
+  shift 2
+  local stdout_file="${EVID_DIR}/${label}.json"
+  local stderr_file="${EVID_DIR}/${label}.stderr"
+  local exit_file="${EVID_DIR}/${label}.exit"
+  local actual_exit=0
+  if [ -n "$env_val" ]; then
+    env -i HOME="$NODB_HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" JENKTUI_NO_DB="$env_val" \
+      "$CLI_BIN" "$@" >"$stdout_file" 2>"$stderr_file" || actual_exit=$?
+  else
+    env -i HOME="$NODB_HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" \
+      "$CLI_BIN" "$@" >"$stdout_file" 2>"$stderr_file" || actual_exit=$?
+  fi
+  echo "$actual_exit" >"$exit_file"
+  if [ "$actual_exit" -ne 0 ]; then
+    echo "verify-cli: FAIL [$label] expected exit 0, got $actual_exit" >&2
+    cat "$stdout_file" >&2
+    cat "$stderr_file" >&2
+    exit 1
+  fi
+  assert_jq "$label" "$stdout_file" \
+    '.ok == true and .status == "triggered" and .server_id == "local" and .actor == "agent" and (.queue_id > 0) and (has("intent_id") | not)'
+  assert_no_db "$label"
+  echo "verify-cli: ok   [$label] exit=0 no intent_id no runs.db"
+}
+
+nodb_baseline="$("$JT_BIN" jenkins "$RUN_ID" '/job/QA/job/smoke-tests/api/json?tree=nextBuildNumber' | jq -r '.nextBuildNumber')"
+run_nodb_capture "trigger-nodb-flag" "" trigger --no-db QA/smoke-tests
+
+printf '{"no_db":false}\n' >"${NODB_CFG}/config.json"
+chmod 0600 "${NODB_CFG}/config.json"
+run_nodb_capture "trigger-nodb-env" "1" trigger QA/smoke-tests
+
+printf '{"no_db":true}\n' >"${NODB_CFG}/config.json"
+chmod 0600 "${NODB_CFG}/config.json"
+run_nodb_capture "trigger-nodb-config" "" trigger QA/smoke-tests
+
+nodb_flag_queue="$(jq -r '.queue_id' "${EVID_DIR}/trigger-nodb-flag.json")"
+nodb_env_queue="$(jq -r '.queue_id' "${EVID_DIR}/trigger-nodb-env.json")"
+nodb_cfg_queue="$(jq -r '.queue_id' "${EVID_DIR}/trigger-nodb-config.json")"
+
+wait_for_jenkins_build "nodb-flag" "/job/QA/job/smoke-tests" "$nodb_flag_queue" "$nodb_baseline" "${EVID_DIR}/jenkins-nodb.json"
+wait_for_jenkins_build "nodb-env" "/job/QA/job/smoke-tests" "$nodb_env_queue" "$nodb_baseline" "${EVID_DIR}/jenkins-nodb.json"
+wait_for_jenkins_build "nodb-config" "/job/QA/job/smoke-tests" "$nodb_cfg_queue" "$nodb_baseline" "${EVID_DIR}/jenkins-nodb.json"
+
+{
+  echo "nodb_flag_queue_id=${nodb_flag_queue}"
+  echo "nodb_env_queue_id=${nodb_env_queue}"
+  echo "nodb_config_queue_id=${nodb_cfg_queue}"
+  echo "runs_db_created=false"
+  echo "data_dir_created=false"
+} >"${EVID_DIR}/nodb-check.txt"
+rm -rf "$NODB_HOME"
+
 {
   echo "run_id=${RUN_ID}"
   echo "commit=$(head -n 1 "${EVID_DIR}/commit.txt")"
@@ -447,6 +526,7 @@ params_build="$(jq -r ".builds[] | select(.queueId == ${params_queue}) | .number
   echo "abort_job=QA/abort-sleep baseline=${abort_baseline} queue_id=${abort_queue} build=${abort_build} intent_id=${abort_intent} stopped_result=ABORTED finished_exit=6 unknown_exit=7"
   echo "wait_pass_job=QA/smoke-tests baseline=${wait_pass_baseline} queue_id=${wait_pass_queue} build=${wait_pass_build} result=SUCCESS intent_id=${wait_pass_intent}"
   echo "wait_fail_job=DevTeam/Backend/flaky-tests baseline=${wait_fail_baseline} queue_id=${wait_fail_queue} build=${wait_fail_build} result=FAILURE intent_id=${wait_fail_intent}"
+  echo "nodb_queues=flag:${nodb_flag_queue},env:${nodb_env_queue},config:${nodb_cfg_queue}"
   echo "completion_outbox_rows=0"
   echo "status=PASS"
 } >"${EVID_DIR}/summary.txt"
@@ -454,7 +534,7 @@ params_build="$(jq -r ".builds[] | select(.queueId == ${params_queue}) | .number
 cleanup
 
 # Confirm retained evidence survives cleanup and never contains credentials.
-for req in commit.txt build.txt transcript.log runs.db version.json usage-error.json missing-job.json trigger-plain.json trigger-params.json trigger-wait-pass.json trigger-wait-fail.json abort-usage-error.json trigger-abort-target.json abort-running.json abort-finished.json abort-unknown.json db-trigger-intents.txt db-completion-outbox.txt jenkins-plain.json jenkins-params.json jenkins-wait-pass.json jenkins-wait-fail.json jenkins-abort-running.json jenkins-abort-stopped.json summary.txt; do
+for req in commit.txt build.txt transcript.log runs.db version.json usage-error.json missing-job.json trigger-plain.json trigger-params.json trigger-wait-pass.json trigger-wait-fail.json abort-usage-error.json trigger-abort-target.json abort-running.json abort-finished.json abort-unknown.json db-trigger-intents.txt db-completion-outbox.txt jenkins-plain.json jenkins-params.json jenkins-wait-pass.json jenkins-wait-fail.json jenkins-abort-running.json jenkins-abort-stopped.json trigger-nodb-flag.json trigger-nodb-env.json trigger-nodb-config.json jenkins-nodb.json nodb-check.txt summary.txt; do
   if [ ! -s "${EVID_DIR}/${req}" ]; then
     echo "verify-cli: FAIL missing or empty retained evidence file: ${EVID_DIR}/${req}" >&2
     exit 1
