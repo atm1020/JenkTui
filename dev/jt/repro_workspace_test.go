@@ -49,11 +49,45 @@ func TestCheckIdentity(t *testing.T) {
 		ColorTerm:     "truecolor",
 	}
 	rep := CheckIdentity(m, ref, exactLocal)
-	if !rep.Exact || len(rep.Mismatches) != 0 {
-		t.Fatalf("expected exact identity, got %+v", rep)
+	if rep.Exact {
+		t.Fatalf("expected Exact=false when v1 plugin digests are unverified, got %+v", rep)
+	}
+	if len(rep.Mismatches) != 1 || rep.Mismatches[0].Field != "plugins" || rep.Mismatches[0].Severity != "unverified" {
+		t.Fatalf("expected single unverified plugins entry, got %+v", rep.Mismatches)
 	}
 	if len(rep.Notes) == 0 {
 		t.Fatal("expected note about unrecorded plugin digests")
+	}
+
+	// Empty local identity must not claim exact reproduction.
+	emptyRep := CheckIdentity(m, ref, LocalIdentity{})
+	if emptyRep.Exact {
+		t.Fatalf("expected Exact=false for unverified local identity, got %+v", emptyRep)
+	}
+	emptyFields := make(map[string]string)
+	for _, mm := range emptyRep.Mismatches {
+		emptyFields[mm.Field] = mm.Severity
+	}
+	for _, want := range []string{"revision", "image", "jenkins_version", "plugins", "fixture", "terminal.cols", "terminal.rows", "terminal.term", "terminal.colorterm"} {
+		if emptyFields[want] != "unverified" {
+			t.Fatalf("expected %q severity=unverified, got %q (%+v)", want, emptyFields[want], emptyRep.Mismatches)
+		}
+	}
+
+	// Missing manifest fields must be marked unrecorded and non-exact.
+	var unrecM ReproManifest
+	unrecRep := CheckIdentity(unrecM, ref, LocalIdentity{})
+	if unrecRep.Exact {
+		t.Fatalf("expected Exact=false for unrecorded manifest fields, got %+v", unrecRep)
+	}
+	unrecFields := make(map[string]string)
+	for _, mm := range unrecRep.Mismatches {
+		unrecFields[mm.Field] = mm.Severity
+	}
+	for _, want := range []string{"revision", "image", "jenkins_version", "fixture"} {
+		if unrecFields[want] != "unrecorded" {
+			t.Fatalf("expected %q severity=unrecorded, got %q (%+v)", want, unrecFields[want], unrecRep.Mismatches)
+		}
 	}
 
 	diffLocal := exactLocal
@@ -68,7 +102,7 @@ func TestCheckIdentity(t *testing.T) {
 	for _, mm := range rep.Mismatches {
 		fields[mm.Field] = true
 	}
-	for _, want := range []string{"image", "fixture", "terminal.cols"} {
+	for _, want := range []string{"image", "fixture", "terminal.cols", "plugins"} {
 		if !fields[want] {
 			t.Fatalf("missing mismatch field %q in %+v", want, rep.Mismatches)
 		}

@@ -51,7 +51,7 @@ type IdentityMismatch struct {
 	Field    string `json:"field"`
 	Recorded string `json:"recorded"`
 	Local    string `json:"local"`
-	Severity string `json:"severity"` // "mismatch" or "unrecorded"
+	Severity string `json:"severity"` // "mismatch", "unrecorded", or "unverified"
 	Reason   string `json:"reason"`
 }
 
@@ -63,13 +63,12 @@ type IdentityReport struct {
 }
 
 // CheckIdentity compares recorded revision, image, Jenkins/plugins, fixture digest,
-// and terminal identity against local values.
+// and terminal identity against local values. Any mismatch, unrecorded manifest
+// field, or unverified local value sets Exact to false.
 func CheckIdentity(m ReproManifest, ref ReproRef, local LocalIdentity) IdentityReport {
 	report := IdentityReport{Exact: true}
 	add := func(field, recorded, loc, severity, reason string) {
-		if severity == "mismatch" {
-			report.Exact = false
-		}
+		report.Exact = false
 		report.Mismatches = append(report.Mismatches, IdentityMismatch{
 			Field:    field,
 			Recorded: recorded,
@@ -83,7 +82,9 @@ func CheckIdentity(m ReproManifest, ref ReproRef, local LocalIdentity) IdentityR
 	recRev := m.Revision.GitCommit
 	if recRev == "" {
 		add("revision", "", local.Revision, "unrecorded", "manifest does not record git_commit")
-	} else if local.Revision != "" && recRev != local.Revision {
+	} else if local.Revision == "" {
+		add("revision", recRev, "", "unverified", "local checkout commit not verified")
+	} else if recRev != local.Revision {
 		add("revision", recRev, local.Revision, "mismatch", "local checkout commit differs from recorded CI commit")
 	} else if ref.Revision != "" && recRev != ref.Revision {
 		add("revision", recRev, ref.Revision, "mismatch", "manifest commit differs from requested revision")
@@ -92,41 +93,62 @@ func CheckIdentity(m ReproManifest, ref ReproRef, local LocalIdentity) IdentityR
 	// Image
 	if m.Environment.Image == "" {
 		add("image", "", local.Image, "unrecorded", "manifest does not record Jenkins Docker image")
-	} else if local.Image != "" && m.Environment.Image != local.Image {
+	} else if local.Image == "" {
+		add("image", m.Environment.Image, "", "unverified", "local Jenkins Docker image not verified")
+	} else if m.Environment.Image != local.Image {
 		add("image", m.Environment.Image, local.Image, "mismatch", "local Jenkins image differs from recorded CI image")
 	}
 
 	// Jenkins version / plugins
 	if m.Environment.JenkinsVersion == "" {
 		add("jenkins_version", "", local.JenkinsVer, "unrecorded", "manifest does not record Jenkins version")
-	} else if local.JenkinsVer != "" && m.Environment.JenkinsVersion != local.JenkinsVer {
+	} else if local.JenkinsVer == "" {
+		add("jenkins_version", m.Environment.JenkinsVersion, "", "unverified", "local Jenkins version not verified")
+	} else if m.Environment.JenkinsVersion != local.JenkinsVer {
 		add("jenkins_version", m.Environment.JenkinsVersion, local.JenkinsVer, "mismatch", "local Jenkins version differs from recorded CI version")
 	}
-	// v1 failure bundle manifests do not carry a full plugin lockfile; note honestly.
-	if local.Plugins == "" {
-		report.Notes = append(report.Notes, "v1 failure bundle manifests do not record installed plugin digests; exact plugin parity cannot be verified offline")
-	}
+	// v1 failure bundle manifests do not carry a full plugin lockfile; exact plugin parity cannot be verified.
+	add("plugins", "", local.Plugins, "unverified", "v1 failure bundle manifests do not record installed plugin digests; exact plugin parity cannot be verified")
+	report.Notes = append(report.Notes, "v1 failure bundle manifests do not record installed plugin digests; exact plugin parity cannot be verified offline")
 
 	// Fixture digest
 	recFix := extractFixtureDigest(m.Environment.FixtureVersion)
 	if recFix == "" {
 		add("fixture", m.Environment.FixtureVersion, local.FixtureDigest, "unrecorded", "manifest does not record fixture sha256 digest")
-	} else if local.FixtureDigest != "" && recFix != local.FixtureDigest {
+	} else if local.FixtureDigest == "" {
+		add("fixture", recFix, "", "unverified", "local fixture digest not verified")
+	} else if recFix != local.FixtureDigest {
 		add("fixture", recFix, local.FixtureDigest, "mismatch", "local fixture digest differs from recorded CI fixture digest")
 	}
 
 	// Terminal geometry and capabilities
-	if m.Terminal.Cols > 0 && local.Cols > 0 && m.Terminal.Cols != local.Cols {
-		add("terminal.cols", strconv.Itoa(m.Terminal.Cols), strconv.Itoa(local.Cols), "mismatch", "terminal column count differs")
+	if m.Terminal.Cols > 0 {
+		if local.Cols <= 0 {
+			add("terminal.cols", strconv.Itoa(m.Terminal.Cols), "", "unverified", "local terminal column count not verified")
+		} else if m.Terminal.Cols != local.Cols {
+			add("terminal.cols", strconv.Itoa(m.Terminal.Cols), strconv.Itoa(local.Cols), "mismatch", "terminal column count differs")
+		}
 	}
-	if m.Terminal.Rows > 0 && local.Rows > 0 && m.Terminal.Rows != local.Rows {
-		add("terminal.rows", strconv.Itoa(m.Terminal.Rows), strconv.Itoa(local.Rows), "mismatch", "terminal row count differs")
+	if m.Terminal.Rows > 0 {
+		if local.Rows <= 0 {
+			add("terminal.rows", strconv.Itoa(m.Terminal.Rows), "", "unverified", "local terminal row count not verified")
+		} else if m.Terminal.Rows != local.Rows {
+			add("terminal.rows", strconv.Itoa(m.Terminal.Rows), strconv.Itoa(local.Rows), "mismatch", "terminal row count differs")
+		}
 	}
-	if m.Terminal.Term != "" && local.Term != "" && m.Terminal.Term != local.Term {
-		add("terminal.term", m.Terminal.Term, local.Term, "mismatch", "TERM value differs")
+	if m.Terminal.Term != "" {
+		if local.Term == "" {
+			add("terminal.term", m.Terminal.Term, "", "unverified", "local TERM value not verified")
+		} else if m.Terminal.Term != local.Term {
+			add("terminal.term", m.Terminal.Term, local.Term, "mismatch", "TERM value differs")
+		}
 	}
-	if m.Terminal.ColorTerm != "" && local.ColorTerm != "" && m.Terminal.ColorTerm != local.ColorTerm {
-		add("terminal.colorterm", m.Terminal.ColorTerm, local.ColorTerm, "mismatch", "COLORTERM value differs")
+	if m.Terminal.ColorTerm != "" {
+		if local.ColorTerm == "" {
+			add("terminal.colorterm", m.Terminal.ColorTerm, "", "unverified", "local COLORTERM value not verified")
+		} else if m.Terminal.ColorTerm != local.ColorTerm {
+			add("terminal.colorterm", m.Terminal.ColorTerm, local.ColorTerm, "mismatch", "COLORTERM value differs")
+		}
 	}
 	if local.Cols > 0 && m.Terminal.SecondServer != local.SecondServer {
 		add("terminal.second_server", strconv.FormatBool(m.Terminal.SecondServer), strconv.FormatBool(local.SecondServer), "mismatch", "second_server setting differs")

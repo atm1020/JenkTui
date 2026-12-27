@@ -81,13 +81,10 @@ func defaultReproDeps() reproDeps {
 	return reproDeps{
 		source: GHArtifactSource{},
 		now:    time.Now,
-		localIdentity: func(ref ReproRef) LocalIdentity {
+		localIdentity: func(ReproRef) LocalIdentity {
 			return LocalIdentity{
-				Revision:  ref.Revision,
-				Cols:      160,
-				Rows:      45,
-				Term:      "xterm-256color",
-				ColorTerm: "truecolor",
+				Term:      os.Getenv("TERM"),
+				ColorTerm: os.Getenv("COLORTERM"),
 			}
 		},
 		replay:         defaultReplayRunner,
@@ -216,9 +213,14 @@ func runRepro(ctx context.Context, args []string, deps reproDeps, stdout, _ io.W
 		return err
 	}
 
-	localID := LocalIdentity{Revision: ref.Revision}
+	localID := LocalIdentity{}
 	if deps.localIdentity != nil {
 		localID = deps.localIdentity(ref)
+	}
+	if localID.Revision == "" && ws.CheckoutDir != "" {
+		if out, revErr := exec.CommandContext(ctx, "git", "-C", ws.CheckoutDir, "rev-parse", "HEAD").Output(); revErr == nil {
+			localID.Revision = strings.TrimSpace(string(out))
+		}
 	}
 	idReport := CheckIdentity(extracted.Manifest, ref, localID)
 
@@ -310,7 +312,7 @@ func printReproSummary(w io.Writer, format, outDir string, report ReproReport) e
 	}
 	fmt.Fprintf(w, "CI repro: %s run=%d attempt=%d rev=%s scenario=%s\n",
 		report.Ref.Repo, report.Ref.RunID, report.Ref.Attempt, report.Ref.Revision[:8], report.Scenario)
-	fmt.Fprintf(w, "Identity exact: %t (%d mismatch/unrecorded)\n", report.Identity.Exact, len(report.Identity.Mismatches))
+	fmt.Fprintf(w, "Identity exact: %t (%d mismatch/unrecorded/unverified)\n", report.Identity.Exact, len(report.Identity.Mismatches))
 	for _, mm := range report.Identity.Mismatches {
 		fmt.Fprintf(w, "  - [%s] %s: recorded=%q local=%q (%s)\n", mm.Severity, mm.Field, mm.Recorded, mm.Local, mm.Reason)
 	}

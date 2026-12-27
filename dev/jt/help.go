@@ -229,10 +229,14 @@ Jenkins configuration. Use --archive PATH to inspect or replay a local zip
 archive without network access.
 
 Building or running PR code requires explicit --trust-pr-code approval.
-Use --dry-run first to validate the archive and check recorded revision, image,
+Use --dry-run first to validate the archive and inspect recorded revision, image,
 Jenkins version, fixture digest, and terminal identity without executing code.
-Both evidence sets (ci-bundle/ and replay-evidence/) and repro-report.json are
-preserved under --output (default dist/ci-repro/<run>-<attempt>-<sha8>).
+Unrecorded manifest fields, unverified local values (including image, Jenkins
+version, fixture digest when not checked locally, and v1 plugin digests), or
+mismatches mark identity as non-exact (exact: false) and require --allow-mismatch
+before replay runs. Both evidence sets (ci-bundle/ and replay-evidence/) and
+repro-report.json are preserved under --output (default
+dist/ci-repro/<run>-<attempt>-<sha8>).
 
 Examples:
   jt repro --repo owner/repo --run 12345 --attempt 1 --rev <40-hex-sha> --archive ./failure.zip --dry-run

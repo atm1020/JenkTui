@@ -73,8 +73,8 @@ func TestCmdReproDryRunAndTrustGate(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
 		t.Fatalf("invalid json output: %v (%s)", err, stdout.String())
 	}
-	if !report.DryRun || !report.Identity.Exact {
-		t.Fatalf("unexpected dry-run report: %+v", report)
+	if !report.DryRun || report.Identity.Exact {
+		t.Fatalf("expected dry-run with Exact=false (unverified v1 plugins), got %+v", report)
 	}
 	if _, err := os.Stat(filepath.Join(outDir, "ci-bundle", "manifest.json")); err != nil {
 		t.Fatalf("ci-bundle not preserved: %v", err)
@@ -127,7 +127,7 @@ func TestCmdReproControlledFailureReplayComparison(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	err := runRepro(context.Background(), []string{
 		"--repo", ref.Repo, "--run", "42", "--attempt", "1", "--rev", ref.Revision,
-		"--archive", archive, "--output", outDir, "--trust-pr-code",
+		"--archive", archive, "--output", outDir, "--trust-pr-code", "--allow-mismatch",
 	}, deps, &stdout, &stderr)
 	if err != nil {
 		t.Fatalf("repro failed: %v", err)
