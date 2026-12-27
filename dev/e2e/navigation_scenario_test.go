@@ -472,3 +472,131 @@ func TestSearchJobBuildLogNegativeChecks(t *testing.T) {
 		}
 	})
 }
+
+func TestSelectedStageMatching(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name      string
+		stage     string
+		tree      bool
+		row       string
+		wantMatch bool
+	}{
+		{
+			name:      "ci failure bundle row with bar at column 0",
+			stage:     "Install",
+			row:       "▸ \uebb3 Install                         ▄▄▄▄▄▄▄▄▄▄▄▄   │               │              │             │         2s",
+			wantMatch: true,
+		},
+		{
+			name:      "row with 0s grid line before bar",
+			stage:     "Install",
+			row:       "▸ \uebb3 Install                         │ ▄▄▄▄▄▄▄▄▄▄▄▄   │               │              │             │         2s",
+			wantMatch: true,
+		},
+		{
+			name:      "group wrapper bar at column 0",
+			stage:     "Parallel Tests",
+			row:       "▸ \uebb3 Parallel Tests                  ───────────────│               │              │             │         6s",
+			wantMatch: true,
+		},
+		{
+			name:      "running group wrapper bar at column 0",
+			stage:     "Parallel Tests",
+			row:       "▸ \uebb3 Parallel Tests                  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌│               │              │             │         6s",
+			wantMatch: true,
+		},
+		{
+			name:      "aborted or queued bar at column 0",
+			stage:     "Deploy",
+			row:       "▸ \uebb3 Deploy                          ┄┄┄┄┄┄┄┄┄      │               │              │             │         1s",
+			wantMatch: true,
+		},
+		{
+			name:      "running pulse bar at column 0",
+			stage:     "Build",
+			row:       "▸ \uebb3 Build                           ▂▃▄▅▄▃▂        │               │              │             │         3s",
+			wantMatch: true,
+		},
+		{
+			name:      "row ending with stage name",
+			stage:     "Checkout",
+			row:       "▸ ● Checkout",
+			wantMatch: true,
+		},
+		{
+			name:      "row without icon",
+			stage:     "Install",
+			row:       "▸ Install   │",
+			wantMatch: true,
+		},
+		{
+			name:      "row followed directly by duration",
+			stage:     "Install",
+			row:       "▸ ● Install   2s",
+			wantMatch: true,
+		},
+		{
+			name:      "timeline tree child row",
+			stage:     "Unit",
+			tree:      true,
+			row:       "▸ ├─ \uebb3 Unit                         │          ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄            │             │         4s",
+			wantMatch: true,
+		},
+		{
+			name:      "timeline tree last child with bar at column 0",
+			stage:     "Integration",
+			tree:      true,
+			row:       "▸ └─ \uebb3 Integration                  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄│               │              │             │         5s",
+			wantMatch: true,
+		},
+		{
+			name:      "tree child rejected without allowTreePrefix",
+			stage:     "Unit",
+			tree:      false,
+			row:       "▸ ├─ \uebb3 Unit                         │          ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄            │             │         4s",
+			wantMatch: false,
+		},
+		{
+			name:      "different selected stage",
+			stage:     "Install",
+			row:       "▸ \uebb3 Parallel Tests                  │          ───────────────────────────────────│             │         6s",
+			wantMatch: false,
+		},
+		{
+			name:      "unselected row",
+			stage:     "Install",
+			row:       "  \uebb3 Install                         ▄▄▄▄▄▄▄▄▄▄▄▄   │               │              │             │         2s",
+			wantMatch: false,
+		},
+		{
+			name:      "prefix of another stage name",
+			stage:     "Install",
+			row:       "▸ \uebb3 Install deps                    ▄▄▄▄▄▄▄▄▄▄▄▄   │               │              │             │         2s",
+			wantMatch: false,
+		},
+		{
+			name:      "prefix of hyphenated stage name",
+			stage:     "Install",
+			row:       "▸ \uebb3 Install-deps                    │",
+			wantMatch: false,
+		},
+		{
+			name:      "prefix followed by bare number without duration unit",
+			stage:     "Install",
+			row:       "▸ \uebb3 Install 2                       │",
+			wantMatch: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			re := selectedStageRegex(tc.stage, tc.tree)
+			if got := re.MatchString(tc.row); got != tc.wantMatch {
+				t.Fatalf("selectedStageRegex(%q, %v) = %q: match(%q) = %v, want %v", tc.stage, tc.tree, re.String(), tc.row, got, tc.wantMatch)
+			}
+		})
+	}
+}

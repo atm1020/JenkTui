@@ -397,7 +397,7 @@ func openJobViaGlobalSearch(
 }
 
 func selectedTimelineStage(stageName string) driver.Clause {
-	return driver.PresentRegex(regexp.MustCompile(`^\s*▸\s+(?:[├└]─\s+)?\S+\s+` + regexp.QuoteMeta(stageName) + `\s*(?:│|$)`))
+	return driver.PresentRegex(selectedStageRegex(stageName, true))
 }
 
 func webappCrumbRegex(suffix string) *regexp.Regexp {
