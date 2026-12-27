@@ -88,6 +88,9 @@ func registerDefaultScenarios(reg *Registry) error {
 	if err := registerThemeScenarios(reg); err != nil {
 		return err
 	}
+	if err := registerHelpPaletteScenarios(reg); err != nil {
+		return err
+	}
 	return nil
 }
 
