@@ -184,11 +184,10 @@ func runCompletionFooterRetry(ctx context.Context, sc *ScenarioContext) error {
 
 func verifyCompletionToastANSI(ansiScreen, toastText string) error {
 	for line := range strings.SplitSeq(ansiScreen, "\n") {
-		idx := strings.Index(line, toastText)
-		if idx < 0 {
+		prefix, _, found := strings.Cut(line, toastText)
+		if !found {
 			continue
 		}
-		prefix := line[:idx]
 		// Reset scopes the active SGR style span immediately wrapping the toast pill
 		// so unrelated styled segments (such as "? help") cannot satisfy this check.
 		spanStart := strings.LastIndex(prefix, "\x1b[0m")
