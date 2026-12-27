@@ -85,6 +85,16 @@
       ]
     },
     {
+      "scenario": "parallel-build-logs",
+      "suite": "full",
+      "routes": [
+        "job-and-build/build-parallel-stages",
+        "job-and-build/build-step-log",
+        "log-viewer/focus-inline",
+        "log-viewer/scopes"
+      ]
+    },
+    {
       "scenario": "replay-build-navigation",
       "suite": "full",
       "routes": [
@@ -181,14 +191,10 @@
     "job-and-build/job-unsupported",
     "job-and-build/job-poll-failure",
     "job-and-build/build-from-my-runs",
-    "job-and-build/build-parallel-stages",
-    "job-and-build/build-step-log",
     "job-and-build/open-in-browser",
     "log-viewer/open-from-job",
     "log-viewer/open-from-my-runs",
-    "log-viewer/focus-inline",
     "log-viewer/sidebar",
-    "log-viewer/scopes",
     "log-viewer/scroll",
     "log-viewer/search-bridge",
     "log-viewer/search-next-prev",
