@@ -472,40 +472,28 @@ func verifyFullLogScopeCycling(ctx context.Context, sess DriverSession, buildNum
 	if err := sess.SendKeys(ctx, "S"); err != nil {
 		return fmt.Errorf("reverse-cycling log scope outside->step with S: %w", err)
 	}
+	stepTotalRe := regexp.MustCompile(fmt.Sprintf(`Loaded:\s*[0-9]+-[0-9]+/%d\b`, stepTotal))
 	if err := mustWait(ctx, sess, "waiting for step scope after reverse cycle S",
 		logPane,
 		driver.BorderNoteRegex(logScopeStepNoteRe),
-		driver.Present("Loaded:"),
+		driver.PresentRegex(stepTotalRe),
 		driver.AbsentRegex(navLogPendingRe),
 	); err != nil {
 		return err
-	}
-	revStepTotal, err := extractLoadedTotal(ctx, sess)
-	if err != nil {
-		return fmt.Errorf("reading step-scope loaded total after reverse cycle S: %w", err)
-	}
-	if revStepTotal != stepTotal {
-		return fmt.Errorf("reverse cycle S restored step total %d, want %d", revStepTotal, stepTotal)
 	}
 
 	// Forward cycle twice: step -> outside -> full
 	if err := sess.SendKeys(ctx, "s", "s"); err != nil {
 		return fmt.Errorf("cycling log scope back to full: %w", err)
 	}
+	fullTotalRe := regexp.MustCompile(fmt.Sprintf(`Loaded:\s*[0-9]+-[0-9]+/%d\b`, fullTotal))
 	if err := mustWait(ctx, sess, "waiting for full scope wrap-around",
 		logPane,
 		driver.BorderNoteRegex(fullNoteRe),
-		driver.Present("Loaded:"),
+		driver.PresentRegex(fullTotalRe),
 		driver.AbsentRegex(navLogPendingRe),
 	); err != nil {
 		return err
-	}
-	wrapFullTotal, err := extractLoadedTotal(ctx, sess)
-	if err != nil {
-		return fmt.Errorf("reading full-scope loaded total after wrap-around: %w", err)
-	}
-	if wrapFullTotal != fullTotal {
-		return fmt.Errorf("wrap-around full total %d != initial full total %d", wrapFullTotal, fullTotal)
 	}
 
 	// Sanity check consoleText line count correlates reasonably with fullTotal.
