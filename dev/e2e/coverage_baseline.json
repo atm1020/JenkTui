@@ -85,6 +85,16 @@
       ]
     },
     {
+      "scenario": "theme-selector-controls",
+      "suite": "full",
+      "routes": [
+        "command-palette/open-key",
+        "home-theme-help/theme-key",
+        "home-theme-help/theme-palette",
+        "home-theme-help/theme-restart"
+      ]
+    },
+    {
       "scenario": "trigger-my-runs",
       "suite": "smoke",
       "routes": [
@@ -113,7 +123,6 @@
     "build-actions/cancel-from-job",
     "build-actions/cancel-from-build",
     "build-actions/cancel-from-my-runs",
-    "command-palette/open-key",
     "command-palette/open-custom-key",
     "command-palette/input-capture",
     "command-palette/empty-filter",
@@ -143,7 +152,6 @@
     "favorites/history-container",
     "home-theme-help/start-remembered-server",
     "home-theme-help/start-from-picker",
-    "home-theme-help/theme-palette",
     "home-theme-help/help-key",
     "home-theme-help/help-palette",
     "job-and-build/job-from-folder",

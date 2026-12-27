@@ -85,6 +85,9 @@ func registerDefaultScenarios(reg *Registry) error {
 	if err := registerHomeLayoutScenarios(reg); err != nil {
 		return err
 	}
+	if err := registerThemeScenarios(reg); err != nil {
+		return err
+	}
 	return nil
 }
 
