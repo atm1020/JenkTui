@@ -276,6 +276,25 @@ func (sc *ScenarioContext) EvidenceDir() string {
 // Session returns the active DriverSession, or nil before Start is called.
 func (sc *ScenarioContext) Session() DriverSession { return sc.session }
 
+// TypeDisposableToken types the suite-owned disposable Jenkins token into the
+// focused masked input without logging the plaintext value to transcripts or
+// failure bundles.
+func (sc *ScenarioContext) TypeDisposableToken(ctx context.Context) error {
+	if sc.session == nil {
+		return errors.New("cannot type disposable token before Start")
+	}
+	if sc.Env.Token == "" {
+		return errors.New("missing disposable Jenkins token in environment info")
+	}
+	typer, ok := sc.session.(interface {
+		TypeRedacted(context.Context, string) error
+	})
+	if !ok {
+		return errors.New("session does not support redacted input")
+	}
+	return typer.TypeRedacted(ctx, sc.Env.Token)
+}
+
 // OwnedJobName returns a deterministic job name scoped exclusively to this
 // suite and scenario so mutating scenarios can isolate Jenkins mutations.
 func (sc *ScenarioContext) OwnedJobName(suffix string) string {

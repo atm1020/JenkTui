@@ -100,6 +100,9 @@ func registerDefaultScenarios(reg *Registry) error {
 	if err := registerJobStatesScenarios(reg); err != nil {
 		return err
 	}
+	if err := registerServerIdentityScenarios(reg); err != nil {
+		return err
+	}
 	return nil
 }
 

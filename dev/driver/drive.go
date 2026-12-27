@@ -105,6 +105,24 @@ func (s *Session) Type(ctx context.Context, text string) error {
 	return err
 }
 
+// TypeRedacted types text literally into the active tmux pane without recording
+// the plaintext value in the transcript or event recorder.
+func (s *Session) TypeRedacted(ctx context.Context, text string) error {
+	start := time.Now()
+	if err := s.needRunning(ctx); err != nil {
+		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "type", Input: "<redacted>", Outcome: outcomeForError(err), Error: err.Error(), Sensitive: true, DurationMS: time.Since(start).Milliseconds()})
+		return err
+	}
+	s.history.add("type", "")
+	if _, err := s.runTmux(ctx, true, "send-keys", "-t", "jt", "-l", "--", text); err != nil {
+		s.recordEvent(RecordedEvent{Kind: EventAction, Name: "type", Input: "<redacted>", Outcome: outcomeForError(err), Error: err.Error(), Sensitive: true, DurationMS: time.Since(start).Milliseconds()})
+		return err
+	}
+	err := s.transcriptf("type: <redacted>")
+	s.recordEvent(RecordedEvent{Kind: EventAction, Name: "type", Input: "<redacted>", Outcome: outcomeForError(err), Error: errString(err), Sensitive: true, DurationMS: time.Since(start).Milliseconds()})
+	return err
+}
+
 func errString(err error) string {
 	if err == nil {
 		return ""

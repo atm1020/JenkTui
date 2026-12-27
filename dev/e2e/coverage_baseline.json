@@ -129,6 +129,20 @@
       ]
     },
     {
+      "scenario": "server-identity-lifecycle",
+      "suite": "full",
+      "routes": [
+        "home-theme-help/start-from-picker",
+        "home-theme-help/start-remembered-server",
+        "server-selector/add",
+        "server-selector/delete",
+        "server-selector/edit",
+        "server-selector/startup-picker",
+        "server-selector/switch-key",
+        "server-selector/switch-palette"
+      ]
+    },
+    {
       "scenario": "theme-selector-controls",
       "suite": "full",
       "routes": [
@@ -191,8 +205,6 @@
     "favorites/open-result",
     "favorites/history-job",
     "favorites/history-container",
-    "home-theme-help/start-remembered-server",
-    "home-theme-help/start-from-picker",
     "job-and-build/job-from-folder",
     "job-and-build/job-from-favorites",
     "job-and-build/job-from-my-runs",
@@ -217,13 +229,7 @@
     "search-and-browse/folder-from-favorites",
     "search-and-browse/folder-from-folder",
     "search-and-browse/filter-folder",
-    "server-selector/startup-picker",
     "server-selector/startup-setup",
-    "server-selector/switch-key",
-    "server-selector/switch-palette",
-    "server-selector/add",
-    "server-selector/edit",
-    "server-selector/delete",
     "server-selector/private-ca",
     "trigger-and-my-runs/trigger-from-build",
     "trigger-and-my-runs/trigger-from-my-runs",
