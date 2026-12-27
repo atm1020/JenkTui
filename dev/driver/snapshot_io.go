@@ -220,6 +220,13 @@ func LoadBaseline(basePath string) (SnapshotBaseline, error) {
 	}
 	ansiStr := string(ansiBytes)
 	frame := ParseFrame(ansiStr)
+	if frame.Width() == 0 || frame.Height() == 0 {
+		return SnapshotBaseline{}, fmt.Errorf("empty snapshot frame in %s", ansiPath)
+	}
+	if meta.Width > 0 && meta.Height > 0 && (frame.Width() != meta.Width || frame.Height() != meta.Height) {
+		return SnapshotBaseline{}, fmt.Errorf("snapshot dimension mismatch in %s: meta=%dx%d ansi=%dx%d",
+			metaPath, meta.Width, meta.Height, frame.Width(), frame.Height())
+	}
 	if err := ValidateMasks(meta.Masks, frame.Width(), frame.Height()); err != nil {
 		return SnapshotBaseline{}, fmt.Errorf("invalid masks in %s: %w", metaPath, err)
 	}

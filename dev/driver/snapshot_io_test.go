@@ -162,3 +162,35 @@ func TestThemeFromConfigJSON(t *testing.T) {
 		t.Fatalf("got %q, want default", got)
 	}
 }
+
+func TestLoadBaselineRejectsDimensionMismatch(t *testing.T) {
+	for _, key := range ciEnvVars {
+		t.Setenv(key, "")
+	}
+	dir := t.TempDir()
+	base := filepath.Join(dir, "mismatch")
+	frame := ParseFrame(sampleDialogANSI())
+	if err := SaveBaseline(base, SnapshotMetadata{Theme: "default"}, frame, nil, true); err != nil {
+		t.Fatalf("SaveBaseline: %v", err)
+	}
+	metaPath, _, _ := BaselinePaths(base)
+	data, err := os.ReadFile(metaPath)
+	if err != nil {
+		t.Fatalf("read meta: %v", err)
+	}
+	var meta SnapshotMetadata
+	if err := json.Unmarshal(data, &meta); err != nil {
+		t.Fatalf("unmarshal meta: %v", err)
+	}
+	meta.Width++
+	bad, err := json.Marshal(meta)
+	if err != nil {
+		t.Fatalf("marshal meta: %v", err)
+	}
+	if err := os.WriteFile(metaPath, bad, 0o644); err != nil {
+		t.Fatalf("write meta: %v", err)
+	}
+	if _, err := LoadBaseline(base); err == nil || !strings.Contains(err.Error(), "dimension mismatch") {
+		t.Fatalf("expected dimension mismatch error, got %v", err)
+	}
+}
