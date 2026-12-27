@@ -113,7 +113,7 @@ After the fix, verify with targeted reruns and compare before/after evidence sid
 1. Run offline gates: `go test ./dev/driver ./dev/jt ./dev/e2e`, `task lint:e2e`, `task validate:e2e`, and focused unit tests for changed `src/` packages (plus `task check` / `task build` for code changes).
 2. Rerun the originally failing scenario (`task test:e2e -- -scenario <id>`) and any related scenarios sharing the same route, fixture, or component.
 3. For a supported replay bundle, rerun `task test:e2e -- -replay "$B"` (expect `not reproduced` on the previously failing step, then run the full scenario with `-scenario <id>`).
-4. Compare the original `failure-bundle/` against the post-fix evidence (`summary.json`, `screens/`, `db/observations.json`, `jenkins/state.json`, or `replay.json`). Confirm cleanup left no `jtv-*` tmux servers or owned disposable containers behind.
+4. Compare the original `failure-bundle/` against the post-fix evidence (suite `summary.json` at `dist/e2e/<run-id>/summary.json`, `screens/`, `db/observations.json`, `jenkins/state.json`, or `replay.json`). Confirm cleanup left no `jtv-*` tmux servers or owned disposable containers behind.
 
 Verification truthfulness rules:
 
