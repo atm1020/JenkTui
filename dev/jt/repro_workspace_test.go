@@ -167,14 +167,18 @@ func TestIsolatedWorkspacePreservesUserRepoAndCleansUp(t *testing.T) {
 	env := ws.DisposableEnv([]string{
 		"HOME=/real/home",
 		"PATH=/usr/bin",
+		"CGO_ENABLED=1",
 		"GOCACHE=/cache/go",
 		"GOMODCACHE=/cache/gomod",
 		"GOPATH=/go",
+		"GOTOOLCHAIN=local",
+		"GOPROXY=https://proxy.golang.org,direct",
 		"TERM=xterm-256color",
 		"LANG=C.UTF-8",
 		"GH_TOKEN=secret-gh",
 		"GITHUB_TOKEN=secret-github",
 		"JENKINS_API_TOKEN=secret-jenkins",
+		"DOCKER_CONFIG=/real/docker",
 		"SSH_AUTH_SOCK=/tmp/ssh.sock",
 		"AWS_SECRET_ACCESS_KEY=secret-aws",
 		"UNRELATED_SECRET=drop-me",
@@ -187,12 +191,12 @@ func TestIsolatedWorkspacePreservesUserRepoAndCleansUp(t *testing.T) {
 	if envMap["HOME"] == "/real/home" || !strings.HasPrefix(envMap["HOME"], ws.StateDir) {
 		t.Fatalf("HOME not isolated: %q", envMap["HOME"])
 	}
-	for _, want := range []string{"PATH", "GOCACHE", "GOMODCACHE", "GOPATH", "TERM", "LANG"} {
+	for _, want := range []string{"PATH", "CGO_ENABLED", "GOCACHE", "GOMODCACHE", "GOPATH", "GOTOOLCHAIN", "GOPROXY", "TERM", "LANG"} {
 		if envMap[want] == "" {
 			t.Fatalf("expected allowlisted env var %q to be preserved: %v", want, envMap)
 		}
 	}
-	for _, forbidden := range []string{"GH_TOKEN", "GITHUB_TOKEN", "JENKINS_API_TOKEN", "SSH_AUTH_SOCK", "AWS_SECRET_ACCESS_KEY", "UNRELATED_SECRET"} {
+	for _, forbidden := range []string{"GH_TOKEN", "GITHUB_TOKEN", "JENKINS_API_TOKEN", "DOCKER_CONFIG", "SSH_AUTH_SOCK", "AWS_SECRET_ACCESS_KEY", "UNRELATED_SECRET"} {
 		if _, ok := envMap[forbidden]; ok {
 			t.Fatalf("secret/non-allowlisted env var %q leaked into DisposableEnv", forbidden)
 		}

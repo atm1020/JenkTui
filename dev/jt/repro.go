@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -338,22 +337,6 @@ func cleanupWorkspace(ws *IsolatedWorkspace) error {
 	cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	return ws.Cleanup(cleanupCtx)
-}
-
-func newProcessGroupCmd(ctx context.Context, name string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.WaitDelay = 5 * time.Second
-	cmd.Cancel = func() error {
-		if cmd.Process == nil {
-			return nil
-		}
-		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-			return cmd.Process.Kill()
-		}
-		return nil
-	}
-	return cmd
 }
 
 func defaultReplayRunner(ctx context.Context, checkoutDir, ciBundleDir, replayOutDir string, env []string) (ReplayResult, error) {

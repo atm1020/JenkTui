@@ -286,8 +286,10 @@ func markReproComplete(evidenceDir string) error {
 }
 
 // allowedReplayEnvVars are the only parent environment variables forwarded to
-// PR code execution. Secrets such as GH_TOKEN, JENKINS_*, SSH_AUTH_SOCK, and
-// cloud credentials are intentionally excluded.
+// PR code execution. Secrets such as GH_TOKEN, JENKINS_*, SSH_AUTH_SOCK,
+// DOCKER_CONFIG (which may contain registry credentials), and cloud credentials
+// are intentionally excluded. Note that env filtering is not an OS sandbox; PR
+// code still runs as the invoking user.
 var allowedReplayEnvVars = map[string]bool{
 	"PATH":              true,
 	"LANG":              true,
@@ -296,14 +298,25 @@ var allowedReplayEnvVars = map[string]bool{
 	"TERM":              true,
 	"COLORTERM":         true,
 	"TZ":                true,
+	"CGO_ENABLED":       true,
 	"GOCACHE":           true,
 	"GOMODCACHE":        true,
 	"GOPATH":            true,
 	"GOENV":             true,
 	"GOFLAGS":           true,
+	"GOTOOLCHAIN":       true,
+	"GOPROXY":           true,
+	"GONOPROXY":         true,
+	"GOSUMDB":           true,
+	"GONOSUMDB":         true,
+	"HTTP_PROXY":        true,
+	"HTTPS_PROXY":       true,
+	"NO_PROXY":          true,
+	"http_proxy":        true,
+	"https_proxy":       true,
+	"no_proxy":          true,
 	"DOCKER_HOST":       true,
 	"DOCKER_CONTEXT":    true,
-	"DOCKER_CONFIG":     true,
 	"DOCKER_CERT_PATH":  true,
 	"DOCKER_TLS_VERIFY": true,
 	"TMPDIR":            true,
