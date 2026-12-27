@@ -101,7 +101,7 @@ A summary with a removed scenario or changed suite/route set is rejected rather 
 
 ## Replay a recorded failure
 
-Use `go run ./dev/jt inspect <failure-bundle>` for offline triage. To check whether a supported failure recurs against fresh Jenkins and the current checkout:
+Use `go run ./dev/jt inspect <failure-bundle>` for offline triage, or follow [investigate-jenktui-e2e](../.agents/skills/investigate-jenktui-e2e/SKILL.md) for the end-to-end failure-to-fix workflow. To check whether a supported failure recurs against fresh Jenkins and the current checkout:
 
 ```bash
 task test:e2e -- -replay 'dist/e2e/<suite-run-id>/scenarios/<scenario-run-id>/failure-bundle'
