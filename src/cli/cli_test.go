@@ -76,6 +76,9 @@ func TestRunHelp(t *testing.T) {
 	if !strings.Contains(stderr.String(), "jenktui-cli trigger") {
 		t.Fatalf("help output missing usage: %q", stderr.String())
 	}
+	if !strings.Contains(stderr.String(), "jenktui-cli abort") {
+		t.Fatalf("help output missing abort usage: %q", stderr.String())
+	}
 }
 
 func TestResolveSettings(t *testing.T) {

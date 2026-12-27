@@ -13,12 +13,14 @@ import (
 type Runner struct {
 	LoadSettings func(serverID string) (Settings, error)
 	TriggerJob   func(ctx context.Context, settings Settings, job string, params map[string]string) (core.TriggerOutcome, error)
+	AbortBuild   func(ctx context.Context, settings Settings, job, buildID string) (AbortOutcome, error)
 }
 
 func defaultRunner() Runner {
 	return Runner{
 		LoadSettings: defaultResolveSettings,
 		TriggerJob:   defaultTriggerJob,
+		AbortBuild:   defaultAbortBuild,
 	}
 }
 
@@ -31,12 +33,14 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 func (r Runner) Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		printUsage(stderr)
-		return writeUsageError(stdout, "missing subcommand (expected: trigger, version, help)")
+		return writeUsageError(stdout, "missing subcommand (expected: trigger, abort, version, help)")
 	}
 
 	switch args[0] {
 	case "trigger":
 		return r.runTrigger(ctx, args[1:], stdout, stderr)
+	case "abort":
+		return r.runAbort(ctx, args[1:], stdout, stderr)
 	case "version", "--version", "-v":
 		if len(args) > 1 {
 			return writeUsageError(stdout, fmt.Sprintf("unexpected argument %q for version command", args[1]))
@@ -52,6 +56,6 @@ func (r Runner) Run(ctx context.Context, args []string, stdout, stderr io.Writer
 		printUsage(stderr)
 		return ExitOK
 	default:
-		return writeUsageError(stdout, fmt.Sprintf("unknown subcommand %q (expected: trigger, version, help)", args[0]))
+		return writeUsageError(stdout, fmt.Sprintf("unknown subcommand %q (expected: trigger, abort, version, help)", args[0]))
 	}
 }

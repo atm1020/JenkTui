@@ -19,4 +19,9 @@ const (
 	// ExitQueuedSaveFailed indicates Jenkins queued the build and returned a
 	// queue ID, but saving the receipt failed; do not trigger a second build.
 	ExitQueuedSaveFailed = 5
+	// ExitBuildFinished indicates the target build has already finished or
+	// there is nothing left to stop.
+	ExitBuildFinished = 6
+	// ExitBuildNotFound indicates the target build does not exist on Jenkins.
+	ExitBuildNotFound = 7
 )

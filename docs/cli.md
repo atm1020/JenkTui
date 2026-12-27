@@ -48,6 +48,20 @@ completion, and shows it in **My Runs** with the `agent` label. The CLI does
 not run a completion poll loop and never marks finished builds as seen by the
 user.
 
+### `jenktui-cli abort [flags] <job> <build>`
+
+Stops a running Jenkins build via `src/core`'s `Abort` operation. `<job>` may be
+a folder path or Jenkins job URL, and `<build>` is the positive integer build
+number.
+
+Flags (must precede `<job>`):
+
+| Flag | Description |
+| --- | --- |
+| `--server <id>` | Server ID from `server.json` |
+| `--timeout <duration>` | Request timeout (e.g. `15s`, `500ms`; defaults to `jenkins_request_timeout_seconds` or `15s`) |
+| `--json` | Emit JSON output (enabled by default) |
+
 ### `jenktui-cli version`
 
 Prints shared build version metadata as JSON:
@@ -139,6 +153,53 @@ before retrying.
 }
 ```
 
+### Abort success (`exit 0`)
+
+```json
+{
+  "ok": true,
+  "status": "aborted",
+  "server_id": "local",
+  "job": "long-running-scan",
+  "job_url": "http://127.0.0.1:8080/job/Ops/job/Monitoring/job/long-running-scan/",
+  "build": "42"
+}
+```
+
+### Build already finished (`exit 6`)
+
+```json
+{
+  "ok": false,
+  "status": "finished",
+  "server_id": "local",
+  "job": "smoke-tests",
+  "job_url": "http://127.0.0.1:8080/job/QA/job/smoke-tests/",
+  "build": "7",
+  "error": {
+    "code": "build_finished",
+    "message": "build has already finished"
+  }
+}
+```
+
+### Build not found (`exit 7`)
+
+```json
+{
+  "ok": false,
+  "status": "not_found",
+  "server_id": "local",
+  "job": "smoke-tests",
+  "job_url": "http://127.0.0.1:8080/job/QA/job/smoke-tests/",
+  "build": "99999",
+  "error": {
+    "code": "build_not_found",
+    "message": "build 99999 not found for job smoke-tests: 404"
+  }
+}
+```
+
 ### Usage error (`exit 2`) / general error (`exit 1`)
 
 ```json
@@ -158,7 +219,9 @@ before retrying.
 | --- | --- |
 | `0` | Success |
 | `1` | General error (config, store, job lookup, or unexpected failure) |
-| `2` | Usage error (invalid command, flag, parameter, timeout, or missing job) |
-| `3` | Trigger refused by Jenkins |
-| `4` | Timeout with unknown trigger outcome (do not blindly retry) |
+| `2` | Usage error (invalid command, flag, parameter, timeout, or missing job/build) |
+| `3` | Request refused by Jenkins (trigger or abort) |
+| `4` | Timeout with unknown outcome (do not blindly retry) |
 | `5` | Build queued on Jenkins, but saving the receipt failed (`queue_id` included) |
+| `6` | Build already finished or nothing to stop |
+| `7` | Build not found on Jenkins |

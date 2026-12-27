@@ -67,20 +67,24 @@ func printUsage(w io.Writer) {
 
 Usage:
   jenktui-cli trigger [flags] <job>
+  jenktui-cli abort [flags] <job> <build>
   jenktui-cli version
   jenktui-cli help
 
 Subcommands:
   trigger    Trigger a Jenkins build labelled as actor "agent"
+  abort      Stop a running Jenkins build
   version    Print shared build version information as JSON
   help       Show this help text
 
 Exit codes:
   0  Success
   1  General error (config, store, lookup, or unexpected failure)
-  2  Usage error (invalid command, flag, parameter, or missing job)
-  3  Trigger refused by Jenkins
-  4  Timeout with unknown trigger outcome (do not blindly retry)
+  2  Usage error (invalid command, flag, parameter, or missing job/build)
+  3  Request refused by Jenkins (trigger or abort)
+  4  Timeout with unknown outcome (do not blindly retry)
   5  Build queued on Jenkins, but saving the receipt failed (queue_id included)
+  6  Build already finished or nothing to stop
+  7  Build not found on Jenkins
 `)
 }
