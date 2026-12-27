@@ -5,17 +5,20 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/atm1020/jenktui/src/core"
 	"github.com/atm1020/jenktui/src/version"
 )
 
 // Runner wires injectable dependencies for testing without global state.
 type Runner struct {
 	LoadSettings func(serverID string) (Settings, error)
+	TriggerJob   func(ctx context.Context, settings Settings, job string, params map[string]string) (core.TriggerOutcome, error)
 }
 
 func defaultRunner() Runner {
 	return Runner{
 		LoadSettings: defaultResolveSettings,
+		TriggerJob:   defaultTriggerJob,
 	}
 }
 
@@ -26,13 +29,14 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 // Run dispatches subcommands and writes JSON responses to stdout.
 func (r Runner) Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	_ = ctx
 	if len(args) == 0 {
 		printUsage(stderr)
 		return writeUsageError(stdout, "missing subcommand (expected: trigger, version, help)")
 	}
 
 	switch args[0] {
+	case "trigger":
+		return r.runTrigger(ctx, args[1:], stdout, stderr)
 	case "version", "--version", "-v":
 		if len(args) > 1 {
 			return writeUsageError(stdout, fmt.Sprintf("unexpected argument %q for version command", args[1]))

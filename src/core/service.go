@@ -39,7 +39,8 @@ const (
 type Step int
 
 const (
-	StepPrepareTrigger Step = iota + 1
+	StepGetJob Step = iota + 1
+	StepPrepareTrigger
 	StepTrigger
 	StepPrepareReplay
 	StepReplay
@@ -91,6 +92,34 @@ func (s *Service) ResolveJob(ctx context.Context, jobURL string) (*gojenkins.Job
 	}
 	id, parentIDs := jobref.ToIDAndParents(jobURL)
 	return s.jenkins.GetJob(ctx, id, parentIDs...)
+}
+
+// TriggerOutcome reports the resolved job identity alongside the trigger result.
+type TriggerOutcome struct {
+	JobName  string
+	JobURL   string
+	IntentID string
+	QueueID  int64
+}
+
+// TriggerJob resolves jobURL and starts a build using the service's actor and
+// tracker. If Jenkins queues the build but saving the receipt fails, the
+// returned outcome still carries QueueID alongside the error.
+func (s *Service) TriggerJob(ctx context.Context, jobURL string, params map[string]string) (TriggerOutcome, error) {
+	job, err := s.ResolveJob(ctx, jobURL)
+	if err != nil {
+		return TriggerOutcome{}, &StepError{Step: StepGetJob, Err: err}
+	}
+	details := job.GetDetails()
+	outcome := TriggerOutcome{}
+	if details != nil {
+		outcome.JobName = details.Name
+		outcome.JobURL = details.URL
+	}
+	res, err := s.Trigger(ctx, job, params)
+	outcome.IntentID = res.IntentID
+	outcome.QueueID = res.QueueID
+	return outcome, err
 }
 
 // Trigger starts a build. The intent is persisted before Jenkins is called so a
