@@ -269,8 +269,13 @@ func (env watchEnv) watch(ctx context.Context, opts watchOptions) error {
 		if ctx.Err() != nil || errors.Is(attachErr, context.Canceled) {
 			return nil
 		}
-		// If the user detached manually while the same session is still live, stop cleanly.
-		if attachErr == nil && env.runner.HasSession(ctx, sock.Path) {
+		// If the session is still live after Attach returns: a nil error means
+		// the user detached manually (stop cleanly), while a non-nil error means
+		// attach failed (return it instead of spinning in a reattach loop).
+		if env.runner.HasSession(ctx, sock.Path) {
+			if attachErr != nil {
+				return fmt.Errorf("attach to %s failed while session is still live: %w", sock.Name, attachErr)
+			}
 			if env.stderr != nil {
 				fmt.Fprintf(env.stderr, "jt: detached from %s\n", sock.Name)
 			}

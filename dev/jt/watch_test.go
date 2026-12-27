@@ -236,6 +236,29 @@ func TestWatchManualDetachStopsCleanly(t *testing.T) {
 	}
 }
 
+func TestWatchAttachErrorWhileSessionLive(t *testing.T) {
+	dir := t.TempDir()
+	s1 := writeFakeSocket(t, dir, "jtv-scen-1", time.Unix(1700000000, 0))
+	attachErr := errors.New("open terminal failed: not a terminal")
+	runner := &fakeTmuxRunner{
+		live: map[string]bool{s1: true},
+		onAttach: func(_ string, _ *fakeTmuxRunner) error {
+			return attachErr
+		},
+	}
+	env, _ := newTestWatchEnv(t, dir, runner)
+	err := env.watch(context.Background(), watchOptions{poll: 50 * time.Millisecond, gap: 500 * time.Millisecond})
+	if !errors.Is(err, attachErr) {
+		t.Fatalf("err = %v, want wrapped %v", err, attachErr)
+	}
+	if !strings.Contains(err.Error(), "jtv-scen-1") {
+		t.Errorf("err = %q, want socket name", err.Error())
+	}
+	if len(runner.attached) != 1 {
+		t.Fatalf("attached %d times, want 1 (must not spin on attach error)", len(runner.attached))
+	}
+}
+
 func TestAttachDispatch(t *testing.T) {
 	isolate(t)
 	if code, out, _ := runJT(t, "attach", "--help"); code != 0 || !strings.HasPrefix(out, "jt attach RUN") || !strings.Contains(out, "ignore-size") {
