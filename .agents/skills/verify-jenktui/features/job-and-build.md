@@ -342,14 +342,17 @@ covered by this scenario.
 
 `parallel-build-logs` in `dev/e2e/parallel_build_scenario.go` (suite `full`)
 verifies `webapp-build` parallel branch tree connectors (`├─`/`└─`), wrapper
-skip from `Install` to `Unit`, `[2] steps` → `[3] log` inline focus (keeping
-the footer scoped without `console`), `s`/`S` log scope cycling (`Stage: Unit`
-de-interleaving `Integration` output, step scope, and `Outside Stages`), and
-`[3] log` local help.
+skip from `Install` to `Unit`, both `[2] steps` → `[3] log` Enter branches
+(full-log jump keeping `Full Console` and `console` in the footer, and scoped
+step-log drill-in after leaving full mode keeping the footer scoped without
+`console`), `s`/`S` log scope cycling (`Stage: Unit` de-interleaving
+`Integration` output, step scope, and `Outside Stages`), and `[3] log` local
+help.
 
 - Named evidence snaps: `par-01-job-parallel-stages`,
-  `par-02-build-parallel-stages`, `par-03-step-log-inline`,
-  `par-04a-scope-stage`, `par-04b-scope-outside`, `par-05-back-job`.
+  `par-02-build-parallel-stages`, `par-03a-full-log-jump`,
+  `par-03-step-log-inline`, `par-04a-scope-stage`, `par-04b-scope-outside`,
+  `par-05-back-job`.
 
 `job-states-recovery` in `dev/e2e/job_states_scenario.go` (suite `full`) covers
 cold empty job readiness (`QA/smoke-tests` showing `No pipeline runs found`),
