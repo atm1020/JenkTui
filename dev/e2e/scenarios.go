@@ -106,6 +106,9 @@ func registerDefaultScenarios(reg *Registry) error {
 	if err := registerErrorDetailsScenarios(reg); err != nil {
 		return err
 	}
+	if err := registerCrumbPreflightScenarios(reg); err != nil {
+		return err
+	}
 	return nil
 }
 
