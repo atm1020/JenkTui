@@ -246,7 +246,7 @@ jt snapshot demo favorites-open-160x45 --dir dev/e2e/baselines/favorites --dialo
 
 ### Reproduce a CI failure from the CLI
 
-Use `jt repro` to resolve, validate, and replay an exported `terminal-e2e-failure` artifact without changing your branch, working tree, or Jenkins configuration. Supply `--archive PATH` for offline verification without GitHub API access, or omit it to use read-only `gh api --method GET` resolution:
+Use `jt repro` to resolve, validate, and replay an exported CI failure bundle without changing your branch, working tree, or Jenkins configuration. It defaults to `pr.yaml`'s `terminal-e2e-failure`; for `e2e-regression.yml` runs (`terminal-e2e-regression-failure-<suite>`), list artifacts with `gh api repos/OWNER/REPO/actions/runs/RUN_ID/artifacts` and pass `--artifact ID` (the companion `terminal-e2e-regression-summary-<suite>` records expected failures and skips). Supply `--archive PATH` for offline verification without GitHub API access, or omit it to use read-only `gh api --method GET` resolution. `--rev` must be the full 40-character lowercase SHA, and `jt repro` accepts abbreviated (`>=7`-hex) manifest revisions matching its lowercase prefix:
 
 ```bash
 go run ./dev/jt repro --repo OWNER/REPO --run RUN_ID --attempt 1 --rev <40-hex-sha> --archive ./failure.zip --dry-run
