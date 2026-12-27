@@ -60,7 +60,7 @@ func runBuildActionsCancel(ctx context.Context, sc *ScenarioContext) error {
 	}
 	jobURL := strings.TrimRight(sc.Env.JenkinsURL, "/") + longScanURLPath
 
-	if err := openJobViaGlobalSearch(ctx, sess, longScanJobName, longScanJobPath, "Ops/Monitoring", longScanJobCrumb, 0); err != nil {
+	if err := openJobViaGlobalSearch(ctx, sess, longScanJobName, longScanJobPath, "Ops » Monitoring", longScanJobCrumb, 0); err != nil {
 		return err
 	}
 	if err := snap(ctx, sess, "cancel-before"); err != nil {
@@ -92,7 +92,7 @@ func runBuildActionsCancel(ctx context.Context, sc *ScenarioContext) error {
 	if err != nil {
 		return fmt.Errorf("waiting for build #A (%d) ABORTED: %w", buildA.Number, err)
 	}
-	if err := verifyTriggerPersistenceForJob(ctx, sess, jobURL, longScanJobDisplay, abortedA, 1); err != nil {
+	if err := waitCancelPersistence(ctx, sess, jobURL, abortedA, 1); err != nil {
 		return fmt.Errorf("verifying build #A persistence: %w", err)
 	}
 
@@ -118,7 +118,7 @@ func runBuildActionsCancel(ctx context.Context, sc *ScenarioContext) error {
 	if err != nil {
 		return fmt.Errorf("waiting for build #B (%d) ABORTED: %w", buildB.Number, err)
 	}
-	if err := verifyTriggerPersistenceForJob(ctx, sess, jobURL, longScanJobDisplay, abortedB, 2); err != nil {
+	if err := waitCancelPersistence(ctx, sess, jobURL, abortedB, 2); err != nil {
 		return fmt.Errorf("verifying build #B persistence: %w", err)
 	}
 
@@ -155,10 +155,22 @@ func runBuildActionsCancel(ctx context.Context, sc *ScenarioContext) error {
 		driver.PresentRegex(jobMyRunsRowPattern(longScanJobDisplay, abortedC.Number, "Aborted"))); err != nil {
 		return err
 	}
-	if err := verifyTriggerPersistenceForJob(ctx, sess, jobURL, longScanJobDisplay, abortedC, 3); err != nil {
+	if err := waitCancelPersistence(ctx, sess, jobURL, abortedC, 3); err != nil {
 		return fmt.Errorf("verifying build #C persistence: %w", err)
 	}
 	return snap(ctx, sess, "cancel-after")
+}
+
+func waitCancelPersistence(ctx context.Context, sess DriverSession, jobURL string, build triggerBuild, expectedCount int) error {
+	var lastErr error
+	err := driver.PollObservation(ctx, driver.DefaultWaitTimeout, 500*time.Millisecond, func(ctx context.Context) (bool, error) {
+		lastErr = verifyTriggerPersistenceForJob(ctx, sess, jobURL, longScanJobDisplay, build, expectedCount)
+		return lastErr == nil, nil
+	})
+	if err != nil && lastErr != nil {
+		return lastErr
+	}
+	return err
 }
 
 func validateIdleCancellableBaseline(job triggerJob, wantFullName string) error {

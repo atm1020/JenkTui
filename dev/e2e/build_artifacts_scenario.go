@@ -76,7 +76,7 @@ func runBuildActionsArtifacts(ctx context.Context, sc *ScenarioContext) error {
 		return fmt.Errorf("artifact coverage.csv not found on %s #%d: %+v", artifactJobPath, buildNum, artifacts)
 	}
 
-	if err := openJobViaGlobalSearch(ctx, sess, artifactJobName, artifactJobPath, "DevTeam/Backend", artifactJobCrumb, int(buildNum)); err != nil {
+	if err := openJobViaGlobalSearch(ctx, sess, artifactJobName, artifactJobPath, "DevTeam » Backend", artifactJobCrumb, int(buildNum)); err != nil {
 		return err
 	}
 	if err := openSelectedBuildPage(ctx, sess, buildNum); err != nil {
@@ -96,8 +96,11 @@ func runBuildActionsArtifacts(ctx context.Context, sc *ScenarioContext) error {
 	}
 	wantZeroCount := fmt.Sprintf("0 of %d selected", len(artifacts))
 	if err := mustWait(ctx, sess, "waiting for Download artifacts dialog", dlg,
-		driver.Present("Download artifacts"), driver.Present(wantZeroCount)); err != nil {
+		driver.Present(coverageArt.FileName)); err != nil {
 		return err
+	}
+	if err := waitDialogRightMeta(ctx, sess, "Download artifacts", wantZeroCount, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("waiting for Download artifacts count %q: %w", wantZeroCount, err)
 	}
 	// Empty selection must warn and stay open.
 	if err := sess.SendKeys(ctx, "Enter"); err != nil {
@@ -177,8 +180,11 @@ func selectArtifactInDialog(ctx context.Context, sess DriverSession, dlg driver.
 				return fmt.Errorf("toggling artifact %s: %w", fileName, err)
 			}
 			checkedRe := regexp.MustCompile(`\[x\]\s+` + regexp.QuoteMeta(fileName))
-			return mustWait(ctx, sess, "waiting for checked "+fileName, dlg,
-				driver.PresentRegex(checkedRe), driver.Present(fmt.Sprintf("1 of %d selected", total)))
+			if err := mustWait(ctx, sess, "waiting for checked "+fileName, dlg,
+				driver.PresentRegex(checkedRe)); err != nil {
+				return err
+			}
+			return waitDialogRightMeta(ctx, sess, "Download artifacts", fmt.Sprintf("1 of %d selected", total), driver.DefaultWaitTimeout)
 		}
 		if err := sess.SendKeys(ctx, "j"); err != nil {
 			return fmt.Errorf("moving down in Download artifacts dialog: %w", err)

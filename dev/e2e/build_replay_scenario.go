@@ -28,7 +28,7 @@ var (
 	artifactJobCrumb    = regexp.MustCompile(`DevTeam.*Backend.*artifact-generator`)
 	replayHeaderLineRe  = regexp.MustCompile(`╭─ replay ─ .*artifact-generator #[0-9]+ · mainScript\.groovy`)
 	replayLinesCountRe  = regexp.MustCompile(`[0-9]+ lines?`)
-	replayEditedBadgeRe = regexp.MustCompile(`[0-9]+ lines?\s+edited`)
+	replayEditedBadgeRe = regexp.MustCompile(`edited · [0-9]+ lines?`)
 	replayScriptCrumbRe = regexp.MustCompile(`mainScript\.groovy`)
 )
 
@@ -95,7 +95,7 @@ func runBuildActionsReplay(ctx context.Context, sc *ScenarioContext) error {
 		return err
 	}
 
-	if err := openJobViaGlobalSearch(ctx, sess, artifactJobName, artifactJobPath, "DevTeam/Backend", artifactJobCrumb, int(sourceBuild)); err != nil {
+	if err := openJobViaGlobalSearch(ctx, sess, artifactJobName, artifactJobPath, "DevTeam » Backend", artifactJobCrumb, int(sourceBuild)); err != nil {
 		return err
 	}
 	if err := snap(ctx, sess, "replay-before"); err != nil {
@@ -130,11 +130,10 @@ func runBuildActionsReplay(ctx context.Context, sc *ScenarioContext) error {
 		return fmt.Errorf("waiting for job page after original replay submit: %w", err)
 	}
 
-	origQueueID, err := readLatestTriggerReceipt(ctx, sess, jobURL, 1)
-	if err != nil {
+	if err := verifyTriggerIntentCount(ctx, sess, jobURL, 1); err != nil {
 		return fmt.Errorf("reading original replay receipt: %w", err)
 	}
-	origBuild, err := waitForJobBuildByQueueID(ctx, sess, artifactJobAPI, baseline, origQueueID, "Jenkins after original replay")
+	origBuild, err := waitForReplayedBuild(ctx, sess, artifactJobAPI, baseline, "Jenkins after original replay")
 	if err != nil {
 		return err
 	}
@@ -156,7 +155,7 @@ func runBuildActionsReplay(ctx context.Context, sc *ScenarioContext) error {
 		driver.PresentRegex(jobMyRunsRowPattern(artifactJobDisplay, origBuild.Number, "Success"))); err != nil {
 		return err
 	}
-	if err := verifyTriggerPersistenceForJob(ctx, sess, jobURL, artifactJobDisplay, origBuild, 1); err != nil {
+	if err := verifyReplayPersistence(ctx, sess, jobURL, origBuild, 1); err != nil {
 		return err
 	}
 	if err := snap(ctx, sess, "replay-original-tracked"); err != nil {
@@ -190,11 +189,10 @@ func runBuildActionsReplay(ctx context.Context, sc *ScenarioContext) error {
 		return err
 	}
 
-	editQueueID, err := readLatestTriggerReceipt(ctx, sess, jobURL, 2)
-	if err != nil {
+	if err := verifyTriggerIntentCount(ctx, sess, jobURL, 2); err != nil {
 		return fmt.Errorf("reading edited replay receipt: %w", err)
 	}
-	editBuild, err := waitForJobBuildByQueueID(ctx, sess, artifactJobAPI, baselineAfterOrig, editQueueID, "Jenkins after edited replay")
+	editBuild, err := waitForReplayedBuild(ctx, sess, artifactJobAPI, baselineAfterOrig, "Jenkins after edited replay")
 	if err != nil {
 		return err
 	}
@@ -222,7 +220,7 @@ func runBuildActionsReplay(ctx context.Context, sc *ScenarioContext) error {
 		driver.PresentRegex(jobMyRunsRowPattern(artifactJobDisplay, editBuild.Number, "Success"))); err != nil {
 		return err
 	}
-	if err := verifyTriggerPersistenceForJob(ctx, sess, jobURL, artifactJobDisplay, editBuild, 2); err != nil {
+	if err := verifyReplayPersistence(ctx, sess, jobURL, editBuild, 2); err != nil {
 		return err
 	}
 	return snap(ctx, sess, "replay-edited-tracked")
@@ -288,6 +286,77 @@ func validateCompletedJobBaseline(job triggerJob, wantFullName string) error {
 		}
 	}
 	return nil
+}
+
+func verifyTriggerIntentCount(ctx context.Context, sess DriverSession, jobURL string, wantCount int) error {
+	return driver.PollObservation(ctx, driver.DefaultWaitTimeout, 300*time.Millisecond, func(ctx context.Context) (bool, error) {
+		out, err := sess.QueryDB(ctx, triggerReceiptQuery+" ORDER BY rowid ASC")
+		if err != nil {
+			return false, err
+		}
+		rows, err := parseTableRows(out)
+		if err != nil {
+			return false, err
+		}
+		if len(rows) < wantCount {
+			return false, nil
+		}
+		if len(rows) != wantCount {
+			return false, fmt.Errorf("expected %d trigger intent(s) for %s, got %d: %v", wantCount, jobURL, len(rows), rows)
+		}
+		last := rows[len(rows)-1]
+		if len(last) != 3 || last[0] != favoritesServerID || last[1] != jobURL {
+			return false, fmt.Errorf("unexpected trigger intent for %s on Local: %v", jobURL, last)
+		}
+		return true, nil
+	})
+}
+
+func waitForReplayedBuild(ctx context.Context, sess DriverSession, apiPath string, baseline triggerJob, label string) (triggerBuild, error) {
+	var last triggerBuild
+	err := driver.PollObservation(ctx, triggerRunTimeout, time.Second, func(ctx context.Context) (bool, error) {
+		job, err := observeJobState(ctx, sess, apiPath, label)
+		if err != nil {
+			return false, err
+		}
+		if len(job.Builds) == len(baseline.Builds) {
+			return false, nil
+		}
+		// Reuse correlateTriggerBuild using the single new Jenkins build's own queue ID
+		// because Jenkins replay does not return a Location queue header.
+		last, err = correlateTriggerBuild(baseline, job, job.Builds[0].QueueID)
+		return last.Number > 0 && !last.Building && last.Result != "", err
+	})
+	if err != nil {
+		return triggerBuild{}, fmt.Errorf("waiting for replayed Jenkins build (last build: %+v): %w", last, err)
+	}
+	return last, nil
+}
+
+func verifyReplayPersistence(ctx context.Context, sess DriverSession, jobURL string, build triggerBuild, expectedCount int) error {
+	return driver.PollObservation(ctx, driver.DefaultWaitTimeout, 500*time.Millisecond, func(ctx context.Context) (bool, error) {
+		runs, err := queryTriggerRows[observedTriggerRun](ctx, sess, triggerRunsQuery)
+		if err != nil {
+			return false, err
+		}
+		intents, err := queryTriggerRows[observedTriggerIntent](ctx, sess, triggerIntentsQuery)
+		if err != nil {
+			return false, err
+		}
+		// Replay intents store queue_id=NULL (0), so match the resolved build ID.
+		id := strconv.FormatInt(build.Number, 10)
+		var normIntents []observedTriggerIntent
+		for _, it := range intents {
+			if it.Build == id && it.QueueID == 0 {
+				it.QueueID = build.QueueID
+			}
+			normIntents = append(normIntents, it)
+		}
+		if validateErr := validateTriggerPersistenceForJob(runs, normIntents, jobURL, artifactJobDisplay, build, expectedCount); validateErr != nil {
+			return false, nil
+		}
+		return true, nil
+	})
 }
 
 func readLatestTriggerReceipt(ctx context.Context, sess DriverSession, jobURL string, wantCount int) (int64, error) {
