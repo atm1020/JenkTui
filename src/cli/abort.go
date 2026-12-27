@@ -31,7 +31,7 @@ type AbortOutput struct {
 }
 
 func defaultAbortBuild(ctx context.Context, settings Settings, job, buildID string) (AbortOutcome, error) {
-	sess, err := core.Open(settings.Server, settings.DataDir, core.ActorAgent)
+	sess, err := openSession(settings)
 	if err != nil {
 		return AbortOutcome{}, err
 	}
@@ -61,6 +61,7 @@ func (r Runner) runAbort(ctx context.Context, args []string, stdout, stderr io.W
 	fs.StringVar(&serverID, "server", "", "server ID from server.json")
 	fs.StringVar(&timeoutRaw, "timeout", "", "request timeout duration (e.g. 15s)")
 	fs.BoolVar(&jsonFlag, "json", true, "emit JSON output (always enabled)")
+	noDBOverride := noDBFlag(fs)
 	_ = jsonFlag
 
 	if err := fs.Parse(args); err != nil {
@@ -95,7 +96,7 @@ func (r Runner) runAbort(ctx context.Context, args []string, stdout, stderr io.W
 		timeoutOverride = parsed
 	}
 
-	settings, err := r.LoadSettings(serverID)
+	settings, err := r.LoadSettings(SettingsOptions{ServerID: serverID, NoDB: noDBOverride()})
 	if err != nil {
 		return writeGeneralError(stdout, "config_error", err.Error())
 	}

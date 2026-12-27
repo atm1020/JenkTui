@@ -12,7 +12,7 @@ import (
 
 // Runner wires injectable dependencies for testing without global state.
 type Runner struct {
-	LoadSettings   func(serverID string) (Settings, error)
+	LoadSettings   func(opts SettingsOptions) (Settings, error)
 	TriggerJob     func(ctx context.Context, settings Settings, job string, params map[string]string) (core.TriggerOutcome, error)
 	TriggerAndWait func(ctx context.Context, triggerTimeout time.Duration, settings Settings, job string, params map[string]string) (core.TriggerOutcome, core.WaitOutcome, error)
 	AbortBuild     func(ctx context.Context, settings Settings, job, buildID string) (AbortOutcome, error)

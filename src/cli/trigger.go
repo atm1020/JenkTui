@@ -48,7 +48,7 @@ func (p *paramFlag) Set(raw string) error {
 }
 
 func defaultTriggerJob(ctx context.Context, settings Settings, job string, params map[string]string) (core.TriggerOutcome, error) {
-	sess, err := core.Open(settings.Server, settings.DataDir, core.ActorAgent)
+	sess, err := openSession(settings)
 	if err != nil {
 		return core.TriggerOutcome{}, err
 	}
@@ -57,7 +57,7 @@ func defaultTriggerJob(ctx context.Context, settings Settings, job string, param
 }
 
 func defaultTriggerAndWait(ctx context.Context, triggerTimeout time.Duration, settings Settings, job string, params map[string]string) (core.TriggerOutcome, core.WaitOutcome, error) {
-	sess, err := core.Open(settings.Server, settings.DataDir, core.ActorAgent)
+	sess, err := openSession(settings)
 	if err != nil {
 		return core.TriggerOutcome{}, core.WaitOutcome{}, err
 	}
@@ -88,6 +88,7 @@ func (r Runner) runTrigger(ctx context.Context, args []string, stdout, stderr io
 	fs.StringVar(&timeoutRaw, "timeout", "", "request timeout duration, or wait timeout when --wait is set (e.g. 15s)")
 	fs.BoolVar(&jsonFlag, "json", true, "emit JSON output (always enabled)")
 	fs.BoolVar(&waitFlag, "wait", false, "wait for the triggered build to finish without aborting it on timeout/interrupt")
+	noDBOverride := noDBFlag(fs)
 	fs.Var(&params, "param", "build parameter in KEY=VALUE form (repeatable)")
 	fs.Var(&params, "p", "shorthand for --param")
 	_ = jsonFlag
@@ -118,7 +119,7 @@ func (r Runner) runTrigger(ctx context.Context, args []string, stdout, stderr io
 		timeoutOverride = parsed
 	}
 
-	settings, err := r.LoadSettings(serverID)
+	settings, err := r.LoadSettings(SettingsOptions{ServerID: serverID, NoDB: noDBOverride()})
 	if err != nil {
 		return writeGeneralError(stdout, "config_error", err.Error())
 	}

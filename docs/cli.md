@@ -17,14 +17,28 @@ and distinct exit codes.
 `jenktui-cli` reads the same configuration and data directories as JenkTui:
 
 - `server.json` (read-only, via `src/serverconfig`)
-- `config.json` (read-only; only `last_server_id` and `jenkins_request_timeout_seconds` are read, and missing `config.json` is not created)
-- `runs.db` (shared SQLite store, scoped by server ID)
+- `config.json` (read-only; only `last_server_id`, `jenkins_request_timeout_seconds`, and `no_db` are read, and missing `config.json` is not created)
+- `runs.db` (shared SQLite store, scoped by server ID; not opened or created in no-database mode)
 
 Server selection order:
 
 1. `--server <id>`
 2. The only configured server in `server.json`
 3. `last_server_id` from `config.json`
+
+### Running without a database
+
+Database mode can be turned off (or forced back on) at three levels. Precedence,
+highest wins:
+
+1. **Flag:** `--no-db` (or `--no-db=true`) turns the database off; `--no-db=false` turns it back on.
+2. **Environment variable:** `JENKTUI_NO_DB` parsed with `strconv.ParseBool` (e.g. `true`/`false`, `1`/`0`). An empty or unset value falls through to `config.json`; an invalid non-empty value fails with exit `1` (`config_error`).
+3. **Config file:** `"no_db": true` in `config.json` (default `false`).
+
+In no-database mode, `jenktui-cli` does not resolve or create the data
+directory, does not create or modify `runs.db` (or WAL/SHM files), and omits
+`intent_id` from successful `trigger` JSON output. `version` and `help` never
+open a database in either mode.
 
 ## Commands
 
@@ -39,11 +53,14 @@ Flags (must precede `<job>`):
 | --- | --- |
 | `--server <id>` | Server ID from `server.json` |
 | `--param KEY=VALUE`, `-p KEY=VALUE` | Build parameter (repeatable) |
-| `--timeout <duration>` | Request timeout, or wait timeout when `--wait` is set (e.g. `15s`, `2m`) |
+| `--timeout <duration>` | Request timeout (defaults to `jenkins_request_timeout_seconds` or `15s`), or wait timeout when `--wait` is set (e.g. `15s`, `2m`) |
 | `--wait` | Poll Jenkins until the triggered build finishes; never aborts the build on timeout or interrupt |
+| `--no-db` | Run without opening or writing `runs.db` (use `--no-db=false` to force DB on; overrides `JENKTUI_NO_DB` and `config.json` `no_db`) |
 | `--json` | Emit JSON output (enabled by default) |
 
-Runs are saved to `runs.db` as `trigger_intents` with `actor = "agent"`. An
+Runs are saved to `runs.db` as `trigger_intents` with `actor = "agent"` unless
+no-database mode is active (in which case no database file is created or
+modified and `intent_id` is omitted). An
 open JenkTui TUI watches SQLite change tokens, tracks the queued build to
 completion, and shows it in **My Runs** with the `agent` label. Without
 `--wait`, the CLI does not run a completion poll loop; with `--wait`, it polls

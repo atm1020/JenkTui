@@ -15,11 +15,12 @@ import (
 
 func testAbortRunner(abortFn func(ctx context.Context, settings Settings, job, buildID string) (AbortOutcome, error)) Runner {
 	return Runner{
-		LoadSettings: func(serverID string) (Settings, error) {
-			id := serverID
+		LoadSettings: func(opts SettingsOptions) (Settings, error) {
+			id := opts.ServerID
 			if id == "" {
 				id = "local"
 			}
+			noDB := opts.NoDB != nil && *opts.NoDB
 			return Settings{
 				Server: serverconfig.ServerConfig{
 					ID:         id,
@@ -30,6 +31,7 @@ func testAbortRunner(abortFn func(ctx context.Context, settings Settings, job, b
 				},
 				DataDir:        "/tmp/unused",
 				RequestTimeout: 5 * time.Second,
+				NoDB:           noDB,
 			}, nil
 		},
 		AbortBuild: abortFn,

@@ -26,16 +26,10 @@ type Session struct {
 // Open connects a Service to server and the SQLite store at dataDir/runs.db.
 // Call Close when finished.
 func Open(server serverconfig.ServerConfig, dataDir string, actor Actor) (*Session, error) {
-	if err := actor.Validate(); err != nil {
-		return nil, err
-	}
-	httpClient, err := jenkinshttp.New(jenkinshttp.Options{CACertPath: server.CACertPath})
+	jenkins, httpClient, err := openJenkins(server, actor)
 	if err != nil {
 		return nil, err
 	}
-	jenkins := gojenkins.CreateJenkins(httpClient, server.JenkinsURL, server.Username, server.APIToken)
-	jenkins.SetLogger(stdlog.New(io.Discard, "", 0))
-
 	runStore := store.NewForServer(dataDir, server.ID)
 	tracker := storeTracker{store: runStore}
 	return &Session{
@@ -43,6 +37,33 @@ func Open(server serverconfig.ServerConfig, dataDir string, actor Actor) (*Sessi
 		store:      runStore,
 		httpClient: httpClient,
 	}, nil
+}
+
+// OpenWithoutStore connects a Service to server without opening or creating any
+// SQLite store. Triggers run through the explicit untracked path and persist no
+// intents. Call Close when finished.
+func OpenWithoutStore(server serverconfig.ServerConfig, actor Actor) (*Session, error) {
+	jenkins, httpClient, err := openJenkins(server, actor)
+	if err != nil {
+		return nil, err
+	}
+	return &Session{
+		Service:    NewUntracked(jenkins, actor),
+		httpClient: httpClient,
+	}, nil
+}
+
+func openJenkins(server serverconfig.ServerConfig, actor Actor) (*gojenkins.Jenkins, *http.Client, error) {
+	if err := actor.Validate(); err != nil {
+		return nil, nil, err
+	}
+	httpClient, err := jenkinshttp.New(jenkinshttp.Options{CACertPath: server.CACertPath})
+	if err != nil {
+		return nil, nil, err
+	}
+	jenkins := gojenkins.CreateJenkins(httpClient, server.JenkinsURL, server.Username, server.APIToken)
+	jenkins.SetLogger(stdlog.New(io.Discard, "", 0))
+	return jenkins, httpClient, nil
 }
 
 // Close releases pooled HTTP connections and closes the underlying SQLite store.

@@ -76,9 +76,10 @@ type TriggerResult struct {
 // Service runs operations against one Jenkins server. It is cheap to create;
 // build a new one rather than keeping it across a server switch.
 type Service struct {
-	jenkins *gojenkins.Jenkins
-	tracker Tracker
-	actor   Actor
+	jenkins   *gojenkins.Jenkins
+	tracker   Tracker
+	actor     Actor
+	untracked bool
 }
 
 // New creates a Service. ResolveJob needs jenkins and Trigger needs tracker;
@@ -86,6 +87,13 @@ type Service struct {
 // invalid actor before calling Jenkins.
 func New(jenkins *gojenkins.Jenkins, tracker Tracker, actor Actor) *Service {
 	return &Service{jenkins: jenkins, tracker: tracker, actor: actor}
+}
+
+// NewUntracked creates a Service that explicitly runs without a trigger tracker
+// or database. Unlike passing a nil tracker to New (which fails Trigger), this
+// opts in to invoking Jenkins directly without persisting trigger intents.
+func NewUntracked(jenkins *gojenkins.Jenkins, actor Actor) *Service {
+	return &Service{jenkins: jenkins, actor: actor, untracked: true}
 }
 
 // ResolveJob loads the job a URL names.
@@ -125,9 +133,12 @@ func (s *Service) TriggerJob(ctx context.Context, jobURL string, params map[stri
 	return outcome, err
 }
 
-// Trigger starts a build. The intent is persisted before Jenkins is called so a
-// queue receipt is never lost. If saving that receipt fails, the result still
-// carries the queue ID next to the error, because the build is already queued.
+// Trigger starts a build. When constructed with New, the intent is persisted
+// before Jenkins is called so a queue receipt is never lost; a nil tracker
+// fails before reaching Jenkins. When constructed with NewUntracked, Jenkins is
+// invoked directly with no intent persisted and an empty IntentID. If saving an
+// accepted receipt fails, the result still carries the queue ID next to the
+// error, because the build is already queued.
 func (s *Service) Trigger(ctx context.Context, job *gojenkins.Job, params map[string]string) (TriggerResult, error) {
 	if job == nil {
 		return TriggerResult{}, ErrNoJob
@@ -136,11 +147,7 @@ func (s *Service) Trigger(ctx context.Context, job *gojenkins.Job, params map[st
 	maps.Copy(values, params)
 	values["delay"] = "0sec"
 
-	intent, err := poll.NewTriggerIntent(s.actor, job.GetDetails().URL, poll.KnownBuildBaseline(job), time.Now())
-	if err != nil {
-		return TriggerResult{}, &StepError{Step: StepPrepareTrigger, Err: err}
-	}
-	queueID, err := poll.CoordinateTrigger(ctx, s.tracker, intent, func(ctx context.Context) (int64, error) {
+	invoke := func(ctx context.Context) (int64, error) {
 		id, err := job.InvokeSimple(ctx, values)
 		if err != nil {
 			return 0, err
@@ -149,7 +156,25 @@ func (s *Service) Trigger(ctx context.Context, job *gojenkins.Job, params map[st
 			return 0, errors.New("jenkins accepted the build trigger without returning a valid queue ID")
 		}
 		return id, nil
-	})
+	}
+
+	if s.untracked {
+		if err := s.actor.Validate(); err != nil {
+			return TriggerResult{}, &StepError{Step: StepPrepareTrigger, Err: err}
+		}
+		queueID, err := invoke(ctx)
+		result := TriggerResult{QueueID: queueID}
+		if err != nil {
+			return result, &StepError{Step: StepTrigger, Err: err}
+		}
+		return result, nil
+	}
+
+	intent, err := poll.NewTriggerIntent(s.actor, job.GetDetails().URL, poll.KnownBuildBaseline(job), time.Now())
+	if err != nil {
+		return TriggerResult{}, &StepError{Step: StepPrepareTrigger, Err: err}
+	}
+	queueID, err := poll.CoordinateTrigger(ctx, s.tracker, intent, invoke)
 	result := TriggerResult{IntentID: intent.IntentID, QueueID: queueID}
 	if err != nil {
 		return result, &StepError{Step: StepTrigger, Err: err}

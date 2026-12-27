@@ -56,6 +56,9 @@ type Config struct {
 	// LastServerID is the ID of the last connected-to server (see ServerConfig.ID).
 	// Used to skip the server selector dialog on startup when it's still valid.
 	LastServerID string `json:"last_server_id"`
+	// NoDB disables opening or writing runs.db in jenktui-cli. Overridden by
+	// JENKTUI_NO_DB and --no-db.
+	NoDB bool `json:"no_db,omitempty"`
 }
 
 const (

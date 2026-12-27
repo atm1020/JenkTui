@@ -16,11 +16,12 @@ import (
 
 func testRunner(triggerFn func(ctx context.Context, settings Settings, job string, params map[string]string) (core.TriggerOutcome, error)) Runner {
 	return Runner{
-		LoadSettings: func(serverID string) (Settings, error) {
-			id := serverID
+		LoadSettings: func(opts SettingsOptions) (Settings, error) {
+			id := opts.ServerID
 			if id == "" {
 				id = "local"
 			}
+			noDB := opts.NoDB != nil && *opts.NoDB
 			return Settings{
 				Server: serverconfig.ServerConfig{
 					ID:         id,
@@ -31,6 +32,7 @@ func testRunner(triggerFn func(ctx context.Context, settings Settings, job strin
 				},
 				DataDir:        "/tmp/unused",
 				RequestTimeout: 5 * time.Second,
+				NoDB:           noDB,
 			}, nil
 		},
 		TriggerJob: triggerFn,
@@ -191,6 +193,54 @@ func TestTriggerContract(t *testing.T) {
 		}
 		if out.OK || out.Status != "error" || out.Error == nil || out.Error.Code != "job_lookup_failed" {
 			t.Fatalf("unexpected output: %+v", out)
+		}
+	})
+
+	t.Run("no-db flag passes override and omits empty intent_id", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name     string
+			args     []string
+			wantNil  bool
+			wantFlag bool
+		}{
+			{name: "omitted", args: []string{"trigger", "job"}, wantNil: true},
+			{name: "enabled", args: []string{"trigger", "--no-db", "job"}, wantFlag: true},
+			{name: "explicit true", args: []string{"trigger", "--no-db=true", "job"}, wantFlag: true},
+			{name: "explicit false", args: []string{"trigger", "--no-db=false", "job"}, wantFlag: false},
+		}
+
+		for _, tc := range cases {
+			var gotOpts SettingsOptions
+			r := Runner{
+				LoadSettings: func(opts SettingsOptions) (Settings, error) {
+					gotOpts = opts
+					return Settings{
+						Server:         serverconfig.ServerConfig{ID: "local"},
+						RequestTimeout: 5 * time.Second,
+						NoDB:           opts.NoDB != nil && *opts.NoDB,
+					}, nil
+				},
+				TriggerJob: func(_ context.Context, _ Settings, _ string, _ map[string]string) (core.TriggerOutcome, error) {
+					return core.TriggerOutcome{JobName: "job", QueueID: 9}, nil
+				},
+			}
+
+			var stdout, stderr bytes.Buffer
+			code := r.Run(context.Background(), tc.args, &stdout, &stderr)
+			if code != ExitOK {
+				t.Fatalf("%s: code = %d, want %d; stdout=%s", tc.name, code, ExitOK, stdout.String())
+			}
+			if tc.wantNil && gotOpts.NoDB != nil {
+				t.Fatalf("%s: got NoDB=%v, want nil", tc.name, *gotOpts.NoDB)
+			}
+			if !tc.wantNil && (gotOpts.NoDB == nil || *gotOpts.NoDB != tc.wantFlag) {
+				t.Fatalf("%s: got NoDB=%v, want %v", tc.name, gotOpts.NoDB, tc.wantFlag)
+			}
+			if strings.Contains(stdout.String(), `"intent_id"`) {
+				t.Fatalf("%s: expected intent_id omitted when empty, got %s", tc.name, stdout.String())
+			}
 		}
 	})
 

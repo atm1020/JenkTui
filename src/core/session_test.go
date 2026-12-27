@@ -193,4 +193,51 @@ func TestOpenTriggerJobContract(t *testing.T) {
 			t.Fatalf("intents = %+v, want 1 prepared agent intent", intents)
 		}
 	})
+
+	t.Run("OpenWithoutStore triggers without creating a store or intent id", func(t *testing.T) {
+		t.Parallel()
+
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodPost:
+				w.Header().Set("Location", "http://"+r.Host+"/queue/item/55/")
+				w.WriteHeader(http.StatusCreated)
+			case r.URL.Path == "/job/Team/job/nodb/api/json":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"name":            "nodb",
+					"url":             "http://" + r.Host + "/job/Team/job/nodb/",
+					"nextBuildNumber": 3,
+				})
+			case r.URL.Path == "/crumbIssuer/api/json":
+				_ = json.NewEncoder(w).Encode(map[string]string{})
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer server.Close()
+
+		cfg := serverconfig.ServerConfig{
+			ID:         "local",
+			Name:       "Local",
+			JenkinsURL: server.URL,
+			Username:   "testuser",
+			APIToken:   "test-token",
+		}
+		sess, err := OpenWithoutStore(cfg, ActorAgent)
+		if err != nil {
+			t.Fatalf("OpenWithoutStore error: %v", err)
+		}
+		defer func() { _ = sess.Close() }()
+		if sess.store != nil {
+			t.Fatalf("expected nil store in OpenWithoutStore session")
+		}
+
+		outcome, err := sess.Service.TriggerJob(context.Background(), "Team/nodb", nil)
+		if err != nil {
+			t.Fatalf("TriggerJob error: %v", err)
+		}
+		if outcome.QueueID != 55 || outcome.IntentID != "" || outcome.JobName != "nodb" {
+			t.Fatalf("unexpected outcome: %+v", outcome)
+		}
+	})
 }

@@ -77,6 +77,12 @@ Subcommands:
   version    Print shared build version information as JSON
   help       Show this help text
 
+Database mode:
+  By default, trigger persists intents to runs.db. To run without a database:
+    --no-db / --no-db=false   Flag (highest priority)
+    JENKTUI_NO_DB=<bool>      Environment variable (overrides config.json)
+    "no_db": true             Setting in config.json (lowest priority)
+
 Exit codes:
   0  Success
   1  General error (config, store, lookup, or unexpected failure)

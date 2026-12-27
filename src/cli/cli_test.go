@@ -81,6 +81,130 @@ func TestRunHelp(t *testing.T) {
 	}
 }
 
+func TestResolveNoDB(t *testing.T) {
+	t.Parallel()
+	b := func(v bool) *bool { return &v }
+
+	tests := []struct {
+		name    string
+		cfg     bool
+		env     string
+		flag    *bool
+		want    bool
+		wantErr bool
+	}{
+		{name: "all default", want: false},
+		{name: "config enables no-db", cfg: true, want: true},
+		{name: "empty env falls through to config", cfg: true, env: "", want: true},
+		{name: "env true overrides config false", cfg: false, env: "true", want: true},
+		{name: "env 1 overrides config false", cfg: false, env: "1", want: true},
+		{name: "env false overrides config true", cfg: true, env: "false", want: false},
+		{name: "env 0 overrides config true", cfg: true, env: "0", want: false},
+		{name: "flag true overrides env false and config false", cfg: false, env: "false", flag: b(true), want: true},
+		{name: "flag false overrides env true and config true", cfg: true, env: "true", flag: b(false), want: false},
+		{name: "flag overrides invalid env", cfg: false, env: "not-a-bool", flag: b(true), want: true},
+		{name: "invalid env returns error", cfg: false, env: "maybe", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := ResolveNoDB(tt.cfg, tt.env, tt.flag)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("expected error, got nil")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != tt.want {
+				t.Fatalf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestResolveSettingsNoDBSkipsDataDir(t *testing.T) {
+	server := []serverconfig.ServerConfig{
+		{
+			ID:         "local",
+			Name:       "Local",
+			JenkinsURL: "http://127.0.0.1:8080",
+			Username:   "testuser",
+			APIToken:   "test-token",
+		},
+	}
+	b := func(v bool) *bool { return &v }
+
+	t.Run("config no_db true skips data dir", func(t *testing.T) {
+		t.Setenv(EnvNoDB, "")
+		cfgDir := t.TempDir()
+		if err := serverconfig.Save(cfgDir, server); err != nil {
+			t.Fatalf("save server config: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(cfgDir, config.ConfigFileName), []byte(`{"no_db":true}`), 0o600); err != nil {
+			t.Fatalf("write config.json: %v", err)
+		}
+		called := false
+		got, err := resolveSettings(cfgDir, "", nil, func() (string, error) {
+			called = true
+			return "/should-not-be-used", nil
+		})
+		if err != nil {
+			t.Fatalf("resolveSettings error: %v", err)
+		}
+		if !got.NoDB || called || got.DataDir != "" {
+			t.Fatalf("got=%+v called=%v, want NoDB=true called=false DataDir=\"\"", got, called)
+		}
+	})
+
+	t.Run("env overrides config no_db false and skips data dir", func(t *testing.T) {
+		t.Setenv(EnvNoDB, "1")
+		cfgDir := t.TempDir()
+		if err := serverconfig.Save(cfgDir, server); err != nil {
+			t.Fatalf("save server config: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(cfgDir, config.ConfigFileName), []byte(`{"no_db":false}`), 0o600); err != nil {
+			t.Fatalf("write config.json: %v", err)
+		}
+		called := false
+		got, err := resolveSettings(cfgDir, "", nil, func() (string, error) {
+			called = true
+			return "/should-not-be-used", nil
+		})
+		if err != nil {
+			t.Fatalf("resolveSettings error: %v", err)
+		}
+		if !got.NoDB || called {
+			t.Fatalf("got=%+v called=%v, want NoDB=true called=false", got, called)
+		}
+	})
+
+	t.Run("flag false overrides env true and config true and resolves data dir", func(t *testing.T) {
+		t.Setenv(EnvNoDB, "true")
+		cfgDir := t.TempDir()
+		if err := serverconfig.Save(cfgDir, server); err != nil {
+			t.Fatalf("save server config: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(cfgDir, config.ConfigFileName), []byte(`{"no_db":true}`), 0o600); err != nil {
+			t.Fatalf("write config.json: %v", err)
+		}
+		called := false
+		got, err := resolveSettings(cfgDir, "", b(false), func() (string, error) {
+			called = true
+			return "/tmp/data", nil
+		})
+		if err != nil {
+			t.Fatalf("resolveSettings error: %v", err)
+		}
+		if got.NoDB || !called || got.DataDir != "/tmp/data" {
+			t.Fatalf("got=%+v called=%v, want NoDB=false called=true DataDir=/tmp/data", got, called)
+		}
+	})
+}
+
 func TestResolveSettings(t *testing.T) {
 	t.Parallel()
 	oneServer := []serverconfig.ServerConfig{

@@ -148,6 +148,43 @@ func TestTriggerWithoutTrackerDoesNotReachJenkins(t *testing.T) {
 	}
 }
 
+func TestNewUntrackedTrigger(t *testing.T) {
+	t.Run("invokes jenkins directly with empty intent id", func(t *testing.T) {
+		job, posts := demoJob(t, queued)
+		result, err := NewUntracked(job.Jenkins, ActorAgent).Trigger(context.Background(), job, map[string]string{"ENV": "ci"})
+		if err != nil {
+			t.Fatalf("error = %v, want none", err)
+		}
+		if posts.Load() != 1 || result.QueueID != 7 || result.IntentID != "" {
+			t.Fatalf("posts=%d result=%+v, want posts=1 queueID=7 intentID=\"\"", posts.Load(), result)
+		}
+	})
+
+	t.Run("invalid actor refused before reaching jenkins", func(t *testing.T) {
+		job, posts := demoJob(t, queued)
+		if _, err := NewUntracked(job.Jenkins, "robot").Trigger(context.Background(), job, nil); err == nil {
+			t.Fatal("error = nil, want invalid actor error")
+		}
+		if posts.Load() != 0 {
+			t.Fatalf("posts = %d, want none", posts.Load())
+		}
+	})
+
+	t.Run("jenkins rejection returns StepTrigger error", func(t *testing.T) {
+		job, posts := demoJob(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+		})
+		result, err := NewUntracked(job.Jenkins, ActorAgent).Trigger(context.Background(), job, nil)
+		var stepErr *StepError
+		if !errors.As(err, &stepErr) || stepErr.Step != StepTrigger {
+			t.Fatalf("error = %#v, want StepTrigger error", err)
+		}
+		if posts.Load() != 1 || result.IntentID != "" || result.QueueID != 0 {
+			t.Fatalf("posts=%d result=%+v", posts.Load(), result)
+		}
+	})
+}
+
 func TestReplay(t *testing.T) {
 	ok := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
 	tests := []struct {
