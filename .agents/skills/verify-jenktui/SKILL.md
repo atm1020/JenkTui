@@ -287,16 +287,17 @@ every entry point it lists.
 
 ## Watching a run
 
-A human can watch any RUN live from another terminal, without disturbing or
-resizing it:
+A human can watch any RUN live from another terminal without attaching a tmux
+client, disturbing it, or resizing it:
 
 ```bash
-$J attach <RUN>          # read-only, ignore-size; detach with Ctrl+b d
+$J attach <RUN>          # polls capture-pane -p -e; Ctrl+C stops
 ```
 
-To follow an E2E suite run automatically across scenarios (attaches read-only
-to the newest live E2E runner socket matching `jtv-<digits>-<8hex>-NN-<scenario>`
-owned by your user under `${TMUX_TMPDIR:-/tmp}/tmux-<uid>/`):
+To follow an E2E suite run automatically across scenarios (polls
+`tmux capture-pane -p -e -t jt` on the newest live E2E runner socket matching
+`jtv-<digits>-<8hex>-NN-<scenario>` owned by your user under
+`${TMUX_TMPDIR:-/tmp}/tmux-<uid>/`):
 
 ```bash
 $J watch                 # exits 1 if no E2E run is active
@@ -309,13 +310,14 @@ Manual instances (e.g. `jtv-demo`) are ignored by default and logged with the
 and switches away from a manual session as soon as a live E2E session appears
 (leaving the manual session running).
 
-Both commands only touch `jtv-*` sockets owned by the current user and never
-send keys, create, or kill tmux servers. Press `Ctrl+b d` while attached to
-detach and stop `watch` cleanly (`Ctrl+C` stops it while waiting between
-scenarios). The driver's `window-size manual` setting pins the app's pane
-size; `-f ignore-size` is passed as well but does not prevent resizing a lone
-client on all tmux versions. Use a viewer terminal of at least 160x45 to see
-the whole screen.
+Neither command attaches a tmux client (`tmux attach -r` causes `tmux send-keys`
+from the driver or E2E suite to fail with `client is read-only`). Both commands
+only touch `jtv-*` sockets owned by the current user and never attach, send
+keys, resize, use `pipe-pane`, create, or kill tmux servers. Each frame shows
+the socket name and pane size; if your terminal is smaller than the pane,
+output is cropped with a clear marker. Press `Ctrl+C` at any time to stop and
+restore your terminal. Use a viewer terminal of at least 160x45 to see the
+whole screen.
 
 ## Evidence
 

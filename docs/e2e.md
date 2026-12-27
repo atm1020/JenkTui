@@ -101,17 +101,18 @@ A summary with a removed scenario or changed suite/route set is rejected rather 
 
 ## Watching a run locally
 
-To watch a live `jt up` instance from another terminal without resizing it or
-sending keys:
+To watch a live `jt up` instance from another terminal without attaching a tmux
+client, resizing it, or sending keys:
 
 ```bash
-go run ./dev/jt attach <RUN>     # read-only, ignore-size; detach with Ctrl+b d
+go run ./dev/jt attach <RUN>     # polls capture-pane -p -e; Ctrl+C stops
 ```
 
-To follow an E2E suite run across scenario restarts (attaches read-only to the
-newest live E2E runner socket matching `jtv-<digits>-<8hex>-NN-<scenario>` owned
-by your user under `${TMUX_TMPDIR:-/tmp}/tmux-<uid>/`, and reattaches
-automatically when the next scenario starts):
+To follow an E2E suite run across scenario restarts (polls
+`tmux capture-pane -p -e -t jt` on the newest live E2E runner socket matching
+`jtv-<digits>-<8hex>-NN-<scenario>` owned by your user under
+`${TMUX_TMPDIR:-/tmp}/tmux-<uid>/`, and switches automatically when the next
+scenario starts):
 
 ```bash
 go run ./dev/jt watch             # exits 1 if no E2E run is active
@@ -120,19 +121,24 @@ go run ./dev/jt watch --gap 30s   # wait up to 30s between scenarios (default 15
 go run ./dev/jt watch --all       # fall back to manual jtv-* sessions when no E2E run is live
 ```
 
+Neither command attaches a tmux client (a read-only `tmux attach -r` client
+causes `tmux send-keys` from the driver or E2E suite to fail with
+`client is read-only`). Because viewing only polls `capture-pane`, `send-keys`
+keeps working normally and `Ctrl+C` exits immediately and restores your
+terminal.
+
 Manual instances such as `jtv-demo` (from `jt up demo`) are ignored by default
 so `watch` waits for real E2E scenarios instead of getting stuck on a
 long-lived manual session. When manual sessions are ignored, `watch` logs them
 with the `jt attach <RUN>` command to view one directly. With `--all`, `watch`
-still prefers live E2E sessions over manual ones, and if it is attached to a
+still prefers live E2E sessions over manual ones, and if it is viewing a
 manual session when a live E2E session appears it switches to that E2E session
 automatically (leaving the manual session running).
 
-Press `Ctrl+b d` while attached to detach and stop watching cleanly (`Ctrl+C`
-stops `watch` while waiting between scenarios). The driver's
-`window-size manual` setting pins the app's pane size; `-f ignore-size` is
-passed as well but does not prevent resizing a lone client on all tmux
-versions. Both commands only touch `jtv-*` sockets owned by the current user
+Each frame shows a one-line header with the socket name and pane size. If your
+viewer terminal is smaller than the pane, output is cropped with a clear marker
+and the target pane is never resized. Both commands only touch `jtv-*` sockets
+owned by the current user
 and never send keys, create, or kill tmux servers.
 
 ## Replay a recorded failure
