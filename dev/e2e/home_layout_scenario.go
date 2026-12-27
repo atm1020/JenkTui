@@ -10,10 +10,14 @@ import (
 )
 
 const (
-	scenarioHomeLayout120x35 = "home-layout-120x35"
-	scenarioHomeLayout80x24  = "home-layout-80x24"
-	scenarioHomeLayout48x20  = "home-layout-48x20"
-	scenarioHomeLayout20x20  = "home-layout-20x20"
+	scenarioHomeLayout120x35    = "home-layout-120x35"
+	scenarioHomeLayout80x24     = "home-layout-80x24"
+	scenarioHomeLayout48x20     = "home-layout-48x20"
+	scenarioHomeLayout20x20     = "home-layout-20x20"
+	scenarioTerminalMinSizeBdry = "terminal-min-size-boundaries"
+
+	minTerminalWidth  = 80
+	minTerminalHeight = 24
 )
 
 type homeLayoutSpec struct {
@@ -22,14 +26,15 @@ type homeLayoutSpec struct {
 	rows        int
 	wantLocal   bool
 	wantFullHlp bool
+	wantGuard   bool
 }
 
 var (
 	homeLayoutSpecs = []homeLayoutSpec{
 		{id: scenarioHomeLayout120x35, cols: 120, rows: 35, wantLocal: true, wantFullHlp: true},
 		{id: scenarioHomeLayout80x24, cols: 80, rows: 24, wantLocal: true, wantFullHlp: true},
-		{id: scenarioHomeLayout48x20, cols: 48, rows: 20, wantLocal: true, wantFullHlp: true},
-		{id: scenarioHomeLayout20x20, cols: 20, rows: 20, wantLocal: false, wantFullHlp: false},
+		{id: scenarioHomeLayout48x20, cols: 48, rows: 20, wantGuard: true},
+		{id: scenarioHomeLayout20x20, cols: 20, rows: 20, wantGuard: true},
 	}
 
 	sgrSeqPattern = regexp.MustCompile("\x1b\\[([0-9;:]*)m")
@@ -40,9 +45,9 @@ func registerHomeLayoutScenarios(reg *Registry) error {
 		s := spec
 		var routes []string
 		desc := fmt.Sprintf("Home splash and footer rendering at %dx%d with transparent surface", s.cols, s.rows)
-		if s.cols <= 48 {
-			routes = []string{"home-theme-help/narrow-footer"}
-			desc = fmt.Sprintf("Home footer degradation at narrow %dx%d terminal without losing route or wrapping", s.cols, s.rows)
+		if s.wantGuard {
+			routes = []string{"home-theme-help/min-terminal-size"}
+			desc = fmt.Sprintf("Minimum terminal size guard at %dx%d hides chrome and reports required 80x24 size", s.cols, s.rows)
 		} else {
 			routes = []string{"home-theme-help/start-single-server"}
 		}
@@ -59,7 +64,14 @@ func registerHomeLayoutScenarios(reg *Registry) error {
 			return err
 		}
 	}
-	return nil
+	return reg.Register(Scenario{
+		ID:          scenarioTerminalMinSizeBdry,
+		Routes:      []string{"home-theme-help/min-terminal-size"},
+		Suite:       "full",
+		SeedProfile: SeedProfileSmoke,
+		Description: "Terminal size boundary checks: 80x24 usable, 79x24 and 80x23 show resize guard, resize back recovers",
+		Run:         runTerminalMinSizeBoundaries,
+	})
 }
 
 func runHomeLayout(ctx context.Context, sc *ScenarioContext, spec homeLayoutSpec) error {
@@ -70,6 +82,16 @@ func runHomeLayout(ctx context.Context, sc *ScenarioContext, spec homeLayoutSpec
 	if err != nil {
 		return err
 	}
+	if spec.wantGuard {
+		if up.State != "terminal-too-small" {
+			return fmt.Errorf("expected initial state %q at %dx%d, got %q", "terminal-too-small", spec.cols, spec.rows, up.State)
+		}
+		if err := assertMinSizeGuardScreen(ctx, sc.Session(), spec.cols, spec.rows); err != nil {
+			return err
+		}
+		return snap(ctx, sc.Session(), fmt.Sprintf("home-%dx%d", spec.cols, spec.rows))
+	}
+
 	if up.State != "home" {
 		return fmt.Errorf("expected initial state %q, got %q", "home", up.State)
 	}
@@ -79,23 +101,113 @@ func runHomeLayout(ctx context.Context, sc *ScenarioContext, spec homeLayoutSpec
 		user = defaultJenkinsUser
 	}
 
-	if spec.cols >= 48 {
-		if err := assertHomeSplashFields(ctx, sc, user, spec); err != nil {
-			return err
-		}
-	} else {
-		if err := assertHomeUltraNarrowFooter(ctx, sc); err != nil {
-			return err
-		}
+	if err := assertHomeSplashFields(ctx, sc, user, spec); err != nil {
+		return err
 	}
 
 	if err := assertSurfaceBGLineCount(ctx, sc.Session(), 0, "home above footer"); err != nil {
 		return err
 	}
-	if err := snap(ctx, sc.Session(), fmt.Sprintf("home-%dx%d", spec.cols, spec.rows)); err != nil {
+	return snap(ctx, sc.Session(), fmt.Sprintf("home-%dx%d", spec.cols, spec.rows))
+}
+
+func runTerminalMinSizeBoundaries(ctx context.Context, sc *ScenarioContext) error {
+	if err := sc.VerifyBaseline(ctx); err != nil {
+		return fmt.Errorf("verifying Jenkins smoke baseline: %w", err)
+	}
+	up, err := sc.Start(ctx, WithTerminalSize(minTerminalWidth, minTerminalHeight))
+	if err != nil {
 		return err
 	}
+	if up.State != "home" {
+		return fmt.Errorf("expected initial state %q at 80x24, got %q", "home", up.State)
+	}
+	user := sc.Env.User
+	if user == "" {
+		user = defaultJenkinsUser
+	}
+	boundarySpec := homeLayoutSpec{cols: minTerminalWidth, rows: minTerminalHeight, wantLocal: true, wantFullHlp: true}
+	if err := assertHomeSplashFields(ctx, sc, user, boundarySpec); err != nil {
+		return err
+	}
+	if err := snap(ctx, sc.Session(), "boundary-80x24-initial"); err != nil {
+		return err
+	}
+
+	// One column short -> guard.
+	if err := sc.Session().Resize(ctx, minTerminalWidth-1, minTerminalHeight); err != nil {
+		return fmt.Errorf("resizing to 79x24: %w", err)
+	}
+	if err := assertMinSizeGuardScreen(ctx, sc.Session(), minTerminalWidth-1, minTerminalHeight); err != nil {
+		return err
+	}
+	if err := snap(ctx, sc.Session(), "boundary-79x24-guard"); err != nil {
+		return err
+	}
+
+	// One row short -> guard.
+	if err := sc.Session().Resize(ctx, minTerminalWidth, minTerminalHeight-1); err != nil {
+		return fmt.Errorf("resizing to 80x23: %w", err)
+	}
+	if err := assertMinSizeGuardScreen(ctx, sc.Session(), minTerminalWidth, minTerminalHeight-1); err != nil {
+		return err
+	}
+	if err := snap(ctx, sc.Session(), "boundary-80x23-guard"); err != nil {
+		return err
+	}
+
+	// Grow back to 80x24 -> home recovers intact.
+	if err := sc.Session().Resize(ctx, minTerminalWidth, minTerminalHeight); err != nil {
+		return fmt.Errorf("resizing back to 80x24: %w", err)
+	}
+	if err := assertHomeSplashFields(ctx, sc, user, boundarySpec); err != nil {
+		return fmt.Errorf("home did not recover after resize back to 80x24: %w", err)
+	}
+	if err := assertSurfaceBGLineCount(ctx, sc.Session(), 0, "home above footer after recovery"); err != nil {
+		return err
+	}
+	return snap(ctx, sc.Session(), "boundary-80x24-recovered")
+}
+
+func assertMinSizeGuardScreen(ctx context.Context, sess DriverSession, cols, rows int) error {
+	want := fmt.Sprintf("Terminal too small: need at least %dx%d, have %dx%d. Resize to continue.",
+		minTerminalWidth, minTerminalHeight, cols, rows)
+	words := strings.Fields(want)
+	quoted := make([]string, len(words))
+	for i, w := range words {
+		quoted[i] = regexp.QuoteMeta(w)
+	}
+	guardRe := regexp.MustCompile(strings.Join(quoted, `\s+`))
+
+	screen, err := sess.Wait(ctx, guardRe, driver.DefaultWaitTimeout)
+	if err != nil {
+		return fmt.Errorf("waiting for guard message %q on %dx%d screen: %w", want, cols, rows, err)
+	}
+	if strings.Contains(screen, "Server") || strings.Contains(screen, "? help") {
+		return fmt.Errorf("%dx%d guard screen leaked app chrome:\n%s", cols, rows, screen)
+	}
+	raw, err := sess.ScreenANSI(ctx)
+	if err != nil {
+		return fmt.Errorf("capturing ANSI for %dx%d guard: %w", cols, rows, err)
+	}
+	if got := countAllBackgroundLines(raw); got != 0 {
+		return fmt.Errorf("%dx%d guard screen: expected 0 line(s) with SGR 48 background escape, got %d", cols, rows, got)
+	}
 	return nil
+}
+
+func countAllBackgroundLines(ansiScreen string) int {
+	trimmed := strings.TrimRight(ansiScreen, "\n")
+	if trimmed == "" {
+		return 0
+	}
+	count := 0
+	for line := range strings.SplitSeq(trimmed, "\n") {
+		if lineHasSGRBackground(line) {
+			count++
+		}
+	}
+	return count
 }
 
 func assertHomeSplashFields(ctx context.Context, sc *ScenarioContext, user string, spec homeLayoutSpec) error {
@@ -127,22 +239,6 @@ func assertHomeSplashFields(ctx context.Context, sc *ScenarioContext, user strin
 	}
 	if _, err := sc.Session().WaitAssert(ctx, specCheck, driver.DefaultWaitTimeout); err != nil {
 		return fmt.Errorf("home %dx%d footer check failed: %w", spec.cols, spec.rows, err)
-	}
-	return nil
-}
-
-func assertHomeUltraNarrowFooter(ctx context.Context, sc *ScenarioContext) error {
-	specCheck := driver.CheckSpec{
-		Region: driver.FooterRegion(),
-		Clauses: []driver.Clause{
-			driver.Present("home"),
-			driver.Present("?"),
-			driver.Absent("? help"),
-			driver.Absent("Local"),
-		},
-	}
-	if _, err := sc.Session().WaitAssert(ctx, specCheck, driver.DefaultWaitTimeout); err != nil {
-		return fmt.Errorf("home 20x20 footer degradation check failed: %w", err)
 	}
 	return nil
 }

@@ -71,14 +71,14 @@
       "scenario": "home-layout-20x20",
       "suite": "full",
       "routes": [
-        "home-theme-help/narrow-footer"
+        "home-theme-help/min-terminal-size"
       ]
     },
     {
       "scenario": "home-layout-48x20",
       "suite": "full",
       "routes": [
-        "home-theme-help/narrow-footer"
+        "home-theme-help/min-terminal-size"
       ]
     },
     {
@@ -86,6 +86,13 @@
       "suite": "full",
       "routes": [
         "home-theme-help/start-single-server"
+      ]
+    },
+    {
+      "scenario": "terminal-min-size-boundaries",
+      "suite": "full",
+      "routes": [
+        "home-theme-help/min-terminal-size"
       ]
     },
     {

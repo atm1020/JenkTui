@@ -66,7 +66,7 @@
       {"id":"start-remembered-server","entry":"Launch with multiple servers and a valid remembered server","outcome":"Reach authenticated home without prompting"},
       {"id":"start-from-picker","entry":"Startup server picker → Enter","outcome":"Reach home for the selected server"},
       {"id":"return-home","entry":"Job page → b with home immediately behind it","outcome":"Return to the active home breadcrumb"},
-      {"id":"narrow-footer","entry":"Home at narrow terminal widths","outcome":"Degrade the identity badge and help hint without losing the route"},
+      {"id":"min-terminal-size","entry":"Terminal smaller than 80x24 at startup or on resize","outcome":"Show centered resize guard without chrome, allow only quit/Ctrl+C, and recover on resize"},
       {"id":"theme-key","entry":"Home → Ctrl+T → j → Enter","outcome":"Open theme selection and save the selected theme"},
       {"id":"theme-palette","entry":"P → Change Theme","outcome":"Open theme selection"},
       {"id":"theme-restart","entry":"Save theme → restart with same state → Ctrl+T","outcome":"Show the persisted theme as active"},
