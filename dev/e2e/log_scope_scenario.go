@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/atm1020/jenktui/dev/driver"
@@ -228,10 +227,7 @@ func verifyLogSidebarLifecycle(ctx context.Context, sess DriverSession, buildNum
 	); err != nil {
 		return err
 	}
-	// Reset stage selection to stages[0] so inline focus test starts consistently.
-	if err := sess.SendKeys(ctx, "k"); err != nil {
-		return fmt.Errorf("returning to first stage with k: %w", err)
-	}
+	// Confirm stage[0] is selected after 1 unzoomed (do NOT send k, since k wraps index 0 -> last stage).
 	if err := mustWait(ctx, sess, fmt.Sprintf("verifying stage %q selected before inline focus test", stages[0].Name),
 		driver.PaneRegionRegex(navStagesRe),
 		selectedStage(stages[0].Name),
@@ -280,12 +276,9 @@ func verifyLogInlineFocusAndSearchBridge(ctx context.Context, sess DriverSession
 	stepsPane := driver.PaneRegionRegex(navStepsRe)
 	logPane := driver.PaneRegionRegex(navLogRe)
 
-	// Focus [1] stages -> move selection to stages[0] (in case earlier zoom/sidebar left a later stage selected).
+	// Focus [1] stages -> verify stages[0] is selected, then j moves to stages[1] and updates [2] steps.
 	if err := sess.SendKeys(ctx, "1"); err != nil {
 		return fmt.Errorf("focusing [1] stages: %w", err)
-	}
-	if err := sess.SendKeys(ctx, slices.Repeat([]string{"k"}, len(stages))...); err != nil {
-		return fmt.Errorf("moving to first stage in [1] stages: %w", err)
 	}
 	if err := mustWait(ctx, sess, fmt.Sprintf("verifying initial stage %q selected in [1] stages", stages[0].Name),
 		stagesPane, selectedStage(stages[0].Name)); err != nil {
