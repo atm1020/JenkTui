@@ -86,6 +86,57 @@ func runParamBuildsDynamic(ctx context.Context, sc *ScenarioContext) error {
 		return err
 	}
 
+	// Cancel-with-edits check: change ENV to staging, Escape, verify no side effects and defaults restored.
+	envPicker := driver.DialogRegion("ENV")
+	if err := sess.SendKeys(ctx, "Enter"); err != nil {
+		return fmt.Errorf("opening ENV picker for cancel check: %w", err)
+	}
+	if err := mustWait(ctx, sess, "waiting for ENV choices for cancel check", envPicker, driver.Present("staging")); err != nil {
+		return err
+	}
+	if err := sess.SendKeys(ctx, "j", "Enter"); err != nil {
+		return fmt.Errorf("selecting staging ENV before cancel: %w", err)
+	}
+	if err := sess.WaitRegionGone(ctx, envPicker, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("waiting for ENV picker to close before cancel: %w", err)
+	}
+	if err := mustWait(ctx, sess, "verifying staging ENV visible before cancel", dialog, driver.Present("staging"), driver.Absent("loading choices")); err != nil {
+		return err
+	}
+	if err := sess.SendKeys(ctx, "Escape"); err != nil {
+		return fmt.Errorf("cancelling dynamic parameter form: %w", err)
+	}
+	if err := sess.WaitRegionGone(ctx, dialog, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("waiting for dynamic parameter dialog to close on cancel: %w", err)
+	}
+	if err := mustWait(ctx, sess, "waiting for dynamic cancel toast", driver.FooterRegion(), driver.Present("Build trigger aborted")); err != nil {
+		return err
+	}
+	afterCancel, err := observeJobState(ctx, sess, dynRefJobAPI, "Jenkins after dynamic param cancel")
+	if err != nil {
+		return err
+	}
+	if err := validateTriggerCancellation(baseline, afterCancel); err != nil {
+		return fmt.Errorf("cancelling dynamic parameter form changed Jenkins: %w", err)
+	}
+	if err := assertTableRowCount(ctx, sess, "trigger_intents", 0); err != nil {
+		return err
+	}
+	if err := assertTableRowCount(ctx, sess, "runs", 0); err != nil {
+		return err
+	}
+	if err := openParamForm(ctx, sess, dynRefDialogTitle, "ENV"); err != nil {
+		return err
+	}
+	if err := mustWait(ctx, sess, "verifying dynamic defaults restored after cancel",
+		dialog,
+		driver.Absent("loading choices"),
+		driver.Present("dev"),
+		driver.Absent("staging"),
+	); err != nil {
+		return err
+	}
+
 	// Select search-v2 in FEATURES while ENV == dev.
 	if err := sess.SendKeys(ctx, "Tab"); err != nil {
 		return fmt.Errorf("tabbing to FEATURES: %w", err)
@@ -122,7 +173,6 @@ func runParamBuildsDynamic(ctx context.Context, sc *ScenarioContext) error {
 	if err := sess.SendKeys(ctx, "Enter"); err != nil {
 		return fmt.Errorf("opening ENV picker: %w", err)
 	}
-	envPicker := driver.DialogRegion("ENV")
 	if err := mustWait(ctx, sess, "waiting for ENV choices", envPicker, driver.Present("production")); err != nil {
 		return err
 	}

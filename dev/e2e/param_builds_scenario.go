@@ -243,7 +243,7 @@ func runParamBuildsOrdinary(ctx context.Context, sc *ScenarioContext) error {
 	}
 
 	// 6. Open My Runs and verify Ctrl+B opens the parameter form (params-from-my-runs).
-	return verifyParamFormFromMyRuns(ctx, sess, allParamJobName, build.Number)
+	return verifyParamFormFromMyRuns(ctx, sess, build.Number)
 }
 
 func openParamForm(ctx context.Context, sess DriverSession, title, subtitle string) error {
@@ -276,6 +276,16 @@ func openAndCancelParamForm(ctx context.Context, sess DriverSession, baseline tr
 	if err := snap(ctx, sess, "param-01b-defaults"); err != nil {
 		return err
 	}
+	const draftAppName = "cancel-draft"
+	if err := clearField(ctx, sess, 20); err != nil {
+		return fmt.Errorf("clearing APP_NAME before cancel: %w", err)
+	}
+	if err := sess.Type(ctx, draftAppName); err != nil {
+		return fmt.Errorf("typing draft APP_NAME before cancel: %w", err)
+	}
+	if err := mustWait(ctx, sess, "verifying draft APP_NAME visible before cancel", dialog, driver.Present(draftAppName)); err != nil {
+		return err
+	}
 	if err := sess.SendKeys(ctx, "Escape"); err != nil {
 		return fmt.Errorf("cancelling parameter form: %w", err)
 	}
@@ -295,12 +305,32 @@ func openAndCancelParamForm(ctx context.Context, sess DriverSession, baseline tr
 	if err := validateTriggerCancellation(baseline, after); err != nil {
 		return fmt.Errorf("cancelling parameter form changed Jenkins: %w", err)
 	}
-	return assertTableRowCount(ctx, sess, "trigger_intents", 0)
+	if err := assertTableRowCount(ctx, sess, "trigger_intents", 0); err != nil {
+		return err
+	}
+	if err := assertTableRowCount(ctx, sess, "runs", 0); err != nil {
+		return err
+	}
+	// Reopen and confirm edits were discarded and defaults restored.
+	if err := openParamForm(ctx, sess, allParamDialogTitle, "APP_NAME"); err != nil {
+		return err
+	}
+	if err := mustWait(ctx, sess, "verifying defaults restored after cancel",
+		dialog,
+		driver.Present("my-service"),
+		driver.Absent(draftAppName),
+	); err != nil {
+		return err
+	}
+	if err := sess.SendKeys(ctx, "Escape"); err != nil {
+		return fmt.Errorf("closing reopened parameter form: %w", err)
+	}
+	return sess.WaitRegionGone(ctx, dialog, driver.DefaultWaitTimeout)
 }
 
 func fillOrdinaryParamForm(ctx context.Context, sess DriverSession, appName, changelog, region, secret string) error {
 	dialog := driver.DialogRegion(allParamDialogTitle)
-	// APP_NAME (string): clear default "my-service" (10 chars) and type synthetic value.
+	// APP_NAME (string): clear default "my-service" and type synthetic value.
 	if err := clearField(ctx, sess, 20); err != nil {
 		return fmt.Errorf("clearing APP_NAME: %w", err)
 	}
@@ -357,14 +387,18 @@ func fillOrdinaryParamForm(ctx context.Context, sess DriverSession, appName, cha
 		return err
 	}
 
-	// Move to SECRET_KEY (password): type non-sensitive synthetic value and verify it is not echoed in plaintext.
+	// Move to SECRET_KEY (password): type non-sensitive synthetic value and verify all chars arrive masked.
 	if err := sess.SendKeys(ctx, "Tab"); err != nil {
 		return fmt.Errorf("tabbing to SECRET_KEY: %w", err)
 	}
 	if err := sess.Type(ctx, secret); err != nil {
 		return fmt.Errorf("typing SECRET_KEY: %w", err)
 	}
-	return mustWait(ctx, sess, "verifying SECRET_KEY masked (plaintext absent)", dialog, driver.Absent(secret))
+	return mustWait(ctx, sess, "verifying SECRET_KEY masked (plaintext absent)",
+		dialog,
+		driver.Present(strings.Repeat("*", len(secret))),
+		driver.Absent(secret),
+	)
 }
 
 func clearField(ctx context.Context, sess DriverSession, count int) error {
@@ -397,6 +431,14 @@ func verifyParamFormFromBuild(ctx context.Context, sess DriverSession, buildNum 
 	if err := openParamForm(ctx, sess, allParamDialogTitle, "APP_NAME"); err != nil {
 		return fmt.Errorf("opening parameter form from build page: %w", err)
 	}
+	if err := mustWait(ctx, sess, "verifying default form opened from build page",
+		driver.DialogRegion(allParamDialogTitle),
+		driver.Present("APP_NAME"),
+		driver.Present("my-service"),
+		driver.Present("us-east-1"),
+	); err != nil {
+		return err
+	}
 	if err := snap(ctx, sess, "param-05-from-build"); err != nil {
 		return err
 	}
@@ -406,19 +448,27 @@ func verifyParamFormFromBuild(ctx context.Context, sess DriverSession, buildNum 
 	return sess.WaitRegionGone(ctx, driver.DialogRegion(allParamDialogTitle), driver.DefaultWaitTimeout)
 }
 
-func verifyParamFormFromMyRuns(ctx context.Context, sess DriverSession, jobName string, buildNum int64) error {
+func verifyParamFormFromMyRuns(ctx context.Context, sess DriverSession, buildNum int64) error {
 	if err := sess.SendKeys(ctx, "m"); err != nil {
 		return fmt.Errorf("opening My Runs: %w", err)
 	}
 	if err := mustWait(ctx, sess, "waiting for Local My Runs", driver.FooterRegion(), driver.PresentRegex(localMyRuns)); err != nil {
 		return err
 	}
-	rowRe := regexp.MustCompile(fmt.Sprintf(`%s.*#%d`, regexp.QuoteMeta(jobName), buildNum))
-	if err := mustWait(ctx, sess, "waiting for param build row in My Runs", driver.ScreenRegion(), driver.PresentRegex(rowRe)); err != nil {
+	rowRe := regexp.MustCompile(fmt.Sprintf(`%s[[:blank:]]+#%d[[:blank:]]+\S+[[:blank:]]+Success\b`, regexp.QuoteMeta(allParamJobDisplay), buildNum))
+	if err := mustWait(ctx, sess, "waiting for param build row in My Runs", driver.PaneRegion("runs"), driver.PresentRegex(rowRe)); err != nil {
 		return err
 	}
 	if err := openParamForm(ctx, sess, allParamDialogTitle, "APP_NAME"); err != nil {
 		return fmt.Errorf("opening parameter form from My Runs: %w", err)
+	}
+	if err := mustWait(ctx, sess, "verifying default form opened from My Runs",
+		driver.DialogRegion(allParamDialogTitle),
+		driver.Present("APP_NAME"),
+		driver.Present("my-service"),
+		driver.Present("us-east-1"),
+	); err != nil {
+		return err
 	}
 	if err := snap(ctx, sess, "param-06-from-my-runs"); err != nil {
 		return err
