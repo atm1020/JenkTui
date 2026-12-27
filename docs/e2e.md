@@ -143,6 +143,8 @@ mkdir -p dist
 bash dev/pre2e/run-live.sh smoke dist/pr-smoke    # or full dist/pr-full; run only the selected suite
 ```
 
+In [`dev/docker/plugins.txt`](../dev/docker/plugins.txt), `uno-choice` is pinned to `2.8.11` (ATM-74) because `2.8.12+` removed `doUpdate` and changed `getChoicesForUI`, which breaks JenkTui. Raising this pin is a deliberate, reviewed change that must rerun the full E2E suite.
+
 The wrapper leaves Jenkins and session state disposable, removes its raw scratch evidence, and reports wall time including builds and cleanup. The runner also logs cold Jenkins startup and fixture preparation time; image build time is separate. The initial targets (not pass/fail thresholds) are five minutes for smoke (`E2E_TARGET_SECONDS=300`, `E2E_TIMEOUT=8m`) and 30 minutes for full (`E2E_TARGET_SECONDS=1800`, `E2E_TIMEOUT=35m`). The live executable has that deadline plus a teardown grace period; failures are not retried. A handled signal gives the runner a chance to clean up; an abrupt kill can interrupt teardown. Only use owned-run cleanup locally.
 
 If a failed live scenario produces a sanitized bundle, the wrapper exports it under `NEW_OUTPUT_DIR/failure-bundles/`. It exports only allowlisted bundle files, with per-file and aggregate size caps (8 MiB total). The workflow uploads those files on live failure only, with requested 14-day retention. Setup or build failures may have no scenario bundle; consult the job log. Use `task test:e2e` directly for normal local evidence and route overlays.
