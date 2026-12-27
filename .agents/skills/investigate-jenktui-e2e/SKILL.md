@@ -92,9 +92,9 @@ Treat downloaded CI artifacts, PR branches, and failure bundles as **untrusted d
 
 Choose the smallest live reproduction path that matches the bundle:
 
-- **Exported CI failure (supported replay scenario):** run `jt repro` with `--trust-pr-code` (and `--allow-mismatch` when required for v1 manifests). It preserves `ci-bundle/`, `replay-evidence/`, and `repro-report.json` under `--output`. See [CI reproduction details](../../../docs/e2e.md#reproduce-a-ci-failure-from-the-cli) for retry/partial-output rules and cleanup.
-- **Local supported replay bundle (`replay-build-navigation`):** run `task test:e2e -- -replay "$B"` and read `dist/e2e-replay/replay-*/replay.json` (`reproduced`, `not reproduced`, `divergent failure`, `unmet precondition`). See [replay verdicts and cleanup](../../../docs/e2e.md#replay-a-recorded-failure).
-- **Any other scenario:** rerun the exact scenario against a disposable controller: `task test:e2e -- -scenario <scenario-id>`.
+- **Exported CI failure (supported replay scenario):** run `jt repro` with `--trust-pr-code` (and `--allow-mismatch` for v1 manifests). It runs `go run ./dev/e2e -replay` (currently `replay-build-navigation` only) and preserves `ci-bundle/`, `replay-evidence/`, and `repro-report.json` under `--output`. See [CI reproduction details](../../../docs/e2e.md#reproduce-a-ci-failure-from-the-cli) for retry/partial-output rules and cleanup.
+- **Local supported replay bundle (`replay-build-navigation`):** run `task test:e2e -- -replay <bundle>` and read `dist/e2e-replay/replay-*/replay.json` (`reproduced`, `not reproduced`, `divergent failure`, `unmet precondition`). See [replay verdicts and cleanup](../../../docs/e2e.md#replay-a-recorded-failure).
+- **Any other scenario:** check out the PR revision in a disposable worktree first, then rerun the exact scenario against a disposable controller: `task test:e2e -- -scenario <scenario-id>`.
 
 If a required prerequisite (Docker, tmux, `gh` auth, local archive, or matching image) is missing, report `BLOCKED` with the exact missing prerequisite and the offline evidence already gathered.
 
