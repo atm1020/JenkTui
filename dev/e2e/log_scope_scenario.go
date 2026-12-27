@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/atm1020/jenktui/dev/driver"
@@ -279,9 +280,12 @@ func verifyLogInlineFocusAndSearchBridge(ctx context.Context, sess DriverSession
 	stepsPane := driver.PaneRegionRegex(navStepsRe)
 	logPane := driver.PaneRegionRegex(navLogRe)
 
-	// Focus [1] stages -> verify j moves stage selection and updates [2] steps.
+	// Focus [1] stages -> move selection to stages[0] (in case earlier zoom/sidebar left a later stage selected).
 	if err := sess.SendKeys(ctx, "1"); err != nil {
 		return fmt.Errorf("focusing [1] stages: %w", err)
+	}
+	if err := sess.SendKeys(ctx, slices.Repeat([]string{"k"}, len(stages))...); err != nil {
+		return fmt.Errorf("moving to first stage in [1] stages: %w", err)
 	}
 	if err := mustWait(ctx, sess, fmt.Sprintf("verifying initial stage %q selected in [1] stages", stages[0].Name),
 		stagesPane, selectedStage(stages[0].Name)); err != nil {
