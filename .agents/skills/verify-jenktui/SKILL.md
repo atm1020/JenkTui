@@ -287,15 +287,26 @@ every entry point it lists.
 
 ## Watching a run
 
-A human can watch any RUN live from another terminal, without disturbing it:
+A human can watch any RUN live from another terminal, without disturbing or
+resizing it:
 
 ```bash
-tmux -L jtv-<RUN> attach -r -t jt     # -r: read-only; detach with Ctrl-b d
+$J attach <RUN>          # read-only, ignore-size; detach with Ctrl+b d
 ```
 
-`up` pins the window at `JT_COLS`x`JT_ROWS`, so a smaller viewer terminal
-crops the view instead of resizing the app. Use a viewer terminal of at least
-160x45 to see the whole screen.
+To follow an E2E suite run automatically across scenarios (attaches read-only
+to the newest live `jtv-*` socket owned by your user under
+`${TMUX_TMPDIR:-/tmp}/tmux-<uid>/`):
+
+```bash
+$J watch                 # exits 1 if no E2E run is active
+$J watch --wait 60s      # wait up to 60s for the first scenario
+```
+
+Both commands only touch `jtv-*` sockets owned by the current user and never
+send keys, create, or kill tmux servers. Press `Ctrl+b d` to detach cleanly
+from the current view, or `Ctrl+C` to stop `watch`. Use a viewer terminal of at
+least 160x45 to see the whole screen.
 
 ## Evidence
 
