@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/atm1020/jenktui/src/core"
 	"github.com/atm1020/jenktui/src/version"
@@ -11,16 +12,18 @@ import (
 
 // Runner wires injectable dependencies for testing without global state.
 type Runner struct {
-	LoadSettings func(serverID string) (Settings, error)
-	TriggerJob   func(ctx context.Context, settings Settings, job string, params map[string]string) (core.TriggerOutcome, error)
-	AbortBuild   func(ctx context.Context, settings Settings, job, buildID string) (AbortOutcome, error)
+	LoadSettings   func(serverID string) (Settings, error)
+	TriggerJob     func(ctx context.Context, settings Settings, job string, params map[string]string) (core.TriggerOutcome, error)
+	TriggerAndWait func(ctx context.Context, triggerTimeout time.Duration, settings Settings, job string, params map[string]string) (core.TriggerOutcome, core.WaitOutcome, error)
+	AbortBuild     func(ctx context.Context, settings Settings, job, buildID string) (AbortOutcome, error)
 }
 
 func defaultRunner() Runner {
 	return Runner{
-		LoadSettings: defaultResolveSettings,
-		TriggerJob:   defaultTriggerJob,
-		AbortBuild:   defaultAbortBuild,
+		LoadSettings:   defaultResolveSettings,
+		TriggerJob:     defaultTriggerJob,
+		TriggerAndWait: defaultTriggerAndWait,
+		AbortBuild:     defaultAbortBuild,
 	}
 }
 

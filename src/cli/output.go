@@ -86,5 +86,8 @@ Exit codes:
   5  Build queued on Jenkins, but saving the receipt failed (queue_id included)
   6  Build already finished or nothing to stop
   7  Build not found on Jenkins
+  8  Waited build finished with a failure result
+  9  Waited build was aborted
+  10 Wait timed out or was interrupted (Jenkins build was not aborted)
 `)
 }

@@ -218,3 +218,217 @@ func TestTriggerContract(t *testing.T) {
 		}
 	})
 }
+
+func testWaitRunner(waitFn func(ctx context.Context, triggerTimeout time.Duration, settings Settings, job string, params map[string]string) (core.TriggerOutcome, core.WaitOutcome, error)) Runner {
+	r := testRunner(func(_ context.Context, _ Settings, _ string, _ map[string]string) (core.TriggerOutcome, error) {
+		panic("TriggerJob should not be called when --wait is set")
+	})
+	r.TriggerAndWait = waitFn
+	return r
+}
+
+func TestTriggerWaitContract(t *testing.T) {
+	t.Parallel()
+
+	t.Run("success exits 0 with build number and result", func(t *testing.T) {
+		t.Parallel()
+		r := testWaitRunner(func(_ context.Context, _ time.Duration, _ Settings, job string, params map[string]string) (core.TriggerOutcome, core.WaitOutcome, error) {
+			if job != "QA/smoke-tests" || params["ENV"] != "ci" {
+				t.Fatalf("unexpected job=%q params=%v", job, params)
+			}
+			trig := core.TriggerOutcome{JobName: "smoke-tests", JobURL: "http://127.0.0.1:8080/job/QA/job/smoke-tests/", IntentID: "intent-w1", QueueID: 41}
+			wait := core.WaitOutcome{JobName: "smoke-tests", JobURL: trig.JobURL, IntentID: "intent-w1", QueueID: 41, BuildNumber: 7, BuildURL: trig.JobURL + "7/", Result: "SUCCESS"}
+			return trig, wait, nil
+		})
+
+		var stdout, stderr bytes.Buffer
+		code := r.Run(context.Background(), []string{"trigger", "--wait", "--param", "ENV=ci", "QA/smoke-tests"}, &stdout, &stderr)
+		if code != ExitOK {
+			t.Fatalf("code = %d, want %d; stdout=%s", code, ExitOK, stdout.String())
+		}
+		var out TriggerOutput
+		if err := json.Unmarshal(stdout.Bytes(), &out); err != nil {
+			t.Fatalf("invalid JSON %q: %v", stdout.String(), err)
+		}
+		if !out.OK || out.Status != "completed" || out.BuildNumber != 7 || out.Result != "SUCCESS" || out.QueueID != 41 || out.Actor != "agent" {
+			t.Fatalf("unexpected output: %+v", out)
+		}
+	})
+
+	t.Run("failed build exits 8 with build number and result", func(t *testing.T) {
+		t.Parallel()
+		r := testWaitRunner(func(_ context.Context, _ time.Duration, _ Settings, _ string, _ map[string]string) (core.TriggerOutcome, core.WaitOutcome, error) {
+			trig := core.TriggerOutcome{JobName: "flaky-tests", IntentID: "intent-w2", QueueID: 42}
+			wait := core.WaitOutcome{JobName: "flaky-tests", IntentID: "intent-w2", QueueID: 42, BuildNumber: 3, Result: "FAILURE"}
+			return trig, wait, nil
+		})
+
+		var stdout, stderr bytes.Buffer
+		code := r.Run(context.Background(), []string{"trigger", "--wait", "DevTeam/Backend/flaky-tests"}, &stdout, &stderr)
+		if code != ExitBuildFailed {
+			t.Fatalf("code = %d, want %d; stdout=%s", code, ExitBuildFailed, stdout.String())
+		}
+		var out TriggerOutput
+		if err := json.Unmarshal(stdout.Bytes(), &out); err != nil {
+			t.Fatalf("invalid JSON %q: %v", stdout.String(), err)
+		}
+		if out.OK || out.Status != "failed" || out.BuildNumber != 3 || out.Result != "FAILURE" || out.Error == nil || out.Error.Code != "build_failed" {
+			t.Fatalf("unexpected output: %+v", out)
+		}
+	})
+
+	t.Run("unstable build exits 8 with build number and result", func(t *testing.T) {
+		t.Parallel()
+		r := testWaitRunner(func(_ context.Context, _ time.Duration, _ Settings, _ string, _ map[string]string) (core.TriggerOutcome, core.WaitOutcome, error) {
+			trig := core.TriggerOutcome{JobName: "tests", IntentID: "intent-w3", QueueID: 43}
+			wait := core.WaitOutcome{JobName: "tests", IntentID: "intent-w3", QueueID: 43, BuildNumber: 4, Result: "UNSTABLE"}
+			return trig, wait, nil
+		})
+
+		var stdout, stderr bytes.Buffer
+		code := r.Run(context.Background(), []string{"trigger", "--wait", "tests"}, &stdout, &stderr)
+		if code != ExitBuildFailed {
+			t.Fatalf("code = %d, want %d; stdout=%s", code, ExitBuildFailed, stdout.String())
+		}
+		var out TriggerOutput
+		if err := json.Unmarshal(stdout.Bytes(), &out); err != nil {
+			t.Fatalf("invalid JSON %q: %v", stdout.String(), err)
+		}
+		if out.OK || out.Status != "failed" || out.BuildNumber != 4 || out.Result != "UNSTABLE" {
+			t.Fatalf("unexpected output: %+v", out)
+		}
+	})
+
+	t.Run("aborted build exits 9 with build number and result", func(t *testing.T) {
+		t.Parallel()
+		r := testWaitRunner(func(_ context.Context, _ time.Duration, _ Settings, _ string, _ map[string]string) (core.TriggerOutcome, core.WaitOutcome, error) {
+			trig := core.TriggerOutcome{JobName: "smoke-tests", IntentID: "intent-w4", QueueID: 44}
+			wait := core.WaitOutcome{JobName: "smoke-tests", IntentID: "intent-w4", QueueID: 44, BuildNumber: 9, Result: "ABORTED"}
+			return trig, wait, nil
+		})
+
+		var stdout, stderr bytes.Buffer
+		code := r.Run(context.Background(), []string{"trigger", "--wait", "smoke-tests"}, &stdout, &stderr)
+		if code != ExitBuildAborted {
+			t.Fatalf("code = %d, want %d; stdout=%s", code, ExitBuildAborted, stdout.String())
+		}
+		var out TriggerOutput
+		if err := json.Unmarshal(stdout.Bytes(), &out); err != nil {
+			t.Fatalf("invalid JSON %q: %v", stdout.String(), err)
+		}
+		if out.OK || out.Status != "aborted" || out.BuildNumber != 9 || out.Result != "ABORTED" || out.Error == nil || out.Error.Code != "build_aborted" {
+			t.Fatalf("unexpected output: %+v", out)
+		}
+	})
+
+	t.Run("wait timeout exits 10 and names running build", func(t *testing.T) {
+		t.Parallel()
+		r := testWaitRunner(func(_ context.Context, _ time.Duration, _ Settings, _ string, _ map[string]string) (core.TriggerOutcome, core.WaitOutcome, error) {
+			trig := core.TriggerOutcome{JobName: "slow", JobURL: "http://127.0.0.1:8080/job/slow/", IntentID: "intent-w5", QueueID: 45}
+			wait := core.WaitOutcome{JobName: "slow", JobURL: trig.JobURL, IntentID: "intent-w5", QueueID: 45, BuildNumber: 12, BuildURL: trig.JobURL + "12/", Building: true}
+			return trig, wait, context.DeadlineExceeded
+		})
+
+		var stdout, stderr bytes.Buffer
+		code := r.Run(context.Background(), []string{"trigger", "--wait", "--timeout", "100ms", "slow"}, &stdout, &stderr)
+		if code != ExitWaitTimeout {
+			t.Fatalf("code = %d, want %d; stdout=%s", code, ExitWaitTimeout, stdout.String())
+		}
+		var out TriggerOutput
+		if err := json.Unmarshal(stdout.Bytes(), &out); err != nil {
+			t.Fatalf("invalid JSON %q: %v", stdout.String(), err)
+		}
+		if out.OK || out.Status != "timeout" || out.BuildNumber != 12 || out.BuildURL != "http://127.0.0.1:8080/job/slow/12/" || out.QueueID != 45 {
+			t.Fatalf("unexpected output: %+v", out)
+		}
+		if out.Error == nil || out.Error.Code != "wait_timeout" || !strings.Contains(out.Error.Message, "#12") || !strings.Contains(out.Error.Message, "not aborted") {
+			t.Fatalf("unexpected error detail: %+v", out.Error)
+		}
+	})
+
+	t.Run("wait interrupt exits 10 and names running build", func(t *testing.T) {
+		t.Parallel()
+		r := testWaitRunner(func(_ context.Context, _ time.Duration, _ Settings, _ string, _ map[string]string) (core.TriggerOutcome, core.WaitOutcome, error) {
+			trig := core.TriggerOutcome{JobName: "slow", JobURL: "http://127.0.0.1:8080/job/slow/", IntentID: "intent-w6", QueueID: 46}
+			wait := core.WaitOutcome{JobName: "slow", JobURL: trig.JobURL, IntentID: "intent-w6", QueueID: 46, BuildNumber: 14, BuildURL: trig.JobURL + "14/", Building: true}
+			return trig, wait, context.Canceled
+		})
+
+		var stdout, stderr bytes.Buffer
+		code := r.Run(context.Background(), []string{"trigger", "--wait", "slow"}, &stdout, &stderr)
+		if code != ExitWaitTimeout {
+			t.Fatalf("code = %d, want %d; stdout=%s", code, ExitWaitTimeout, stdout.String())
+		}
+		var out TriggerOutput
+		if err := json.Unmarshal(stdout.Bytes(), &out); err != nil {
+			t.Fatalf("invalid JSON %q: %v", stdout.String(), err)
+		}
+		if out.OK || out.Status != "interrupted" || out.BuildNumber != 14 || out.BuildURL != "http://127.0.0.1:8080/job/slow/14/" {
+			t.Fatalf("unexpected output: %+v", out)
+		}
+		if out.Error == nil || out.Error.Code != "wait_interrupted" || !strings.Contains(out.Error.Message, "#14") || !strings.Contains(out.Error.Message, "not aborted") {
+			t.Fatalf("unexpected error detail: %+v", out.Error)
+		}
+	})
+
+	t.Run("wait timeout while still queued exits 10 and names queue item", func(t *testing.T) {
+		t.Parallel()
+		r := testWaitRunner(func(_ context.Context, _ time.Duration, _ Settings, _ string, _ map[string]string) (core.TriggerOutcome, core.WaitOutcome, error) {
+			trig := core.TriggerOutcome{JobName: "queued-job", IntentID: "intent-w7", QueueID: 77}
+			wait := core.WaitOutcome{JobName: "queued-job", IntentID: "intent-w7", QueueID: 77}
+			return trig, wait, context.DeadlineExceeded
+		})
+
+		var stdout, stderr bytes.Buffer
+		code := r.Run(context.Background(), []string{"trigger", "--wait", "queued-job"}, &stdout, &stderr)
+		if code != ExitWaitTimeout {
+			t.Fatalf("code = %d, want %d; stdout=%s", code, ExitWaitTimeout, stdout.String())
+		}
+		var out TriggerOutput
+		if err := json.Unmarshal(stdout.Bytes(), &out); err != nil {
+			t.Fatalf("invalid JSON %q: %v", stdout.String(), err)
+		}
+		if out.OK || out.Status != "timeout" || out.QueueID != 77 || out.BuildNumber != 0 || !strings.Contains(out.Error.Message, "77") {
+			t.Fatalf("unexpected output: %+v", out)
+		}
+	})
+
+	t.Run("trigger errors with --wait preserve exits 3, 4, and 5", func(t *testing.T) {
+		t.Parallel()
+		cases := []struct {
+			name     string
+			outcome  core.TriggerOutcome
+			err      error
+			wantExit int
+		}{
+			{
+				name:     "refused",
+				outcome:  core.TriggerOutcome{JobName: "job", IntentID: "i1"},
+				err:      &core.StepError{Step: core.StepTrigger, Err: errors.New("500")},
+				wantExit: ExitRefused,
+			},
+			{
+				name:     "timeout unknown",
+				outcome:  core.TriggerOutcome{JobName: "job", IntentID: "i2"},
+				err:      &core.StepError{Step: core.StepTrigger, Err: context.DeadlineExceeded},
+				wantExit: ExitUnknown,
+			},
+			{
+				name:     "queued save failed",
+				outcome:  core.TriggerOutcome{JobName: "job", IntentID: "i3", QueueID: 99},
+				err:      &core.StepError{Step: core.StepTrigger, Err: errors.New("db locked")},
+				wantExit: ExitQueuedSaveFailed,
+			},
+		}
+		for _, tc := range cases {
+			r := testWaitRunner(func(_ context.Context, _ time.Duration, _ Settings, _ string, _ map[string]string) (core.TriggerOutcome, core.WaitOutcome, error) {
+				return tc.outcome, core.WaitOutcome{}, tc.err
+			})
+			var stdout, stderr bytes.Buffer
+			code := r.Run(context.Background(), []string{"trigger", "--wait", "job"}, &stdout, &stderr)
+			if code != tc.wantExit {
+				t.Fatalf("%s: code = %d, want %d; stdout=%s", tc.name, code, tc.wantExit, stdout.String())
+			}
+		}
+	})
+}

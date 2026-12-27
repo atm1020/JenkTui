@@ -24,4 +24,13 @@ const (
 	ExitBuildFinished = 6
 	// ExitBuildNotFound indicates the target build does not exist on Jenkins.
 	ExitBuildNotFound = 7
+	// ExitBuildFailed indicates a waited build finished with a failure result
+	// (such as FAILURE, FAILED, or UNSTABLE).
+	ExitBuildFailed = 8
+	// ExitBuildAborted indicates a waited build was aborted (or its queue item
+	// was canceled before starting).
+	ExitBuildAborted = 9
+	// ExitWaitTimeout indicates waiting for a triggered build hit a time limit
+	// or was interrupted. The Jenkins build is not aborted.
+	ExitWaitTimeout = 10
 )

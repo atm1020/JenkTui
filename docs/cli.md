@@ -39,13 +39,16 @@ Flags (must precede `<job>`):
 | --- | --- |
 | `--server <id>` | Server ID from `server.json` |
 | `--param KEY=VALUE`, `-p KEY=VALUE` | Build parameter (repeatable) |
-| `--timeout <duration>` | Request timeout (e.g. `15s`, `500ms`; defaults to `jenkins_request_timeout_seconds` or `15s`) |
+| `--timeout <duration>` | Request timeout, or wait timeout when `--wait` is set (e.g. `15s`, `2m`) |
+| `--wait` | Poll Jenkins until the triggered build finishes; never aborts the build on timeout or interrupt |
 | `--json` | Emit JSON output (enabled by default) |
 
 Runs are saved to `runs.db` as `trigger_intents` with `actor = "agent"`. An
 open JenkTui TUI watches SQLite change tokens, tracks the queued build to
-completion, and shows it in **My Runs** with the `agent` label. The CLI does
-not run a completion poll loop and never marks finished builds as seen by the
+completion, and shows it in **My Runs** with the `agent` label. Without
+`--wait`, the CLI does not run a completion poll loop; with `--wait`, it polls
+the queue item and build status read-only until completion, timeout, or
+interrupt (`SIGINT`/`SIGTERM`), and never marks finished builds as seen by the
 user.
 
 ### `jenktui-cli abort [flags] <job> <build>`
@@ -225,3 +228,6 @@ before retrying.
 | `5` | Build queued on Jenkins, but saving the receipt failed (`queue_id` included) |
 | `6` | Build already finished or nothing to stop |
 | `7` | Build not found on Jenkins |
+| `8` | Waited build finished with a failure result (`FAILURE`, `FAILED`, `UNSTABLE`) |
+| `9` | Waited build was aborted (or its queue item was canceled before starting) |
+| `10` | Wait timed out or was interrupted (Jenkins build was not aborted; JSON names running build or queue item) |
