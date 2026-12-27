@@ -220,8 +220,9 @@ Steps:
   `Enter` focus return/`Esc` (`log-viewer/sidebar`), `z`/`1`/`2` unzoom, inline
   focus via `1`/`3`/`Tab`/`Shift+Tab` (`log-viewer/focus-inline`), search bridge
   `/` from `[1] stages` (`log-viewer/search-bridge`), and `s`/`S` cycling across
-  `full`, `stage`, `step`, and `outside` verifying border notes and narrowed
-  `Loaded: a-b/N` totals (`log-viewer/scopes`). Wraps `step → outside → full`
+  `full`, `stage`, `step`, and `outside` verifying border notes, strictly
+  narrowed/distinct `Loaded: a-b/N` totals, and scope-specific content markers
+  derived from Jenkins `consoleText` (`log-viewer/scopes`). Wraps `step → outside → full`
   as an expected failure tracked under `ATM-72` (buffer and `Loaded:` total
   stay stuck on `outside` `1-30/30` after rapid `s, s`). Snaps:
   `log-scope-01-job-open` through `log-scope-07-scope-outside`.
@@ -237,8 +238,9 @@ Steps:
   uses `DevTeam/Backend/timestamp-formats-log` to cycle `t` across `compact`,
   `hide`, `full`, and back with mode-aware search checks in `hide` and `full`
   (`log-viewer/timestamps`), and enters/extends/exits visual selection (`v`,
-  `j`, `j`, `Esc`) verifying cursor line progression and ANSI change without
-  pressing `y` (no host clipboard writes). Snaps: `log-ts-01-compact`,
+  `j`, `j`, `Esc`) verifying ANSI background highlighting stays on the anchor
+  row and extends across every row `anchor..cursor` without pressing `y` (no
+  host clipboard writes). Snaps: `log-ts-01-compact`,
   `log-ts-02-hide`, `log-ts-03-full`, `log-visual-00-before`,
   `log-visual-01-selected`.
 - `log-timestamp-custom-config` in `dev/e2e/log_modes_scenario.go` (suite
@@ -249,9 +251,11 @@ Steps:
 - `log-live-follow-and-my-runs` in `dev/e2e/log_modes_scenario.go` (suite
   `full`) triggers `DevTeam/Frontend/mobile-app`, opens the running build via
   `My Runs → L` (`log-viewer/open-from-my-runs`), verifies `● LIVE` auto-follow,
-  auto-pause on `k` (`○ PAUSED`), resume on `F` (`● LIVE`), log growth, badge
-  clearing, and positive final Jenkins content (`Finished: SUCCESS` and line
-  total) when the build finishes (`log-viewer/live-follow`). Snaps:
+  auto-pause on `k` (`○ PAUSED`, proving the cursor line stays frozen while
+  output grows), resume on `F` (`● LIVE`, proving the cursor returns to the live
+  tail), badge clearing, and positive final Jenkins content (`Finished: SUCCESS`
+  at the tail without pressing `G`, and total vs `consoleText`) when the build
+  finishes (`log-viewer/live-follow`). Snaps:
   `log-live-01-following`, `log-live-02-paused`, `log-live-03-drained`.
 
 Remaining recipe-only gaps: `log-viewer/visual-yank` (pressing `y` writes the
