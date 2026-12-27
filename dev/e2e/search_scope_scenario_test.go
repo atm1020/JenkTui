@@ -42,14 +42,14 @@ func TestSearchScopeEmptyResultsDialogCheck(t *testing.T) {
 		"╭─ Global Search ──────────╮",
 		"│ > zzz-no-such-item-atm58 │",
 		"│ ──────────────────────── │",
-		"│   No results found       │",
+		"│ No Jenkins results found │",
 		"╰──────────────────────────╯",
 	}, "\n")
 	if res := driver.Evaluate(driver.ParseFrame(frame), driver.CheckSpec{
 		Region: driver.DialogRegion(navSearchTitle),
 		Clauses: []driver.Clause{
 			driver.Present(searchScopeEmptyQuery),
-			driver.Present("No results found"),
+			driver.Present("No Jenkins results found"),
 			driver.NoSelection(),
 		},
 	}); !res.OK {

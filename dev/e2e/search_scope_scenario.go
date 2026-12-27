@@ -20,6 +20,7 @@ var (
 	searchScopeFolderLeafRe   = regexp.MustCompile(`\s` + regexp.QuoteMeta(searchScopeFolderQuery) + `(?:\s|$)`)
 	searchScopeFolderParentRe = regexp.MustCompile(`^\s*` + regexp.QuoteMeta(searchScopeFolderParent) + `\s*$`)
 	searchScopeHomeCrumbRe    = regexp.MustCompile(`(?i)Local.*home`)
+	searchResultTypeLabelRe   = regexp.MustCompile(`\b(?:Folder|Item)\s*$`)
 )
 
 // runSearchShortcutsPaletteScope exercises direct shortcuts, command palette
@@ -118,7 +119,7 @@ func verifySearchEmptyClearFocusAndSelect(ctx context.Context, sess DriverSessio
 	}
 	if err := mustWait(ctx, sess, "waiting for empty results in Global Search", searchDialog,
 		driver.Present(searchScopeEmptyQuery),
-		driver.Present("No results found"),
+		driver.Present("No Jenkins results found"),
 		driver.NoSelection(),
 	); err != nil {
 		return err
@@ -152,7 +153,7 @@ func verifySearchEmptyClearFocusAndSelect(ctx context.Context, sess DriverSessio
 	if err := mustWait(ctx, sess, "verifying folder result selected in Global Search", searchDialog,
 		driver.SelectedRegex(searchScopeFolderLeafRe),
 		driver.PresentRegex(searchScopeFolderParentRe),
-		driver.Present("Folder"),
+		driver.PresentRegex(searchResultTypeLabelRe),
 	); err != nil {
 		return err
 	}

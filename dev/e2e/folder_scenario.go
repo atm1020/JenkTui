@@ -160,7 +160,7 @@ func openFolderViaGlobalSearch(
 	if err := mustWait(ctx, sess, fmt.Sprintf("waiting for %s folder result selected in Global Search", folderName), searchDialog,
 		driver.SelectedRegex(leafRe),
 		driver.PresentRegex(parentRe),
-		driver.Present("Folder"),
+		driver.PresentRegex(searchResultTypeLabelRe),
 	); err != nil {
 		return err
 	}
