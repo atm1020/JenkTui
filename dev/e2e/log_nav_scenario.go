@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"strings"
 
 	"github.com/atm1020/jenktui/dev/driver"
 )
@@ -20,15 +21,17 @@ var (
 	logHeavyJobCrumbRe = regexp.MustCompile(`│\s+` + regexp.QuoteMeta("DevTeam  Backend  log-heavy-job") + `\s+(?:│\s+)?\? help\s*$`)
 	logHeavyConsoleRe  = regexp.MustCompile(`log-heavy-job.*console`)
 	logScrollBottomRe  = regexp.MustCompile(`Scroll:\s*100%`)
-	logScrollTopRe     = regexp.MustCompile(`Line:\s*1\s*\|.*Scroll:\s*0%`)
-	logLineNumberRe    = regexp.MustCompile(`Line:\s*([0-9]+)`)
-	logMatchOne500Re   = regexp.MustCompile(`Matches:\s*1/500\b`)
-	logMatchFour500Re  = regexp.MustCompile(`Matches:\s*4/500\b`)
-	logMatchThree500Re = regexp.MustCompile(`Matches:\s*3/500\b`)
-	logWrapOffHintRe   = regexp.MustCompile(`\[w\]\s*□\s*wrap`)
-	logWrapOnHintRe    = regexp.MustCompile(`\[w\]\s*■\s*wrap`)
-	logLoadedTailFmt   = `Loaded:\s*[0-9]+-%d/%d\b`
+	logScrollTopRe    = regexp.MustCompile(`Line:\s*1\s*\|.*Scroll:\s*0%`)
+	logLineNumberRe   = regexp.MustCompile(`Line:\s*([0-9]+)`)
+	logWrapOffHintRe  = regexp.MustCompile(`\[w\]\s*□\s*wrap`)
+	logWrapOnHintRe   = regexp.MustCompile(`\[w\]\s*■\s*wrap`)
+	logLoadedTailFmt  = `Loaded:\s*[0-9]+-%d/%d\b`
+	logCursorSearchRe = regexp.MustCompile(`^\s*[1-9][0-9]*\s*│›.*` + regexp.QuoteMeta(logHeavySearchQuery))
 )
+
+func matchCounterRe(n, total int) *regexp.Regexp {
+	return regexp.MustCompile(fmt.Sprintf(`Matches:\s*%d/%d\b`, n, total))
+}
 
 func registerLogNavScenarios(reg *Registry) error {
 	return reg.Register(Scenario{
@@ -67,11 +70,20 @@ func runLogHeavyNavSearchWrap(ctx context.Context, sc *ScenarioContext) error {
 	if err != nil {
 		return fmt.Errorf("fetching consoleText for %s #%d: %w", logHeavyJobURLPath, buildInfo.Number, err)
 	}
-	jenkinsLines := countLogicalLines(string(consoleRaw))
+	consoleText := string(consoleRaw)
+	jenkinsLines := countLogicalLines(consoleText)
 	if jenkinsLines < 1500 {
 		return fmt.Errorf("expected %s #%d to have >= 1500 lines, got %d", logHeavyJobURLPath, buildInfo.Number, jenkinsLines)
 	}
-	if err := sess.Note(fmt.Sprintf("Jenkins %s #%d consoleText lines=%d", logHeavyJobURLPath, buildInfo.Number, jenkinsLines)); err != nil {
+	expectedMatches := strings.Count(strings.ToLower(consoleText), strings.ToLower(logHeavySearchQuery))
+	if expectedMatches < 4 {
+		return fmt.Errorf("expected at least 4 %q matches in %s #%d consoleText, got %d", logHeavySearchQuery, logHeavyJobURLPath, buildInfo.Number, expectedMatches)
+	}
+	stages, err := fetchFixtureStages(ctx, sess, logHeavyJobURLPath, buildInfo.Number)
+	if err != nil {
+		return err
+	}
+	if err := sess.Note(fmt.Sprintf("Jenkins %s #%d consoleText lines=%d matches=%d stages=%d", logHeavyJobURLPath, buildInfo.Number, jenkinsLines, expectedMatches, len(stages))); err != nil {
 		return err
 	}
 
@@ -99,6 +111,17 @@ func runLogHeavyNavSearchWrap(ctx context.Context, sc *ScenarioContext) error {
 		return err
 	}
 
+	// Verify at least one stage boundary line from the Jenkins build is rendered on screen.
+	if len(stages) > 0 {
+		stageBoundary := stages[0].Name
+		if err := mustWait(ctx, sess, fmt.Sprintf("verifying Jenkins stage boundary %q visible on screen", stageBoundary),
+			logPane,
+			driver.Present(stageBoundary),
+		); err != nil {
+			return err
+		}
+	}
+
 	displayedTotal, err := extractLoadedTotal(ctx, sess)
 	if err != nil {
 		return err
@@ -113,7 +136,7 @@ func runLogHeavyNavSearchWrap(ctx context.Context, sc *ScenarioContext) error {
 	if err := verifyLogChunkedNavigation(ctx, sess, logPane, displayedTotal); err != nil {
 		return err
 	}
-	if err := verifyLogHeavySearchAndMatches(ctx, sess, logPane); err != nil {
+	if err := verifyLogHeavySearchAndMatches(ctx, sess, logPane, expectedMatches); err != nil {
 		return err
 	}
 	return verifyLogWrapToggle(ctx, sess, logPane)
@@ -169,7 +192,7 @@ func verifyLogChunkedNavigation(ctx context.Context, sess DriverSession, logPane
 	return sess.Note(fmt.Sprintf("chunked nav verified: total=%d downLine=%d upLine=%d", total, lineAfterDown, lineAfterUp))
 }
 
-func verifyLogHeavySearchAndMatches(ctx context.Context, sess DriverSession, logPane driver.RegionSpec) error {
+func verifyLogHeavySearchAndMatches(ctx context.Context, sess DriverSession, logPane driver.RegionSpec, expectedTotal int) error {
 	if err := sess.SendKeys(ctx, "/"); err != nil {
 		return fmt.Errorf("opening log search input: %w", err)
 	}
@@ -183,9 +206,10 @@ func verifyLogHeavySearchAndMatches(ctx context.Context, sess DriverSession, log
 	if err := sess.SendKeys(ctx, "Enter"); err != nil {
 		return fmt.Errorf("submitting search query: %w", err)
 	}
-	if err := mustWait(ctx, sess, "waiting for 1/500 match counter",
+	if err := mustWait(ctx, sess, fmt.Sprintf("waiting for 1/%d match counter and cursor row", expectedTotal),
 		logPane,
-		driver.PresentRegex(logMatchOne500Re),
+		driver.PresentRegex(matchCounterRe(1, expectedTotal)),
+		driver.PresentRegex(logCursorSearchRe),
 		driver.AbsentRegex(navLogPendingRe),
 	); err != nil {
 		return err
@@ -194,13 +218,14 @@ func verifyLogHeavySearchAndMatches(ctx context.Context, sess DriverSession, log
 		return err
 	}
 
-	// Step forward 3 matches with nnn -> 4/500.
+	// Step forward 3 matches with nnn -> 4/N.
 	if err := sess.Type(ctx, "nnn"); err != nil {
 		return fmt.Errorf("stepping forward 3 matches with nnn: %w", err)
 	}
-	if err := mustWait(ctx, sess, "waiting for 4/500 match counter",
+	if err := mustWait(ctx, sess, fmt.Sprintf("waiting for 4/%d match counter and cursor row", expectedTotal),
 		logPane,
-		driver.PresentRegex(logMatchFour500Re),
+		driver.PresentRegex(matchCounterRe(4, expectedTotal)),
+		driver.PresentRegex(logCursorSearchRe),
 		driver.AbsentRegex(navLogPendingRe),
 	); err != nil {
 		return err
@@ -209,13 +234,14 @@ func verifyLogHeavySearchAndMatches(ctx context.Context, sess DriverSession, log
 		return err
 	}
 
-	// Step back 1 match with p -> 3/500.
+	// Step back 1 match with p -> 3/N.
 	if err := sess.SendKeys(ctx, "p"); err != nil {
 		return fmt.Errorf("stepping backward 1 match with p: %w", err)
 	}
-	return mustWait(ctx, sess, "waiting for 3/500 match counter",
+	return mustWait(ctx, sess, fmt.Sprintf("waiting for 3/%d match counter and cursor row", expectedTotal),
 		logPane,
-		driver.PresentRegex(logMatchThree500Re),
+		driver.PresentRegex(matchCounterRe(3, expectedTotal)),
+		driver.PresentRegex(logCursorSearchRe),
 		driver.AbsentRegex(navLogPendingRe),
 	)
 }
