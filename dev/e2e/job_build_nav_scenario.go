@@ -216,20 +216,21 @@ func runJobBuildMasterDetail(ctx context.Context, sc *ScenarioContext) error {
 }
 
 func verifyBuildInlineFilter(ctx context.Context, sess DriverSession, newest, older int) error {
+	target, excluded := pickNonCollidingFilterTarget(newest, older)
 	buildsPane := driver.PaneRegionRegex(navBuildsRe)
 	if err := sess.SendKeys(ctx, "/"); err != nil {
 		return fmt.Errorf("opening [1] builds inline filter: %w", err)
 	}
-	if err := sess.Type(ctx, fmt.Sprintf("%d", older)); err != nil {
-		return fmt.Errorf("typing older build filter %d: %w", older, err)
+	if err := sess.Type(ctx, fmt.Sprintf("%d", target)); err != nil {
+		return fmt.Errorf("typing build filter %d: %w", target, err)
 	}
 	if err := sess.SendKeys(ctx, "Enter"); err != nil {
 		return fmt.Errorf("committing build filter: %w", err)
 	}
-	if err := mustWait(ctx, sess, fmt.Sprintf("verifying build filter isolates #%d", older),
+	if err := mustWait(ctx, sess, fmt.Sprintf("verifying build filter isolates #%d", target),
 		buildsPane,
-		driver.SelectedRegex(buildTokenRegex(older)),
-		driver.AbsentRegex(buildTokenRegex(newest)),
+		driver.SelectedRegex(buildTokenRegex(target)),
+		driver.AbsentRegex(buildTokenRegex(excluded)),
 	); err != nil {
 		return err
 	}
@@ -244,6 +245,23 @@ func verifyBuildInlineFilter(ctx context.Context, sess DriverSession, newest, ol
 		driver.PresentRegex(buildTokenRegex(newest)),
 		driver.PresentRegex(buildTokenRegex(older)),
 	)
+}
+
+func pickNonCollidingFilterTarget(newest, older int) (target, excluded int) {
+	if isSubsequence(fmt.Sprintf("%d", older), fmt.Sprintf("%d", newest)) {
+		return newest, older
+	}
+	return older, newest
+}
+
+func isSubsequence(needle, haystack string) bool {
+	ni := 0
+	for hi := 0; hi < len(haystack) && ni < len(needle); hi++ {
+		if haystack[hi] == needle[ni] {
+			ni++
+		}
+	}
+	return ni == len(needle)
 }
 
 func verifyBuildParamsOverlay(ctx context.Context, sess DriverSession) error {
@@ -279,12 +297,32 @@ func verifyBuildZoomStages(ctx context.Context, sess DriverSession, buildNum int
 	if err := sess.SendKeys(ctx, "Enter"); err != nil {
 		return fmt.Errorf("pressing Enter on zoomed stages to unzoom and focus [3] log: %w", err)
 	}
-	return mustWait(ctx, sess, "verifying split build restored with [3] log after zoomed stages Enter",
+	if err := mustWait(ctx, sess, "verifying split build restored with [3] log after zoomed stages Enter",
 		driver.ScreenRegion(),
 		driver.Present(fmt.Sprintf("Build #%d", buildNum)),
 		driver.Present("[1] stages"),
 		driver.Present("[3] log"),
 		driver.AbsentRegex(zoomedStagesRe),
+	); err != nil {
+		return err
+	}
+	logFocusCrumbRe := webappCrumbRegex(fmt.Sprintf("  %d  console", buildNum))
+	if _, err := sess.WaitCrumb(ctx, logFocusCrumbRe, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("expected [3] log focus console crumb after zoomed stages Enter: %w", err)
+	}
+	// Confirm [3] log owns keyboard focus via pane-sensitive help (`zoom log`).
+	if err := sess.SendKeys(ctx, "?"); err != nil {
+		return fmt.Errorf("opening [3] log help to verify focus: %w", err)
+	}
+	if _, err := sess.Wait(ctx, helpZoomLogRe, driver.DefaultWaitTimeout); err != nil {
+		return fmt.Errorf("[3] log did not receive focus after zoomed stages Enter (help missing 'zoom log'): %w", err)
+	}
+	if err := sess.SendKeys(ctx, "?"); err != nil {
+		return fmt.Errorf("closing [3] log help: %w", err)
+	}
+	return mustWait(ctx, sess, "verifying [3] log help closed",
+		driver.ScreenRegion(),
+		driver.AbsentRegex(helpZoomLogRe),
 	)
 }
 
