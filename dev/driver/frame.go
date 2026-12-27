@@ -438,8 +438,8 @@ func expandMarginTabs(raw string, cols int) string {
 			seq, width, n, newState := ansi.DecodeSequence(rest, state, nil)
 			state = newState
 			rest = rest[n:]
-			switch {
-			case seq == "\t":
+			switch seq {
+			case "\t":
 				next := col + (8 - (col % 8))
 				if next >= cols {
 					next = cols - 1
@@ -448,7 +448,7 @@ func expandMarginTabs(raw string, cols int) string {
 					out.WriteString(strings.Repeat(" ", next-col))
 					col = next
 				}
-			case seq == "\r":
+			case "\r":
 				out.WriteString(seq)
 				col = 0
 			default:

@@ -43,7 +43,7 @@ func (sc *ScenarioContext) TriggerAsAgent(ctx context.Context, serverID, jobURLP
 	if err := cmd.Run(); err != nil {
 		return 0, fmt.Errorf("running agenttrigger helper: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
-	for _, line := range strings.Split(strings.TrimSpace(stdout.String()), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(stdout.String()), "\n") {
 		if after, ok := strings.CutPrefix(strings.TrimSpace(line), "queue_id="); ok {
 			id, err := strconv.ParseInt(after, 10, 64)
 			if err != nil || id <= 0 {
