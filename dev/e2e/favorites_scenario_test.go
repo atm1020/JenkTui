@@ -427,3 +427,55 @@ func TestFavoritesDBRowMismatchFailsOffline(t *testing.T) {
 		})
 	}
 }
+
+func TestFavoritesVisualBaselinesOffline(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name  string
+		path  string
+		wantW int
+		wantH int
+	}{
+		{"open-160x45", "baselines/favorites/favorites-open-160x45", 100, 28},
+		{"selected-160x45", "baselines/favorites/favorites-selected-160x45", 100, 28},
+		{"open-120x35", "baselines/favorites/favorites-open-120x35", 80, 22},
+		{"open-80x24", "baselines/favorites/favorites-open-80x24", 53, 16},
+		{"open-48x20", "baselines/favorites/favorites-open-48x20", 40, 14},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			base, err := driver.LoadBaseline(tc.path)
+			if err != nil {
+				t.Fatalf("LoadBaseline(%s): %v", tc.path, err)
+			}
+			m := base.Metadata
+			if m.SchemaVersion != driver.SnapshotSchemaVersion ||
+				m.Region != `dialog("Favorites")` ||
+				m.Theme == "" || m.Locale == "" || m.Terminal == "" || m.TmuxVersion == "" ||
+				m.Width != tc.wantW || m.Height != tc.wantH {
+				t.Fatalf("unexpected metadata for %s: %+v", tc.name, m)
+			}
+			res, err := driver.CompareSnapshot(tc.path, base.Frame, driver.SnapshotOptions{Name: tc.name})
+			if err != nil || !res.Match {
+				t.Fatalf("self-compare failed for %s: res=%+v err=%v", tc.name, res, err)
+			}
+		})
+	}
+
+	// Prove the Go entry point detects selection highlight + focus differences
+	// between the real captured Favorites frames.
+	selected, err := driver.LoadBaseline("baselines/favorites/favorites-selected-160x45")
+	if err != nil {
+		t.Fatalf("LoadBaseline selected: %v", err)
+	}
+	res, err := driver.CompareSnapshot(
+		"baselines/favorites/favorites-open-160x45",
+		selected.Frame,
+		driver.SnapshotOptions{Name: "favorites-selected-vs-open"},
+	)
+	if err == nil || res.Match || res.StyleDiffs == 0 || res.TextDiffs == 0 {
+		t.Fatalf("expected selection mismatch between open and selected baselines, got res=%+v err=%v", res, err)
+	}
+}
