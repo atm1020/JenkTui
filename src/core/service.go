@@ -6,9 +6,11 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/atm1020/jenktui/src/jobref"
@@ -22,6 +24,7 @@ var (
 	ErrNoClient      = errors.New("jenkins client is not available")
 	ErrNoJob         = errors.New("job is not available")
 	ErrBuildFinished = errors.New("build has already finished")
+	ErrBuildNotFound = errors.New("build was not found")
 	ErrStopRefused   = errors.New("build was not stopped")
 	ErrNoRun         = errors.New("build is not available")
 )
@@ -188,8 +191,9 @@ func (s *Service) Replay(ctx context.Context, job *gojenkins.Job, run *gojenkins
 	return result, nil
 }
 
-// Abort stops a running build. It returns ErrBuildFinished when there is
-// nothing left to stop and ErrStopRefused when Jenkins declines.
+// Abort stops a running build. It returns ErrBuildNotFound when Jenkins reports
+// 404, ErrBuildFinished when there is nothing left to stop, and ErrStopRefused
+// when Jenkins declines.
 func (s *Service) Abort(ctx context.Context, job *gojenkins.Job, buildID string) error {
 	if job == nil {
 		return ErrNoJob
@@ -200,6 +204,9 @@ func (s *Service) Abort(ctx context.Context, job *gojenkins.Job, buildID string)
 	}
 	build, err := job.GetBuild(ctx, number)
 	if err != nil {
+		if isBuildNotFound(err) {
+			return &StepError{Step: StepGetBuild, Err: fmt.Errorf("%w: %w", ErrBuildNotFound, err)}
+		}
 		return &StepError{Step: StepGetBuild, Err: err}
 	}
 	if !build.Raw.Building {
@@ -216,4 +223,15 @@ func (s *Service) Abort(ctx context.Context, job *gojenkins.Job, buildID string)
 		return ErrStopRefused
 	}
 	return nil
+}
+
+func isBuildNotFound(err error) bool {
+	if err == nil {
+		return false
+	}
+	var decodeErr *gojenkins.ResponseDecodeError
+	if errors.As(err, &decodeErr) {
+		return decodeErr.StatusCode == http.StatusNotFound
+	}
+	return strings.TrimSpace(err.Error()) == "404"
 }

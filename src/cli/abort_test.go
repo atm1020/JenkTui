@@ -97,13 +97,13 @@ func TestAbortContract(t *testing.T) {
 		}
 	})
 
-	t.Run("unknown build (404) exits 7 with clear JSON", func(t *testing.T) {
+	t.Run("unknown build (ErrBuildNotFound) exits 7 with clear JSON", func(t *testing.T) {
 		t.Parallel()
 		r := testAbortRunner(func(_ context.Context, _ Settings, _ string, _ string) (AbortOutcome, error) {
 			return AbortOutcome{
 				JobName: "smoke-tests",
 				JobURL:  "http://127.0.0.1:8080/job/QA/job/smoke-tests/",
-			}, &core.StepError{Step: core.StepGetBuild, Err: errors.New("404")}
+			}, &core.StepError{Step: core.StepGetBuild, Err: core.ErrBuildNotFound}
 		})
 
 		var stdout, stderr bytes.Buffer

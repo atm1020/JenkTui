@@ -260,7 +260,15 @@ func TestAbort(t *testing.T) {
 				running(w)
 			},
 		},
-		{name: "unknown build", buildID: "42", onGet: func(w http.ResponseWriter, _ int32) { w.WriteHeader(http.StatusNotFound) }, wantStep: StepGetBuild},
+		{name: "unknown build", buildID: "42", onGet: func(w http.ResponseWriter, _ int32) { w.WriteHeader(http.StatusNotFound) }, wantStep: StepGetBuild, wantErr: ErrBuildNotFound},
+		{
+			name: "unknown build HTML 404", buildID: "42", wantStep: StepGetBuild, wantErr: ErrBuildNotFound,
+			onGet: func(w http.ResponseWriter, _ int32) {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte("<html><body>Not found</body></html>"))
+			},
+		},
 		{name: "invalid build ID", buildID: "latest", onGet: func(w http.ResponseWriter, _ int32) { running(w) }, wantStep: StepParseBuildID},
 	}
 	for _, tt := range tests {
@@ -291,6 +299,9 @@ func TestAbort(t *testing.T) {
 			case tt.wantStep != 0:
 				if !errors.As(err, &stepErr) || stepErr.Step != tt.wantStep {
 					t.Fatalf("error = %#v, want step %d", err, tt.wantStep)
+				}
+				if tt.wantErr != nil && !errors.Is(err, tt.wantErr) {
+					t.Fatalf("error = %v, want %v", err, tt.wantErr)
 				}
 			case !errors.Is(err, tt.wantErr):
 				t.Fatalf("error = %v, want %v", err, tt.wantErr)

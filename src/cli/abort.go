@@ -114,10 +114,6 @@ func (r Runner) runAbort(ctx context.Context, args []string, stdout, stderr io.W
 	return writeAbortResult(stdout, settings.Server.ID, job, buildID, outcome, err)
 }
 
-func isBuildNotFound(err error) bool {
-	return err != nil && strings.TrimSpace(err.Error()) == "404"
-}
-
 func writeAbortResult(stdout io.Writer, serverID, jobArg, buildID string, outcome AbortOutcome, err error) int {
 	out := AbortOutput{
 		ServerID: serverID,
@@ -187,7 +183,7 @@ func writeAbortResult(stdout io.Writer, serverID, jobArg, buildID string, outcom
 		}
 		return ExitUsage
 
-	case hasStep && stepErr.Step == core.StepGetBuild && isBuildNotFound(stepErr.Err):
+	case errors.Is(err, core.ErrBuildNotFound):
 		out.OK = false
 		out.Status = "not_found"
 		out.Error = &ErrorDetail{
