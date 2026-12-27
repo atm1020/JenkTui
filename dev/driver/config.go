@@ -58,23 +58,26 @@ var runPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // Config configures isolated session paths, Jenkins target, and terminal geometry.
 type Config struct {
-	Repo                 string
-	BinaryPath           string
-	JenkinsURL           string
-	CACertPath           string
-	User                 string
-	Token                string
-	StateRoot            string
-	EvidenceRoot         string
-	Cols                 int
-	Rows                 int
-	ConfigJSON           string
-	Editor               string
-	SecondServer         bool
-	Development          bool
+	Repo         string
+	BinaryPath   string
+	JenkinsURL   string
+	CACertPath   string
+	User         string
+	Token        string
+	StateRoot    string
+	EvidenceRoot string
+	Cols         int
+	Rows         int
+	ConfigJSON   string
+	Editor       string
+	SecondServer bool
+	Development  bool
+	ReadyTimeout time.Duration
+	PollInterval time.Duration
+
+	// IsolateNotifications strips DISPLAY/WAYLAND_DISPLAY and points
+	// DBUS_SESSION_BUS_ADDRESS at a nonexistent per-scenario socket.
 	IsolateNotifications bool
-	ReadyTimeout         time.Duration
-	PollInterval         time.Duration
 }
 
 type redactedConfig Config
