@@ -15,7 +15,10 @@ const (
 	scenarioCompletionFooterRetry = "completion-footer-retry"
 	completionConfigJSON          = `{"poll_interval":3,"notification":{"desktop_enabled":true,"sound_enabled":false}}`
 	completionRetryLogNeedle      = "completion delivery was not acknowledged"
-	completionToastTTLWait        = 20 * time.Second
+	completionMinRetryCount       = 2
+	completionToastTTLWait        = 12 * time.Second
+	completionToastMaxExpiry      = 10 * time.Second
+	completionToastSuccessBgSGR   = "\x1b[48;2;63;185;80m"
 	completionRetryObserveWait    = 10 * time.Second
 	completionRetryLogWait        = 20 * time.Second
 	completionOutboxQuery         = `SELECT json_group_array(json_object(
@@ -67,7 +70,7 @@ func runCompletionFooterRetry(ctx context.Context, sc *ScenarioContext) error {
 	if err != nil {
 		return err
 	}
-	sc.RecordPrecondition("notification isolation", "DISPLAY/WAYLAND_DISPLAY unset, DBUS pointed at nonexistent socket, desktop_enabled=true, sound_enabled=false", "isolated", nil)
+	sc.RecordPrecondition("notification isolation config", "WithIsolatedNotifications() + desktop_enabled=true, sound_enabled=false", "configured", nil)
 
 	for _, table := range []string{"runs", "trigger_intents", "completion_outbox"} {
 		if err := assertTableRowCount(ctx, sess, table, 0); err != nil {
@@ -104,6 +107,7 @@ func runCompletionFooterRetry(ctx context.Context, sc *ScenarioContext) error {
 	if _, err := sess.WaitAssert(ctx, toastSpec, triggerRunTimeout); err != nil {
 		return fmt.Errorf("waiting for completion toast %q left of ? help: %w", toastText, err)
 	}
+	toastSeenAt := time.Now()
 	if err := snap(ctx, sess, "completion-02-toast"); err != nil {
 		return err
 	}
@@ -117,8 +121,9 @@ func runCompletionFooterRetry(ctx context.Context, sc *ScenarioContext) error {
 	if err := verifyCompletionToastANSI(ansiScreen, toastText); err != nil {
 		return err
 	}
+	sc.RecordAssertion("completion toast styling", "semantic success bg "+completionToastSuccessBgSGR+" wrapping toast text", "observed", nil)
 
-	// Verify the toast expires after its TTL (~5s).
+	// Verify the toast expires after its TTL (~5s, bounded at completionToastMaxExpiry).
 	toastAbsentSpec := driver.CheckSpec{
 		Region:  driver.FooterRegion(),
 		Clauses: []driver.Clause{driver.Absent(toastText)},
@@ -126,20 +131,22 @@ func runCompletionFooterRetry(ctx context.Context, sc *ScenarioContext) error {
 	if _, err := sess.WaitAssert(ctx, toastAbsentSpec, completionToastTTLWait); err != nil {
 		return fmt.Errorf("waiting for completion toast %q to expire: %w", toastText, err)
 	}
+	expiredElapsed := time.Since(toastSeenAt)
+	if expiredElapsed > completionToastMaxExpiry {
+		return fmt.Errorf("completion toast %q persisted for %s, exceeding max TTL bound %s", toastText, expiredElapsed.Round(100*time.Millisecond), completionToastMaxExpiry)
+	}
 	if err := snap(ctx, sess, "completion-03-expired"); err != nil {
 		return err
 	}
-	sc.RecordAssertion("completion toast expiry", toastText+" absent after TTL", "expired", nil)
+	sc.RecordAssertion("completion toast expiry", fmt.Sprintf("%s absent within %s TTL bound", toastText, completionToastMaxExpiry), expiredElapsed.Round(100*time.Millisecond).String(), nil)
 
-	// Observe delivery retry warning in log (may already be logged before or after expiry).
-	retryObserved := observeCompletionRetryLog(ctx, sess, completionRetryLogWait)
-	if retryObserved {
-		sc.RecordAssertion("delivery retry warning", completionRetryLogNeedle, "observed in jenktui.log", nil)
-		_ = sess.Note("observed controlled delivery retry warning: " + completionRetryLogNeedle)
-	} else {
-		sc.RecordAssertion("delivery retry warning", completionRetryLogNeedle, "not observed (fallback or early ack)", nil)
-		_ = sess.Note("completion delivery retry warning not observed within window")
+	// Require controlled delivery retry warnings in log (must repeat >= completionMinRetryCount).
+	retryCount, err := observeCompletionRetryLog(ctx, sess, completionRetryLogWait, completionMinRetryCount)
+	if err != nil {
+		return fmt.Errorf("verifying controlled delivery retry warnings in jenktui.log: %w", err)
 	}
+	sc.RecordAssertion("delivery retry warning", fmt.Sprintf("%q >= %d times", completionRetryLogNeedle, completionMinRetryCount), fmt.Sprintf("observed %d times in jenktui.log tail", retryCount), nil)
+	_ = sess.Note(fmt.Sprintf("observed controlled delivery retry warning %d times: %s", retryCount, completionRetryLogNeedle))
 
 	// Deduplication stability: sample the footer for 10s post-expiry and fail if
 	// the same completion toast ever reappears.
@@ -177,26 +184,39 @@ func runCompletionFooterRetry(ctx context.Context, sc *ScenarioContext) error {
 
 func verifyCompletionToastANSI(ansiScreen, toastText string) error {
 	for line := range strings.SplitSeq(ansiScreen, "\n") {
-		if !strings.Contains(line, toastText) {
+		idx := strings.Index(line, toastText)
+		if idx < 0 {
 			continue
 		}
-		if !strings.Contains(line, "\x1b[") {
-			return fmt.Errorf("completion toast %q lacked ANSI styling in footer line", toastText)
+		prefix := line[:idx]
+		// Reset scopes the active SGR style span immediately wrapping the toast pill
+		// so unrelated styled segments (such as "? help") cannot satisfy this check.
+		spanStart := strings.LastIndex(prefix, "\x1b[0m")
+		if spanStart >= 0 {
+			prefix = prefix[spanStart:]
+		}
+		if !strings.Contains(prefix, completionToastSuccessBgSGR) {
+			return fmt.Errorf("completion toast %q lacked semantic success background %q in wrapping ANSI span %q", toastText, completionToastSuccessBgSGR, prefix)
 		}
 		return nil
 	}
 	return fmt.Errorf("completion toast %q not found in ANSI screen capture", toastText)
 }
 
-func observeCompletionRetryLog(ctx context.Context, sess DriverSession, timeout time.Duration) bool {
+func observeCompletionRetryLog(ctx context.Context, sess DriverSession, timeout time.Duration, minCount int) (int, error) {
+	var count int
 	err := driver.PollObservation(ctx, timeout, 500*time.Millisecond, func(_ context.Context) (bool, error) {
 		tail, err := sess.LogTail(60)
 		if err != nil {
-			return false, nil
+			return false, fmt.Errorf("reading jenktui.log tail: %w", err)
 		}
-		return strings.Contains(tail, completionRetryLogNeedle), nil
+		count = strings.Count(tail, completionRetryLogNeedle)
+		return count >= minCount, nil
 	})
-	return err == nil
+	if err != nil {
+		return count, fmt.Errorf("saw %d/%d %q warnings: %w", count, minCount, completionRetryLogNeedle, err)
+	}
+	return count, nil
 }
 
 func verifyCompletionOutbox(ctx context.Context, sess DriverSession, buildNum int64) error {
@@ -212,12 +232,23 @@ func verifyCompletionOutbox(ctx context.Context, sess DriverSession, buildNum in
 	if err := json.Unmarshal([]byte(strings.TrimSpace(parts[2])), &rows); err != nil {
 		return fmt.Errorf("decoding completion_outbox rows: %w", err)
 	}
+	return validateCompletionOutbox(rows, buildNum)
+}
+
+func validateCompletionOutbox(rows []observedCompletionOutbox, buildNum int64) error {
 	wantBuild := fmt.Sprintf("%d", buildNum)
-	for _, row := range rows {
-		if row.Server == favoritesServerID && row.Build == wantBuild {
-			_ = sess.Note(fmt.Sprintf("completion_outbox row: server=%s build=%s status=%s delivered_at=%d", row.Server, row.Build, row.Status, row.Delivered))
-			return nil
-		}
+	if len(rows) != 1 {
+		return fmt.Errorf("expected exactly 1 completion_outbox row for build #%d on %s, got %d: %+v", buildNum, favoritesServerID, len(rows), rows)
 	}
-	return fmt.Errorf("expected completion_outbox row for build #%d on %s, got %+v", buildNum, favoritesServerID, rows)
+	row := rows[0]
+	if row.Server != favoritesServerID || row.Build != wantBuild {
+		return fmt.Errorf("expected completion_outbox row for %s build #%d, got %+v", favoritesServerID, buildNum, row)
+	}
+	if row.Status != "SUCCESS" {
+		return fmt.Errorf("expected completion_outbox status SUCCESS for build #%d, got %q", buildNum, row.Status)
+	}
+	if row.Delivered != 0 {
+		return fmt.Errorf("expected unacknowledged completion_outbox row (delivered_at=0) under isolated notifications, got %d", row.Delivered)
+	}
+	return nil
 }
