@@ -45,7 +45,7 @@ tasks:
       - task: benchstat:install
 
   build:
-    desc: Build the application
+    desc: Build both the TUI and CLI applications
     vars:
       COMMIT:
         sh: git rev-parse --short HEAD 2>/dev/null || echo ""
@@ -54,8 +54,10 @@ tasks:
       LDFLAGS: '-ldflags="-s -w -X github.com/atm1020/jenktui/src/version.Version={{.VERSION}} -X github.com/atm1020/jenktui/src/version.Commit={{.COMMIT}} -X github.com/atm1020/jenktui/src/version.Date={{.DATE}}"'
     cmds:
       - go build {{.LDFLAGS}} -o jenktui .
+      - go build {{.LDFLAGS}} -o jenktui-cli ./cmd/jenktui-cli
     generates:
       - jenktui
+      - jenktui-cli
 
   run:
     desc: Run the application

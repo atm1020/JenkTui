@@ -1,0 +1,53 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"io"
+
+	"github.com/atm1020/jenktui/src/version"
+)
+
+// Runner wires injectable dependencies for testing without global state.
+type Runner struct {
+	LoadSettings func(serverID string) (Settings, error)
+}
+
+func defaultRunner() Runner {
+	return Runner{
+		LoadSettings: defaultResolveSettings,
+	}
+}
+
+// Run executes jenktui-cli with the given arguments and returns a process exit code.
+func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	return defaultRunner().Run(ctx, args, stdout, stderr)
+}
+
+// Run dispatches subcommands and writes JSON responses to stdout.
+func (r Runner) Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	_ = ctx
+	if len(args) == 0 {
+		printUsage(stderr)
+		return writeUsageError(stdout, "missing subcommand (expected: trigger, version, help)")
+	}
+
+	switch args[0] {
+	case "version", "--version", "-v":
+		if len(args) > 1 {
+			return writeUsageError(stdout, fmt.Sprintf("unexpected argument %q for version command", args[1]))
+		}
+		return writeJSON(stdout, VersionOutput{
+			OK:      true,
+			Version: version.Version,
+			Commit:  version.Commit,
+			Date:    version.Date,
+			Full:    version.Full(),
+		})
+	case "help", "--help", "-h":
+		printUsage(stderr)
+		return ExitOK
+	default:
+		return writeUsageError(stdout, fmt.Sprintf("unknown subcommand %q (expected: trigger, version, help)", args[0]))
+	}
+}

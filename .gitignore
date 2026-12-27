@@ -1,5 +1,6 @@
 # Build outputs
 /jenktui
+/jenktui-cli
 /see
 /seed
 dist/

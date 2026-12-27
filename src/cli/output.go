@@ -1,0 +1,86 @@
+package cli
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+)
+
+// ErrorDetail carries a machine-readable error code and human-readable message.
+type ErrorDetail struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// VersionOutput is the JSON payload for `jenktui-cli version` / `--version`.
+type VersionOutput struct {
+	OK      bool   `json:"ok"`
+	Version string `json:"version"`
+	Commit  string `json:"commit,omitempty"`
+	Date    string `json:"date,omitempty"`
+	Full    string `json:"full"`
+}
+
+// ErrorOutput is the JSON payload for command, usage, and setup errors.
+type ErrorOutput struct {
+	OK     bool        `json:"ok"`
+	Status string      `json:"status"`
+	Error  ErrorDetail `json:"error"`
+}
+
+func writeJSON(w io.Writer, v any) int {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return ExitError
+	}
+	return ExitOK
+}
+
+func writeError(stdout io.Writer, exitCode int, status, code, message string) int {
+	out := ErrorOutput{
+		OK:     false,
+		Status: status,
+		Error: ErrorDetail{
+			Code:    code,
+			Message: message,
+		},
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(out); err != nil {
+		return ExitError
+	}
+	return exitCode
+}
+
+func writeUsageError(stdout io.Writer, msg string) int {
+	return writeError(stdout, ExitUsage, "usage_error", "usage_error", msg)
+}
+
+func writeGeneralError(stdout io.Writer, code, msg string) int {
+	return writeError(stdout, ExitError, "error", code, msg)
+}
+
+func printUsage(w io.Writer) {
+	_, _ = fmt.Fprint(w, `jenktui-cli - headless CLI for JenkTui
+
+Usage:
+  jenktui-cli trigger [flags] <job>
+  jenktui-cli version
+  jenktui-cli help
+
+Subcommands:
+  trigger    Trigger a Jenkins build labelled as actor "agent"
+  version    Print shared build version information as JSON
+  help       Show this help text
+
+Exit codes:
+  0  Success
+  1  General error (config, store, lookup, or unexpected failure)
+  2  Usage error (invalid command, flag, parameter, or missing job)
+  3  Trigger refused by Jenkins
+  4  Timeout with unknown trigger outcome (do not blindly retry)
+  5  Build queued on Jenkins, but saving the receipt failed (queue_id included)
+`)
+}
