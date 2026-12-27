@@ -10,7 +10,8 @@ From a healthy isolated home view (`jt up`, `jt doctor`):
    (`╭─ Command Palette ─...─╮`), filter input, full-width selected row with
    right-aligned shortcuts, two edge-to-edge horizontal dividers (below the
    filter input and above the `·`-separated key-hint footer), and rounded bottom
-   border. On short terminals (e.g. `30×11`, `30×8`), the list windows to keep
+   border. On short terminals (note: live terminals below `80×24` now show the
+   minimum-size guard; `30×11`/`30×8` windowing applies in dialog unit tests), the list windows to keep
    the active row visible inside overlay bounds (showing a `start-end/total`
    indicator in the bottom border when scrolled, and omitting dividers/footer
    only when vertical space runs out); on narrow terminals, command titles take

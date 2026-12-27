@@ -117,7 +117,8 @@ Verified 2026-12-22 (`dist/verify/theme-node-wide/` and
 `P` → `apprnce`, transparent canvas check `bg_lines=1`, live `j` preview +
 `ctrl+c` bit-identical ANSI revert, inline `/` filter + `Enter`/`Enter` persist
 for built-in `Gruvbox` and custom `ocean-test.json`, plus narrow/short `48×20`
-and `48×13` scroll clamping `1-8/11` / `2-4/11` / `9-11/11`; plus 2026-12-21
+and `48×13` scroll clamping `1-8/11` / `2-4/11` / `9-11/11` prior to the `80×24`
+minimum-size guard; plus 2026-12-21
 `dist/verify/home-loader/`, `footer-redesign/`, and `footer-narrow/`).
 
 ## Gotchas
