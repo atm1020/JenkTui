@@ -10,11 +10,12 @@ From a healthy isolated home view (`jt up`, `jt doctor`):
    (`╭─ Command Palette ─...─╮`), filter input, full-width selected row with
    right-aligned shortcuts, two edge-to-edge horizontal dividers (below the
    filter input and above the `·`-separated key-hint footer), and rounded bottom
-   border. On short terminals (e.g. `30×11`, `30×8`), the list windows to keep
-   the active row visible inside overlay bounds (showing a `start-end/total`
-   indicator in the bottom border when scrolled, and omitting dividers/footer
-   only when vertical space runs out); on narrow terminals, command titles take
-   priority over shortcuts and truncate with `…`.
+   border. On short terminals, the list windows to keep the active row visible
+   inside overlay bounds (showing a `start-end/total` indicator in the bottom
+   border when scrolled, and omitting dividers/footer only when vertical space
+   runs out). Live terminals below `80×24` show the minimum-size guard;
+   `30×11`/`30×8` windowing applies in dialog unit tests. On narrow terminals,
+   command titles take priority over shortcuts and truncate with `…`.
 2. Type `zzzzz`; wait for `No matching commands`. Press Enter; the empty state
    should remain. Snap it, press Escape, and wait until `Command Palette`
    disappears from `$J screen RUN` before sending the next key (underlying Home
@@ -73,3 +74,9 @@ navigation alone should not write to Jenkins or add rows. Run `jt down`.
 For rebinding, repeat `up` with `JT_CONFIG_JSON` setting
 `key_map.global.command_palette` to `alt+k` and `key_map.dialogs.command_palette.close`
 to `ctrl+q`. Check `M-k` opens and `C-q` dismisses; snap both states and `down`.
+
+## Automated E2E scenarios
+
+- `help-palette-controls` (full): `command-palette/open-key`, `command-palette/input-capture`, `command-palette/empty-filter`, `command-palette/notification-style`, `home-theme-help/help-palette` (plus transparency and `RegionGone` dismissal checks).
+- `theme-selector-controls` (full): `command-palette/open-key`, `home-theme-help/theme-palette`.
+- Remaining recipe-only gaps: `command-palette/open-custom-key`, `command-palette/copy-node-from-job`, `command-palette/copy-node-from-build`.

@@ -305,3 +305,108 @@ Steps:
   single frame, so wait for text, not for a spinner glyph.
 - The `.ansi` snap is the only place where status colors and the selection
   highlight are visible. The plain `.txt` loses them.
+
+## Automated E2E scenario
+
+`search-job-build-log` in `dev/e2e/navigation_scenario.go` (suite `smoke`)
+correlates the selected build in `[1] builds` with Jenkins' read-only
+`lastCompletedBuild` API, opens the build (`Enter`), rejects loading
+placeholders until `Stage ID:` is visible, checks every stage name from
+`wfapi/describe` and the active selection inside `[1] stages`, advances to the
+next stage confirming `[2] steps` updates (`Stage: <name>`), zooms the full
+console (`L` → `z`), and returns via `z` → `1` → `b` → `b`, checking active
+destinations.
+
+- Named evidence snaps: `nav-03-job-page`, `nav-04-build-page`,
+  `nav-05-build-stage-selected`, `nav-07-back-build`, `nav-08-back-job`.
+
+`help-palette-controls` in `dev/e2e/help_palette_scenario.go` (suite `full`)
+covers `job-and-build/build-help` by opening a build page and verifying
+pane-sensitive help (`zoom stages` on `[1] stages` vs `zoom log` on `[3] log`,
+with mutual negative checks).
+
+`job-build-master-detail` in `dev/e2e/job_build_nav_scenario.go` (suite `full`)
+uses the 2-build `DevTeam/Frontend/webapp-build` smoke fixture to validate job
+identity, health summary, build selection/movement (`j`/`g`), inline `/` build
+filtering, `[2] stages` preview and stage drill-in (`build-from-job-stage`),
+empty `Build Parameters` overlay (`p`), zoomed stages (`z` → `Enter`), `Ctrl+J`
+return to the owning job, and Back/Forward (`b`/`]`).
+
+`job-build-master-detail` checks the empty-state `Build Parameters` overlay
+(`No parameters used for this build`); populated parameter rows are not
+covered by this scenario.
+
+- Named evidence snaps: `jb-01-webapp-job`, `jb-02-build-moved`,
+  `jb-02b-build-filtered`, `jb-03-job-stage-focused`, `jb-04-build-from-stage`,
+  `jb-05-build-params`, `jb-06-return-ctrl-j`, `jb-07-forward-job`.
+
+`parallel-build-logs` in `dev/e2e/parallel_build_scenario.go` (suite `full`)
+verifies `webapp-build` parallel branch tree connectors (`├─`/`└─`), wrapper
+skip from `Install` to `Unit`, both `[2] steps` → `[3] log` Enter branches
+(full-log jump keeping `Full Console` and `console` in the footer, and scoped
+step-log drill-in after leaving full mode keeping the footer scoped without
+`console`), `s`/`S` log scope cycling (`Stage: Unit` de-interleaving
+`Integration` output, step scope, and `Outside Stages`), and `[3] log` local
+help.
+
+- Named evidence snaps: `par-01-job-parallel-stages`,
+  `par-02-build-parallel-stages`, `par-03a-full-log-jump`,
+  `par-03-step-log-inline`, `par-04a-scope-stage`, `par-04b-scope-outside`,
+  `par-05-back-job`.
+
+`job-states-recovery` in `dev/e2e/job_states_scenario.go` (suite `full`) covers
+cold empty job readiness (`QA/smoke-tests` showing `No pipeline runs found`),
+unsupported freestyle kind (`quick-health-check` with Back/Forward), and a
+controlled HTTP 403 poll failure on `mobile-app/wfapi/runs` via the
+scenario-owned `FaultProxy` (verifying `Could not load pipeline runs:` and
+`Back returns`, safe return to Home, and recovery on reopen after clearing the
+fault).
+
+- Named evidence snaps: `states-01-empty-job`, `states-02-unsupported-job`,
+  `states-03-poll-failure`, `states-04-poll-recovered`.
+
+Smoke seed fixtures (`dev/seed/smoke.go`) provision all 11 jobs:
+- `DevTeam/Frontend/mobile-app` (1 completed `SUCCESS` build, unchanged)
+- `DevTeam/Frontend/webapp-build` (2 completed `SUCCESS` builds, parallel branches + history)
+- `DevTeam/Backend/api-service` (0 builds, trigger-ready job)
+- `QA/smoke-tests` (0 builds, trigger-ready empty pipeline)
+- `quick-health-check` (0 builds, root freestyle unsupported kind)
+- `DevTeam/Backend/log-heavy-job` (1 completed `SUCCESS` build, 1,500+ log lines)
+- `DevTeam/Backend/timestamp-formats-log` (1 completed `SUCCESS` build, timestamp format varieties)
+- `QA/all-param-types` (0 builds, ordinary parameterized pipeline: string, text, bool, choice, password)
+- `Dynamic/dynamic-reference-summary` (0 builds, Active Choices cascading checkboxes and `DynamicReferenceParameter` read-only/degraded fields)
+- `DevTeam/Backend/artifact-generator` (1 completed `SUCCESS` build, 5 archived artifacts)
+- `Ops/Monitoring/long-running-scan` (0 initial builds, idle cancellable pipeline; completed historical builds permitted)
+
+```bash
+task test:e2e -- -scenario search-job-build-log
+task test:e2e -- -scenario search-job-build-log,home-authenticated
+task test:e2e -- -scenario help-palette-controls
+task test:e2e -- -scenario job-build-master-detail,parallel-build-logs,job-states-recovery
+```
+
+### Live replay control
+
+`replay-build-navigation` (opt-in suite `replay-proof`) drives Global Search →
+`DevTeam/Frontend/mobile-app` → the exact successful build from the fixture.
+To test replay itself, keep the same assertions in both controls. In a Go
+build overlay outside the repo, substitute only the rendered build headline
+in `src/ui/components/build/build.go`: change
+`accent.Render("Build " + runName)` to `accent.Render("Build #999999")`.
+Use an absolute overlay path and do not edit the fixture or scenario. From the
+repo root, with `OVERLAY` set to that generated JSON:
+
+```bash
+GOFLAGS="-overlay=$OVERLAY" go run ./dev/e2e -scenario replay-build-navigation
+# Expect failure at exact-build-header. Set B to that run's failure-bundle path.
+GOFLAGS="-overlay=$OVERLAY" go run ./dev/e2e -replay "$B"
+go run ./dev/e2e -replay "$B"
+```
+
+Expect `reproduced` with the overlay, then `not reproduced` with the corrected
+binary, both at `exact-build-header`. Check `replay.json` for distinct fresh
+run IDs and the fixture build number. The first run's sanitized failure pane
+should show `Build #999999`; the second run's sanitized `after.ansi` should
+show the fixture's exact number. Compare a file checksum inventory of `$B`
+before and after, and check that only the published evidence remains under
+both replay output directories. Follow [owned-run cleanup and timing limits](../../../../docs/e2e.md#replay-a-recorded-failure).

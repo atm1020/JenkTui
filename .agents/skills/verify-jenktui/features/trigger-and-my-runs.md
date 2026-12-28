@@ -13,12 +13,9 @@ replay, or delete them.
   and `Triggering` in its status cell while the job resolves, and no dialog
   appears until the answer is in. The trigger dialog is therefore only ever
   seen at its finished size, and the footer does not show the wait. The
-  animation lasts roughly 100-150 ms against local Jenkins — `snap`/`screen`
-  are too slow to land inside it, so capture it with a tight loop started
-  before the keypress:
-  `for i in $(seq 400); do tmux -L jtv-RUN capture-pane -p -t jt > f$i.txt; done`
-  started ~80 ms ahead of `$J keys RUN C-b`. Proved 2026-11-08 in
-  `dist/verify/trig-a/frames-myruns/` (~20 frames, spinner glyph advancing).
+  state can be too short for normal `snap`/`screen` polling. Use the automated
+  `trigger-my-runs` scenario below for pre-key capture and a row-scoped check;
+  failing to catch it with a manual snap does not prove it was absent.
 - `trigger-size`: the confirmation is sized by its question, so it stays close
   to the text and does not stretch to the width used by lists and the parameter
   form. The same job confirms at the same width from a job, a build, and My
@@ -77,6 +74,55 @@ replay, or delete them.
 - My Runs: `m` from any page, Command Palette `P` → `My Runs`, or Favorites
   `f` → `r` on a favorited job (opens pre-filtered to that job).
 
+## Automated smoke scenario
+
+```bash
+task test:e2e -- -scenario trigger-my-runs
+task test:e2e -- -scenario trigger-my-runs,home-authenticated
+task test:e2e -- -scenario home-authenticated,home-restart-state,favorites-lifecycle,trigger-my-runs
+```
+
+`trigger-my-runs` covers Jenkins Global Search (`ctrl+p`) → exact
+`DevTeam/Frontend/mobile-app` job → trigger (`ctrl+b`) → default Enter on
+**No**, then reopen → confirm once (`y`) → job-scoped My Runs (`m`). Each
+invocation owns its Jenkins instance and verifies the fixture without reseeding
+between scenarios. This build has enough running time to require `In progress`
+before `Success` in the same open view, with no keys sent after `m`. The follow
+phase has a 90s overall cap. An older success or merely the latest Jenkins
+number cannot satisfy the scenario: the new build must match the one persisted
+Jenkins queue receipt, and both the terminal run and resolved intent must match
+that exact job, server, and build. After `Success`, it checks that the
+correlated row is selected, starts targeted capture before sending `C-b` once,
+and verifies a spinner and `Triggering` on that row before the finished
+confirmation. Escape dismisses the confirmation without starting a second build.
+
+Look under `dist/e2e/<run-id>/scenarios/<scenario-run-id>/` for `trigger-default-no`,
+`trigger-cancelled`, `trigger-accepted`, `my-runs-in-progress`, and
+`my-runs-success` and `my-runs-trigger-confirmation` snapshots. The transcript
+reports the two observed times, capture costs, and largest sampling gap. For a
+transition failure, inspect `failure-bundle/screens/recent.json` for the frames
+and markers before the failure; a missing transient with a sampled confirmation
+is inconclusive, and not sampling the confirmation means the window was
+insufficient. On a follow failure, check `my-runs-failure` and the final
+Jenkins/SQLite observations in the transcript.
+
+In `task test:e2e -- -coverage`, the scenario registers
+`trigger-from-job`, `my-runs-key`, and `my-runs-trigger-feedback` under
+`trigger-and-my-runs`. Submitting a second build from My Runs
+(`trigger-from-my-runs`) and submitting from the build page (`trigger-from-build`)
+remain separate recipe checks. Additional full-suite scenarios:
+`my-runs-controls` (palette and Favorites `r` entries, job-scoped `m`, server
+isolation, `/` and `t` filters, `R` reset, `s`/`S` sort, `Enter` build, `ctrl+j`
+job, immediate `d` delete and reload persistence; currently **skipped** via
+`Scenario.Exception` due to the known router double-eviction defect at
+`src/ui/router/router.go:58` — post-restart `doctor` reports
+`router bug: evicting view that is still in backStack evicted=myruns`),
+`my-runs-actors-second-process` (`core.ActorAgent` second-process trigger via
+`dev/agenttrigger`, live reload without user refresh, and `80x24` narrow-width
+truncation keeping `agent` visible), `store-upgrade-v1` (synthetic v1→v3 upgrade
+retaining rows and favorites), and `store-refuse-beta-v2` (synthetic beta v2
+refusal leaving `runs.db` unchanged).
+
 ## Driving it with jt
 
 Preconditions:
@@ -84,8 +130,9 @@ Preconditions:
 - The instance is freshly started, so My Runs is empty.
 - Nobody else is building `DevTeam/Frontend/mobile-app`.
 - Record the baseline with
-  `$J jenkins RUN '/job/DevTeam/job/Frontend/job/mobile-app/api/json?tree=lastBuild[number],inQueue'`.
-  Call `lastBuild.number` **B**. The new build should be **B+1**.
+  `$J jenkins RUN '/job/DevTeam/job/Frontend/job/mobile-app/api/json?tree=fullName,buildable,inQueue,nextBuildNumber,builds[number,queueId,building,result]'`.
+  Confirm the canonical job is buildable and idle, and record its build history.
+  Call `nextBuildNumber` **N**. It is an expectation, not proof of correlation.
 
 Steps:
 
@@ -102,43 +149,55 @@ Steps:
     three, and the box hugs its question rather than spanning the terminal.
     `TestResolvedPagesTriggerWithoutAnyWait` pins the request-free open;
     the snaps show the sizing against a real terminal and job name.
-- **Confirm.**
-  - Run `$J keys RUN y && $J wait RUN 'Build triggered' 10`.
-  - Then run `$J snap RUN trigger-toast`.
+- **Cancel using the safe default, then confirm.**
+  - In `Confirm` verify the exact job name and selected **No**. Snap the dialog,
+    press Enter without moving the selection, and wait for it to disappear
+    (`$J assert RUN --dialog Confirm --gone --timeout 5s`) and for
+    `$J crumb RUN 'Build trigger aborted'`. Repeat the Jenkins baseline query
+    and check `select count(*) from trigger_intents`: no job change or intent.
+  - Reopen with `C-b`, wait for `Confirm`, and press `y` **once**. Wait for
+    `$J crumb RUN 'Build triggered, polling started: .*mobile-app'` and snap
+    `trigger-toast`.
+  - Read `select server_id,job_url,queue_id from trigger_intents`. There should
+    be one receipt, for `local` and the exact job URL. Record its queue ID **Q**.
+    Compare the Jenkins job query with the baseline: exactly one new build,
+    number **N**, with `queueId` **Q**. Don't attribute a run by build number alone.
 - **Live build on the job page.**
-  - Run `$J wait RUN '#B+1' 30`, putting the literal number in the regex.
+  - Run `$J wait RUN '#<N>\b' 30`, substituting the recorded build number.
   - The new build appears live at the top of `[1] builds` with a spinner.
 - **My Runs while running.**
-  - Run `$J keys RUN m && $J wait RUN 'My Runs' && $J wait RUN 'In progress' 30`.
-  - Then run `$J snap RUN myruns-running`.
+  - Run `$J keys RUN m && $J crumb RUN 'Local.*My Runs'` and
+    `$J assert RUN --pane runs --present-re 'mobile-app +#<N> +.*In progress' --timeout 30s`,
+    substituting **N**. Then run `$J snap RUN myruns-running`.
+- **Completion tracked.**
+  - Leave the view open and send no keys. Run
+    `$J assert RUN --pane runs --present-re 'mobile-app +#<N> +.*Success' --timeout 90s`.
+    mobile-app takes about 26s, plus queue time and the 3s poll.
+  - The same single-line row now reads `▸ <JOB>  #N   Success  <YYYY-MM-DD HH:MM>  ~29s`.
+    If you observed `In progress`, the footer also briefly shows
+    `Build #N completed: Success`. A first observation that is already
+    terminal does not generate a completion toast.
+  - Then run `$J snap RUN myruns-done`.
+- **Store side effects.**
+  - Run `$J db RUN "select job_name,job_url,build_id,status,server_id,end_time from runs"`.
+    Expect one row for the exact mobile-app job on `local`, build **N**,
+    `SUCCESS`, and a positive `end_time`.
+  - Run `$J db RUN "select server_id,job_url,state,queue_id,build_id,resolved_at from trigger_intents"`.
+    Expect one `resolved` intent for the same job and server, build **N**,
+    queue ID **Q**, and a positive `resolved_at`.
+- **Jenkins side effect.**
+  - Run `$J jenkins RUN '/job/DevTeam/job/Frontend/job/mobile-app/<N>/api/json?tree=number,queueId,result,building'`,
+    substituting **N**. Verify `number = N`, `queueId = Q`, `result = "SUCCESS"`,
+    and `building = false`. Repeat the job-level query to ensure there is no
+    additional queued or new build.
 - **My Runs → job.**
-  - Wait for the actual row (`$J wait RUN '#<B+1>.*In progress'`, substituting
-    the build number), not just the `My Runs` header or job-name filter.
+  - Wait for the actual row (`$J wait RUN 'mobile-app +#<N> +.*Success'`), not
+    just the header or job-name filter.
   - Run `$J snap RUN myruns-job-before && $J keys RUN C-j`.
   - Run `$J crumb RUN 'Frontend.*mobile-app' && $J wait RUN '│▸ .*#[0-9]+'`
     and `$J snap RUN myruns-job-after`.
   - The first frame can be `Loading job...`; wait for `│▸ .*#[0-9]+` before
-    sending job actions. Press `m`, wait for the breadcrumb and actual row,
-    then continue observing completion.
-- **Completion tracked.**
-  - Run `$J wait RUN 'completed: Success' 90` after observing `In progress`.
-    mobile-app takes about 26s, plus queue time and the 3s poll. If the run
-    was first observed already terminal, verify its terminal row and DB
-    instead: that initial observation does not generate a completion toast.
-  - The same single-line table row now reads
-    `▸ <JOB>  #B+1   Success  <YYYY-MM-DD HH:MM>  ~29s`, and the footer
-    toast reads `Build #B+1 completed: Success`.
-  - Then run `$J snap RUN myruns-done`.
-- **Store side effects.**
-  - Run `$J db RUN "select job_name,build_id,status,server_id from runs"`.
-    It should return one row for mobile-app with build `B+1`, status
-    `SUCCESS`, and server `local`.
-  - Run `$J db RUN "select state,queue_id,build_id from trigger_intents"`.
-    The intent should have a queue ID and build `B+1`.
-- **Jenkins side effect.**
-  - Run `$J jenkins RUN '/job/DevTeam/job/Frontend/job/mobile-app/lastBuild/api/json?tree=number,result,building'`.
-  - The build should be `number = B+1`, `result = "SUCCESS"`, and
-    `building = false`.
+    sending job actions.
 - **Build-page trigger (required).**
   - From the ready job page, run
     `$J keys RUN Enter && $J wait RUN 'Build #[0-9]+' && $J wait RUN 'Started by:'`
@@ -193,7 +252,7 @@ Steps:
   - Create `runs.db` with the older binary, copy it into the RUN's data dir
     before `$J up RUN`, and check that `select version from schema_version` is 3
     and that every old row is still listed.
-- **Cancel path (optional).**
+- **Explicit cancel shortcut (optional, in addition to default Enter).**
   - On the job page, run `$J keys RUN C-b && $J wait RUN 'Are you sure' && $J keys RUN n`.
   - Expect `$J crumb RUN 'Build trigger aborted'`; Jenkins
     `lastBuild.number` and the trigger-intent count remain unchanged.
@@ -225,9 +284,9 @@ Steps:
   `Name: DevTeam  Frontend  mobile-app | Order: Date ↓`). Pressing `m` from
   Home, Build, Folder, or Replay Script shows all runs. `R` resets the filter.
   Drive both entry points if the filter is under test.
-- `wait 'Success'` can match an older build elsewhere on screen. Wait on it
-  only while the My Runs view is open on a fresh RUN, where the triggered
-  run is the only row.
+- `wait 'Success'` can match an older build elsewhere on screen. Scope the
+  assertion to the `runs` pane and match job, exact build ID, and result on
+  one row; independently confirm the active server in the footer.
 - If `In progress` never appears but the run reaches `Success`, the build
   finished between polls. That still counts as tracked. Note it with
   `$J note` instead of failing the run.

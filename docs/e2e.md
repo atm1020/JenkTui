@@ -1,0 +1,263 @@
+# Terminal E2E design and roadmap
+
+**Status:** local terminal suites, Jenkins-free registration checks, and an advisory PR workflow are wired. See the [developer quickstart](../README.md#end-to-end-scenarios) to run the suites directly.
+
+## Design in use
+
+- **One driver, two clients.** [`dev/driver`](../dev/driver/) owns terminal I/O, frame parsing, scoped assertions, session lifecycle and health checks. [`jt`](../dev/jt/) exposes the driver to exploratory live recipes; [`dev/e2e`](../dev/e2e/) calls it in Go for repeatable scenarios. The scenario path drives the real binary by keystrokes and observes the rendered terminal, not Bubble Tea models, routes, or test-only setters. Read-only SQLite and Jenkins API observations complement terminal assertions when the contract includes a durable or remote effect.
+- **Isolate at the right boundary.** A suite builds once and uses [`dev/smoke`](../dev/smoke/) to run one owned Docker Jenkins LTS with its own volume and loopback port. A scenario gets a private tmux server, isolated HOME/config/SQLite and its own evidence directory. `Restart` retains only that scenario's application state; Jenkins is shared within the suite and is not reset between scenarios.
+- **Seed only what the suite needs.** `smoke` is the only supported profile. It prepares `DevTeam/Frontend/mobile-app` (one known successful pipeline build), `DevTeam/Frontend/webapp-build` (two completed successful pipeline builds with parallel branches), `DevTeam/Backend/api-service` (trigger-ready job, no historical builds), `QA/smoke-tests` (trigger-ready pipeline, no historical builds), `quick-health-check` (root freestyle job, no historical builds), `DevTeam/Backend/log-heavy-job` (one completed build with 1,500+ log lines), `DevTeam/Backend/timestamp-formats-log` (one completed build with timestamp format varieties), `QA/all-param-types` (ordinary parameterized pipeline: string, text, bool, choice, password), `Dynamic/dynamic-reference-summary` (Active Choices cascading checkboxes and `DynamicReferenceParameter` read-only/degraded fields), `DevTeam/Backend/artifact-generator` (one completed successful pipeline build with 5 archived artifacts), and `Ops/Monitoring/long-running-scan` (idle cancellable pipeline; seeded with no builds, and baseline verification permits completed historical builds such as `ABORTED` left by `build-actions-cancel` while rejecting queued or running builds). Seed preparation checks fixture shape rather than assuming a developer's build history. New profiles are an extension point, not implemented alternatives to `smoke`.
+- **Assert behavior on the right surface.** [`CheckSpec`](../dev/driver/clause.go) checks clauses together on one parsed frame within a resolved region. A missing or ambiguous dialog cannot satisfy a negative interior assertion; closing it is a separate `RegionGone` check. Selection is not text presence. [`AssertOptions`](../dev/driver/assert.go) distinguishes a single capture, bounded readiness polling and stability over sampled frames.
+- **Keep short-lived states diagnosable.** The driver retains recent sampled frames and key/assertion markers without increasing normal polling. `ObserveKeyTransition` takes a baseline before dispatching one key, samples at 10 ms ticks for at most two seconds, and requires the scoped transient before the finished dialog. Two inconclusive/failure outcomes are distinct: an **insufficient observation window** (`ErrTimeout`) means the two-second window expired before the destination dialog was sampled; **cannot prove absence** (`ErrTransitionNotObserved`) means the destination dialog *was* sampled without a prior matching transient, which is an inconclusive miss rather than proof it never rendered because discrete samples (spaced up to `MaxGap`) can skip shorter states. Separate guards fail without proving absence if the baseline is not clear (`ErrTransitionBaselineDirty`, key not sent) or if the dialog appears without matching the finished check (`ErrTransitionUnfinishedDialog`). The [failure bundle](../dev/e2e/FAILURE_BUNDLE.md#recent-terminal-frames) carries the ordered tail and loss counts.
+- **Keep the first failure and clean up owned resources.** Evidence under `dist/e2e/<suite-run-id>/` includes the suite summary, fixture provenance and per-scenario artifacts. Scenario failures collect the [sanitized failure bundle](../dev/e2e/FAILURE_BUNDLE.md) before cleanup mutates state. The runner checks session health and attempts owned cleanup on normal exit, failure and handled cancellation; it does not manage developer Jenkins or personal JenkTui state.
+
+## Scenario boundary enforcement
+
+`task lint:e2e` runs the configured `depguard` and type-aware `forbidigo` rules
+plus the Go source checker. It needs no Docker or tmux. `task lint` (and thus
+`task check`) and CI also run both layers. Run `task test:e2e:lint` to exercise
+the actual lint configuration against intentionally broken and compliant
+sources, including aliased imports in `_test.go` files. Ordinary `go test ./...`
+includes the checker and runtime-guard unit tests without requiring golangci-lint.
+
+| Diagnostic | Static check | Runtime guard | Review responsibility |
+| --- | --- | --- | --- |
+| `E2E-SCOPE`, `E2E-IMPORT` | Check `*_scenario.go`, `*_scenario_test.go`, and legacy `scenarios{,_test}.go`; reject unclassified Go files, lint-skipping directives, and imports outside the allowed standard library, terminal driver and ANSI helper. | — | Keep scenario logic out of listed framework files. |
+| `E2E-TMUX`, `E2E-APP` | Reject direct process APIs, application imports and raw driver setup. | `ScenarioContext.Start` owns the private tmux session and isolated app state. `TypeDisposableToken` delegates to `DriverSession.TypeRedacted` so masked token input is never logged; `ResizePane` delegates to `DriverSession.Resize`, which updates the session's tracked dimensions alongside tmux so margin-tab expansion stays aligned. | Actions must be user input through the session, not fixture side effects or alternate wrappers. |
+| `E2E-DB` | Reject direct SQL/SQLite and filesystem mutation APIs. | `QueryDB` on the real scenario session accepts one `SELECT` (optional final semicolon) and opens only the session database read-only. Statements with embedded semicolons are rejected. Before `Start`, scenarios may seed a synthetic pre-current `runs.db` exclusively inside their isolated data directory via `PrepareLegacyDB` (returning its initial digest via `FileSHA256`). | Read only scenario-owned state; fixture setup must not fake the outcome under test. |
+| `E2E-JENKINS` | Reject direct network/Jenkins clients. | `Session().Jenkins` sends only GETs to the suite controller; it checks the runtime path against the approved JSON, stage, console, and `/artifact/...` endpoints and never follows redirects. There is no direct Jenkins mutation API for scenarios. To test HTTP error handling without mutating shared Jenkins, scenarios may opt into the runner-owned loopback `FaultProxy` via `StartFaultProxy()` and `WithJenkinsURL(proxy.URL())`, which forwards to the suite controller, applies an in-memory status/content-type/body rule by URL path substring (`SetPathStatus` / `SetPathResponse`) until `Clear()`, records non-sensitive request metadata (`Requests()` / `ResetRequests()`: method, path, status, auth/crumb presence only — no tokens, header values, or bodies), and shuts down on scenario teardown. Scenarios testing desktop notification failure or OSC 52 copy may also opt into `WithIsolatedNotifications()` (unsets `DISPLAY`/`WAYLAND_DISPLAY`, points `DBUS_SESSION_BUS_ADDRESS` at a nonexistent per-scenario socket); the private tmux server enables `set-clipboard on` so OSC 52 writes can be inspected via `driver.Session.PasteBuffer`. For second-process actor testing, `TriggerAsAgent` launches the separate [`dev/agenttrigger`](../dev/agenttrigger/) helper (`core.ActorAgent` + `store` + `poll`) against the scenario's isolated `runs.db` and suite Jenkins. | Actions under test go through the terminal. If a new fixture needs mutation, review a narrowly typed fixture operation that validates suite ownership and run-scoped targets and registers cleanup. |
+| `E2E-SLEEP`, `E2E-WAIT`, `E2E-WAIT-CONTEXT` | Reject fixed sleeps, raw timers, manual `for` loops, channel/concurrency constructs, known blocking sync waits and detached contexts (`context.Background` remains allowed in offline tests). | Standard driver waits take timeouts. `driver.PollObservation` requires a positive interval and timeout of at most two minutes; the live scenario body gets a five-minute deadline before separate bounded diagnostics/cleanup. | Range over finite data, propagate the supplied context, and poll observations rather than retrying user actions. These checks are not a termination proof or a sandbox. |
+
+Scope is by file, not package. The driver, runner, smoke backend, bundle
+implementation and exact test fixtures listed in [`scenariolint`](../dev/scenariolint/main.go)
+may implement the capabilities scenarios consume. For example,
+`home_fixture_test.go` writes theme state only for the fake session under test
+storage; `agent_trigger.go` runs the separate [`dev/agenttrigger`](../dev/agenttrigger/)
+process for `core.ActorAgent` runs; and `legacy_db.go` seeds disposable
+pre-current `runs.db` fixtures before `Start`. Add a framework exemption only for a specific file with a reviewed
+capability, a reason scenario APIs cannot provide it, and offline coverage. Do
+not add a blanket test exclusion or move a scenario helper to bypass a rule.
+
+## Registration validation and adoption
+
+Run `task validate:e2e` (also in `task check`) from the checkout. This checks
+metadata only: it does not build the app, start Jenkins, or create a tmux session.
+Use `task test:e2e -- -coverage` to see which routes are still gaps.
+
+1. Catalog each distinct entry point and observable outcome in
+   [`coverage_routes.json`](../dev/e2e/coverage_routes.json) under its live recipe
+   ID. Register the scenario in [`scenarios.go`](../dev/e2e/scenarios.go) with a
+   unique ID, `Run`, the exact `Routes` it proves and a supported `SeedProfile`
+   (`smoke` today). Set `Suite` to `smoke` for the default subset or `full` for
+   regression-only cases. `-suite full` runs every registration exactly once.
+2. Record the scenario's suite and exact route IDs in
+   [`coverage_baseline.json`](../dev/e2e/coverage_baseline.json). Review this diff
+   explicitly: deleting a scenario, demoting it from smoke, or dropping one of
+   its route claims is a coverage change even if another scenario still covers
+   the route. Restore unintended losses; for intentional changes, document what
+   replaces or retires the behavior in the change summary.
+3. `migration_gaps` is the initial ATM-52 backlog, not an exemption list for
+   new routes. Leave unrelated legacy gaps visible; remove a gap when you
+   register coverage for it. A new unaccounted route, an orphaned baseline
+   registration, or a gap that is now covered fails validation.
+
+### Temporary exceptions
+
+Set `Scenario.Exception` only with a reason and a tracked ticket ID (e.g.
+`ATM-123`). With no `Failure`, this is an explicit skip: the scenario is not
+executed, and a selection containing only skips starts no Jenkins. An optional
+`Expires` date bounds a skip; prefer setting one.
+
+For an expected failure, set `Expires` (required; the exception stops working at
+00:00 UTC on that `YYYY-MM-DD` date) and `Failure` with a stable `Check` ID, exact
+`Region` label (e.g. `dialog("Favorites")`), and the exact failed `Clause`
+description from the driver. Return `atScenarioCheck("check-id", err)` at that
+assertion site. The original assertion and its failure evidence stay intact.
+Only that check's single observed clause failure in a resolved region can
+qualify. Wrong checks/clauses, capture or health errors, and cleanup failures
+still fail. A scenario that passes fails the suite as an unexpected pass;
+remove the stale exception rather than broadening it. `-validate` rejects
+invalid or expired metadata without running the scenario.
+
+For a nondeterministic flaky check inside an otherwise healthy scenario, use
+`Scenario.SkippedChecks` with a stable `Check` ID, tracked `Issue` ID, `Reason`,
+optional `Expires` (`YYYY-MM-DD` UTC), and the scenario `Routes` that depend on
+that check. Guard the assertion with `if sc.SkipCheck("check-id") { ... }` so
+every other assertion in the scenario stays mandatory and able to fail. Skipped
+checks are recorded in `summary.json` (`skipped_checks`), printed in suite and
+PR summaries, and reported as `skipped` (not `passed`) for their listed routes
+in coverage reports (unless the scenario fails, in which case the failure wins).
+A passing scenario with a declared `SkippedChecks` entry that was never consumed
+by `sc.SkipCheck` (typo or stale skip) fails the run.
+Remove the skip in the same change as the fix. Currently skipped:
+`log-live-follow-and-my-runs` / `log-live-tail-track` (skips the
+`Line: <final>` tail-tracking assertion and the on-screen `Finished: SUCCESS`
+wait without `G`, because both depend on the tail being followed; pause freeze,
+`F` resume, badge clearing, `Loaded` total vs `consoleText` line count, final
+`consoleText` last line `== "Finished: SUCCESS"` via the Jenkins GET API, and
+`log-live-03-drained` snapshot remain mandatory; route
+`log-viewer/live-follow`, `ATM-76`, expires `2027-01-31` UTC).
+
+## Route inventory and run evidence
+
+```bash
+task test:e2e -- -coverage                    # text inventory, no Jenkins or tmux
+task test:e2e -- -coverage -format json       # versioned machine-readable inventory
+task test:e2e -- -coverage -summary 'dist/e2e/<run-id>/summary.json'
+```
+
+Replace `<run-id>` with the actual run directory. `-format json` works with or without `-summary`. A report orders routes by catalog order and scenarios by registry order, regardless of the run's selection order. The JSON has a `version`, optional `run` verdict, and `routes`; each route has either a gap `status` and an empty `scenarios` array, or an array of scenario IDs, suites and individual statuses. There is no aggregate route pass when multiple scenarios share a route.
+
+- `planned/missing`: no executable scenario is registered; follow the linked recipe where applicable. Use `task validate:e2e` to verify these gaps are inventoried.
+- `registered/not-run`: the scenario has no result in this report. This includes omitted scenarios in partial, fail-fast, or canceled runs, and every registration in the inventory alone.
+- `passed` / `failed`: an explicit normal success / failure result.
+- `skipped`: an explicit skip, not merely an omitted scenario.
+- `expected-failure` / `unexpected-pass`: an explicitly expected failure was observed / the scenario instead succeeded. Neither is a normal pass; unexpected pass fails the suite. The summary and coverage overlay show declared exception details; the inventory alone shows declarations as `registered/not-run`, not evidence.
+
+A summary with a removed scenario or changed suite/route set is rejected rather than attaching old results to new routes. Rerun if an older summary lacks route snapshots. The suite verdict separately accounts for cancellation and startup or cleanup errors; inspect the original summary and artifacts for failure details. The offline command's exit code reports whether it could generate the report, not whether the supplied run passed. This is terminal-route evidence, **not Go code coverage**, and no scenario result covers every route in its recipe.
+
+[`coverage_routes.json`](../dev/e2e/coverage_routes.json) owns stable `feature/entry` IDs, entry points and observable outcomes. A feature ID is the file stem of its [live recipe](../.agents/skills/verify-jenktui/features/README.md). Add new routes there, then reference the exact IDs in the scenario `Routes` field in [`scenarios.go`](../dev/e2e/scenarios.go); the executable registry selects suite members, and the baseline records reviewed membership. Use a new ID when the route contract materially changes. For example, `favorites/open-key` is registered by `favorites-lifecycle`, but `favorites/open-palette` and `favorites/open-scope-switch` are gaps. `trigger-my-runs` submits from the job page and observes the exact My Runs row's spinner before the re-trigger confirmation. It dismisses that confirmation, so `trigger-and-my-runs/my-runs-trigger-feedback` is covered but `trigger-and-my-runs/trigger-from-my-runs` (which includes submitting and tracking a second build) remains a gap.
+
+## Watching a run locally
+
+To watch a live `jt up` instance from another terminal without attaching a tmux
+client, resizing it, or sending keys:
+
+```bash
+go run ./dev/jt attach <RUN>     # polls capture-pane -p -e; Ctrl+C stops
+```
+
+To follow an E2E suite run across scenario restarts (polls
+`tmux capture-pane -p -e -t jt` on the newest live E2E runner socket matching
+`jtv-<digits>-<8hex>-NN-<scenario>` owned by your user under
+`${TMUX_TMPDIR:-/tmp}/tmux-<uid>/`, and switches automatically when the next
+scenario starts):
+
+```bash
+go run ./dev/jt watch             # exits 1 if no E2E run is active
+go run ./dev/jt watch --wait 60s  # wait up to 60s for the first scenario
+go run ./dev/jt watch --gap 30s   # wait up to 30s between scenarios (default 15s)
+go run ./dev/jt watch --all       # fall back to manual jtv-* sessions when no E2E run is live
+```
+
+Neither command attaches a tmux client (a read-only `tmux attach -r` client
+causes `tmux send-keys` from the driver or E2E suite to fail with
+`client is read-only`). Because viewing only polls `capture-pane`, `send-keys`
+keeps working normally and `Ctrl+C` exits immediately and restores your
+terminal.
+
+Manual instances such as `jtv-demo` (from `jt up demo`) are ignored by default
+so `watch` waits for real E2E scenarios instead of getting stuck on a
+long-lived manual session. When manual sessions are ignored, `watch` logs them
+with the `jt attach <RUN>` command to view one directly. With `--all`, `watch`
+still prefers live E2E sessions over manual ones, and if it is viewing a
+manual session when a live E2E session appears it switches to that E2E session
+automatically (leaving the manual session running).
+
+Each frame shows a one-line header with the socket name and pane size. If your
+viewer terminal is smaller than the pane, output is cropped with a clear marker
+and the target pane is never resized. Both commands only touch `jtv-*` sockets
+owned by the current user
+and never send keys, create, or kill tmux servers.
+
+## Replay a recorded failure
+
+Use `go run ./dev/jt inspect <failure-bundle>` for offline triage, or follow [investigate-jenktui-e2e](../.agents/skills/investigate-jenktui-e2e/SKILL.md) for the end-to-end failure-to-fix workflow. To check whether a supported failure recurs against fresh Jenkins and the current checkout:
+
+```bash
+task test:e2e -- -replay 'dist/e2e/<suite-run-id>/scenarios/<scenario-run-id>/failure-bundle'
+```
+
+Replay is opt-in. The v1 recipe supports only `replay-build-navigation` (full suite), not arbitrary v1 bundles or Jenkins' own Replay Script feature. The runner validates the manifest, fixture fingerprint, terminal profile and complete allowlisted trace through the first failing step before starting Docker. It does not execute recorded commands, use the recorded controller or recover arbitrary redacted inputs. The only typed text is the checked-in fixture job name. The fresh fixture must have the same seed digest; its successful `lastCompletedBuild` number is used to assert the exact selected build row and build header.
+
+| Verdict | Meaning | Exit |
+| --- | --- | --- |
+| `reproduced` | The same step failed with the same supported observation class (e.g. a resolved pane whose contents did not match). | 0 |
+| `not reproduced` | The originally failing step passed; steps beyond it were not run. | 0 |
+| `divergent failure` | A different step failed first, or the same step failed differently or inconclusively. Lifecycle, cleanup or evidence failures can also make the run divergent. | 1 |
+| `unmet precondition` | Input validation, startup or a required fixture/terminal condition prevented comparison. | 2 |
+
+Replay prints the differing/failing step (or setup phase) and writes `dist/e2e-replay/replay-*/replay.json` with the original failure reference, observed steps and fresh run IDs once execution is attempted. Input rejected before setup has a diagnostic only; handled interruption exits 130. The report points to a new sanitized failure bundle or a sanitized passing capture when available. The input bundle is read-only. Same-class failure does not establish the same root cause; use both bundles to investigate. Replay uses bounded readiness polling rather than recorded sleeps or timestamps. It does not restore Jenkins build history, queues, prior terminal state, or original scheduling, so timing-dependent failures may not recur.
+
+The shared runner removes its private tmux server, isolated state, Docker container and volume on success, failure and handled cancellation. It discards raw scratch output, retaining only the published evidence. After an abrupt kill, identify the exact owned IDs from `replay.json`, or from the replay directory's `.work-*/evidence/` suite and scenario directory names if no report was written. Use `go run ./dev/smoke down -id <suite-run-id>` for that controller and `tmux -L jtv-<scenario-run-id> kill-server` for that private terminal, then remove only that run's `.work-*` directory. Never reset a developer controller. See the [fault/correction control](../.agents/skills/verify-jenktui/features/job-and-build.md#live-replay-control).
+
+## Advisory E2E on pull requests
+
+The **terminal E2E (advisory)** job reports the selection, reason, and outcome on non-draft PRs to `main`, including `ready_for_review`. This job is not intended to be required in branch protection. A failure stays red; an intentional skip completes successfully and is labeled as a skip in the summary, not as a passing suite. Existing Go race/coverage and lint jobs still run regardless of the changed paths.
+
+| PR change | Dedicated E2E validation | Live selection |
+| --- | --- | --- |
+| Only allowlisted documentation (repository guide Markdown files or Markdown under `docs/`) | No | Intentional skip; no Docker or Jenkins startup |
+| Application (`main.go` or `src/`), optionally with docs | No | Smoke |
+| Scenarios, harness, seed, Docker, live recipes, dependencies, verification/toolchain configuration, or workflows | `go run ./dev/e2e -validate` | Full, including smoke once |
+| Unknown paths or unavailable, empty, or incomplete diff | Same | Full |
+
+The selector compares the PR head to its merge base with the event's base SHA. It considers both paths of a rename and picks the broadest required coverage. The workflow tests the PR merge checkout on a GitHub-hosted Docker runner with read-only repository permissions, no persisted checkout credentials, no production secrets, and no privileged containers. Eligible fork PRs use the same `pull_request` flow, subject to GitHub's fork approval policy.
+
+From the repo root, reproduce the workflow's commands with Go, Docker, Bash, GNU `timeout` and tmux available. Use a fresh output directory for each run:
+
+```bash
+go run ./dev/pre2e /path/to/pr-event.json        # offline; defaults to GITHUB_EVENT_PATH
+go run ./dev/e2e -validate                       # when validate=true
+time docker build -t docker-jenkins-lts:latest -f dev/docker/Dockerfile dev/docker
+mkdir -p dist
+bash dev/pre2e/run-live.sh smoke dist/pr-smoke    # or full dist/pr-full; run only the selected suite
+```
+
+In [`dev/docker/plugins.txt`](../dev/docker/plugins.txt), `uno-choice` is pinned to `2.8.11` (ATM-74) because `2.8.12+` removed `doUpdate` and changed `getChoicesForUI`, which breaks JenkTui. Raising this pin is a deliberate, reviewed change that must rerun the full E2E suite.
+
+The wrapper leaves Jenkins and session state disposable, removes its raw scratch evidence, and reports wall time including builds and cleanup. The runner also logs cold Jenkins startup and fixture preparation time; image build time is separate. The initial targets (not pass/fail thresholds) are five minutes for smoke (`E2E_TARGET_SECONDS=300`, `E2E_TIMEOUT=8m`) and 30 minutes for full (`E2E_TARGET_SECONDS=1800`, `E2E_TIMEOUT=35m`). The live executable has that deadline plus a teardown grace period; failures are not retried. A handled signal gives the runner a chance to clean up; an abrupt kill can interrupt teardown. Only use owned-run cleanup locally.
+
+If a failed live scenario produces a sanitized bundle, the wrapper exports it under `NEW_OUTPUT_DIR/failure-bundles/`. It exports only allowlisted bundle files, with per-file and aggregate size caps (8 MiB total). The workflow uploads those files on live failure only, with requested 14-day retention. Setup or build failures may have no scenario bundle; consult the job log. Use `task test:e2e` directly for normal local evidence and route overlays.
+
+## Full E2E regression on `main` and release tags
+
+The **terminal E2E regression (advisory)** workflow ([`e2e-regression.yml`](../.github/workflows/e2e-regression.yml)) reuses the same runner (`dev/pre2e/run-live.sh`), single disposable Jenkins LTS image (`dev/docker/Dockerfile`), and evidence contract as the PR workflow:
+
+- **Unconditional full selection on `main` and releases:** every push to `main` and every `workflow_call` from [`release.yaml`](../.github/workflows/release.yaml) runs `-suite full`, which includes each `smoke` scenario exactly once alongside full-only scenarios, prepares one disposable LTS controller with the union of needed fixtures (`smoke` profile today), compiles JenkTui once, and runs isolated scenarios sequentially. There is no separate image, nightly matrix, or external AI service.
+- **Checkout-revision verification:** `actions/checkout` checks out the requested `ref` (or `github.sha` on `push`) with `fetch-depth: 0` and `persist-credentials: false`, then `bash dev/pre2e/verify-ref.sh` confirms `HEAD` resolves to that exact revision rather than silently falling back to the default branch.
+- **Manual smoke and full dispatch:** `workflow_dispatch` accepts an optional `ref` (branch, tag, or commit SHA) and `suite` (`full` default, or `smoke`).
+- **Reporting and initial target:** `summary.json` and `go run ./dev/pre2e -summary <summary.json>` report `selected`, `executed`, `missing` (with `missing_ids`), `passed`, `skipped`, `failed`, `expected_failure`, and `unexpected_pass` counts, resolved environment identity (Jenkins version, seed profile, fixture revision, image, container, volume, loopback URL), and phase timings (`build_ms`, `env_setup_ms`, `duration_ms`). The initial full-suite wall-time target is 30 minutes (`E2E_TARGET_SECONDS=1800`, `E2E_TIMEOUT=35m`, job timeout 45 minutes); the smoke target remains 5 minutes (`300s`, `8m`).
+- **Least privilege and advisory rollout:** both `e2e-regression.yml` and the `e2e-regression` job in `release.yaml` run with `permissions: contents: read` and no persisted credentials or secrets. Failures stay red (no `continue-on-error` and no retries), and sanitized `failure-bundles/` (on failure only) plus `summary.json` (always) are retained for 14 days while raw scratch evidence is deleted by the wrapper.
+- **Eventual release gate:** the `e2e-regression` job in `release.yaml` is intentionally not listed in `build-artifacts.needs` during advisory rollout. Once hosted runs demonstrate stable pass rates and reliable timing within the 30-minute target, promote it to a release gate by adding `e2e-regression` to `build-artifacts.needs` in `.github/workflows/release.yaml` (and optionally requiring the `main` regression check in branch protection).
+
+Reproduce locally from the repo root with a fresh output directory per run:
+
+```bash
+bash dev/pre2e/verify-ref.sh HEAD
+go run ./dev/e2e -validate
+bash dev/pre2e/run-live.sh smoke dist/regression-smoke   # or: full dist/regression-full
+```
+
+## Visual snapshot comparison
+
+Visual snapshots supplement — never replace — behavioral terminal assertions. Both Go tests (`dev/driver`) and the CLI (`jt snapshot`) call the same cell-aware engine (`driver.CompareFrames` / `driver.CompareSnapshot`), which checks exact geometry, border glyphs, text, wide-character width/continuation alignment, and SGR foreground/background/emphasis styles.
+
+- **Baseline layout:** each baseline stores three sibling files: `<name>.meta.json` (schema version, region, theme, locale, terminal capabilities, tmux version, width/height, capture timestamp, and explicit masks), `<name>.ansi` (exact SGR-encoded frame), and `<name>.txt` (plain-text review copy). Initial Favorites picker baselines live under [`dev/e2e/baselines/favorites/`](../dev/e2e/baselines/favorites/) at `160x45` (open and selected) and `120x35`. Terminals below the `80x24` minimum render the centered resize guard instead of app views/dialogs; a guard-message baseline lives under [`dev/e2e/baselines/guard/`](../dev/e2e/baselines/guard/).
+- **Explicit masks:** only documented dynamic regions (such as relative clocks or build numbers) may be masked via `driver.SnapshotMask` or `--mask x,y,w,h:REASON`. Masks with empty reasons, empty/out-of-bounds rectangles, or full-frame coverage (individually or in union) are rejected. Changed selection highlights, missing borders, misplaced wide text, and clipping still fail when unrelated dynamic regions are masked.
+- **Evidence on mismatch:** failed comparisons write `expected.txt`, `expected.ansi`, `actual.txt`, `actual.ansi`, `diff.txt` (with `B` border, `W` width/wide, `T` text, `S` style, `M` masked markers), `diff.ansi` (highlighted diff), and `summary.json` into `--evidence` (default `$JT_EVIDENCE_ROOT/<RUN>/snapshot-diff/<NAME>`).
+- **Explicit local updates only:** baseline writes require `update=true` (Go) or `--update` (`jt snapshot`). `driver.SaveBaseline` refuses to write inside CI environments (`CI`, `GITHUB_ACTIONS`, `BUILDKITE`, `GITLAB_CI`, `CIRCLECI`, `JENKINS_URL`, `TRAVIS`, `TF_BUILD`); CI must never rewrite or automatically accept baselines.
+
+```bash
+jt snapshot demo favorites-open-160x45 --dir dev/e2e/baselines/favorites --dialog Favorites
+jt snapshot demo favorites-open-160x45 --dir dev/e2e/baselines/favorites --dialog Favorites --evidence dist/verify/fav-diff
+jt snapshot demo favorites-open-160x45 --dir dev/e2e/baselines/favorites --dialog Favorites --update   # local review only
+```
+
+### Reproduce a CI failure from the CLI
+
+Use `jt repro` to resolve, validate, and replay an exported CI failure bundle without changing your branch, working tree, or Jenkins configuration. It defaults to `pr.yaml`'s `terminal-e2e-failure`; for `e2e-regression.yml` runs (`terminal-e2e-regression-failure-<suite>`), list artifacts with `gh api repos/OWNER/REPO/actions/runs/RUN_ID/artifacts` and pass `--artifact ID` (the companion `terminal-e2e-regression-summary-<suite>` records expected failures and skips). Supply `--archive PATH` for offline verification without GitHub API access, or omit it to use read-only `gh api --method GET` resolution. `--rev` must be the full 40-character lowercase SHA, and `jt repro` accepts abbreviated (`>=7`-hex) manifest revisions matching its lowercase prefix:
+
+```bash
+go run ./dev/jt repro --repo OWNER/REPO --run RUN_ID --attempt 1 --rev <40-hex-sha> --archive ./failure.zip --dry-run
+go run ./dev/jt repro --repo OWNER/REPO --run RUN_ID --attempt 1 --rev <40-hex-sha> --trust-pr-code
+```
+
+`--dry-run` validates the archive paths, types, sizes, manifest integrity, and compares recorded revision, image, Jenkins version, fixture digest, and terminal identity against available local values without running PR code. Unrecorded manifest fields, unverified local values (including image, Jenkins version, fixture digest when not checked locally, and v1 plugin digests, which v1 manifests do not record), or mismatches mark identity as non-exact (`exact: false`) and stop before replay unless `--allow-mismatch` is passed. Building or running PR code in the isolated detached git worktree requires explicit `--trust-pr-code` approval. The replay environment is filtered to an allowlist (excluding secrets such as `GH_TOKEN`, `JENKINS_*`, `SSH_AUTH_SOCK`, and `DOCKER_CONFIG`), though env filtering is not an OS sandbox: PR code still runs as the invoking user.
+
+Both evidence sets (`ci-bundle/` and `replay-evidence/`) and `repro-report.json` are preserved under `--output` (default `dist/ci-repro/run-<run>-a<attempt>-<sha8>`). Partial output from an earlier `--dry-run`, identity-mismatch stop, archive-validation failure, infrastructure failure, or interrupted replay is cleared and reused on retry; a completed run, a partial directory holding an unknown entry, or an unrelated non-empty `--output` directory is refused without deletion so evidence and user files are not overwritten. On Unix, exit or handled interruption sends `SIGTERM` to the replay process group and waits a bounded grace period (60s, exceeding `dev/e2e`'s 45s teardown window) to give `dev/e2e`'s own handled-cancel cleanup a chance to remove its tmux server, state, Docker container, and volume before escalating to `SIGKILL`; cleanup is best-effort and not guaranteed if teardown hangs or exceeds the grace period. It then cleans up owned `jtv-*` tmux servers under the workspace's `TMUX_TMPDIR` (when the path fits Unix socket limits), the detached git worktree, and the disposable state directory. `SIGKILL` of `jt` itself cannot be caught; leftovers rely on the next non-`--dry-run` run's stale-state sweep (scoped to `jt`-owned `ci-repro-state-*` directories older than 24h; unrelated user worktrees are never pruned).
+
+## Implementation roadmap (future)
+
+1. Expand route automation by risk: state-changing and persistence regressions first, then alternate paths and layout variants. Add minimal separate seed profiles only when an existing fixture cannot represent the contract.
+2. Measure the advisory check on hosted runners before considering required smoke coverage or a scheduled broader run. Do not retry failing scenarios into a green result.

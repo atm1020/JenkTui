@@ -10,6 +10,21 @@ with `J=dist/bin/jt` (build it once per session with
 
 - The local Jenkins LTS answers at `http://127.0.0.1:8080` as `admin`/`admin`
   and has the seed data loaded. Use `task jenkins:lts` and then `task seed`.
+  For minimal disposable smoke runs isolated from developer state, use
+  `task jenkins:smoke:up` (provisions only `DevTeam/Frontend/mobile-app` with
+  1 build, `DevTeam/Frontend/webapp-build` with 2 builds,
+  `DevTeam/Backend/api-service` with 0 builds, `QA/smoke-tests` with 0 builds,
+  `quick-health-check` with 0 builds, `DevTeam/Backend/log-heavy-job` with 1
+  build, `DevTeam/Backend/timestamp-formats-log` with 1 build,
+  `QA/all-param-types` with 0 builds, `Dynamic/dynamic-reference-summary` with
+  0 builds, `DevTeam/Backend/artifact-generator` with 1 build and 5 archived
+  artifacts, and `Ops/Monitoring/long-running-scan` with 0 initial builds on
+  `127.0.0.1:18080`) and `task jenkins:smoke:down`. Once `QA/smoke-tests` or
+  `quick-health-check` has a build, `up` and `verify` fail on purpose until you
+  reset disposable storage with `down` then `up` (or `up -fresh`);
+  `Ops/Monitoring/long-running-scan` allows completed historical builds (such as
+  `ABORTED` from `build-actions-cancel`) as long as nothing is queued or
+  running.
 - `$J up <RUN>` printed `ready`, and `$J doctor <RUN>` exits 0.
 - Each RUN starts with an empty `runs.db`: no favorites, no My Runs history.
   Recipes that need prior state create it themselves through the UI.
@@ -75,7 +90,7 @@ order:
 
 ## Features
 
-One row per feature file; related surfaces share a recipe. Historical
+Related surfaces share a recipe. Historical
 end-to-end evidence is in `dist/verify/proof-*` (2026-10-03, Jenkins 2.568.3).
 All twelve feature files received source review and live coverage on 2026-12-21
 against Jenkins 2.580.3 (`dist/verify/maint-main/`, `maint-srv/`, `maint-tls/`,
@@ -85,30 +100,28 @@ deleted-build HTTP 404 HTML error diagnostics, and disposable API-token crumb
 preflight. That maintenance pass does not establish every sub-feature or
 optional external effect below.
 
-| Surfaces | Recipe |
-|---|---|
-| API-token trigger/replay crumb preflight + strict routing | [crumb-preflight.md](./crumb-preflight.md) |
-| Shared error dialog + explicit HTML copy | [error-details.md](./error-details.md) |
-| Home splash, footer chrome, theme selector, two-tier help | [home-theme-help.md](./home-theme-help.md) |
-| Command palette, notification-style popup, framed dialog shell styling, shortcuts, and action dispatch | [command-palette.md](./command-palette.md) |
-| Global search dialog | [search-and-browse.md](./search-and-browse.md) |
-| Folder listing | [search-and-browse.md](./search-and-browse.md) |
-| Job page (master-detail `[1] builds`, `insights`, vertical `[2] stages` timeline) + poll startup/failure/replay/unsupported-kind states | [job-and-build.md](./job-and-build.md) |
-| Unified Build & inline Log page (Omaci-style framed `build`/`stages`/`steps`/`log`, 4 log scopes, zoom, `\` stages sidebar) | [job-and-build.md](./job-and-build.md) |
-| Integrated console log viewer (zoomed full log, `\` stages sidebar, chunked scroll, search, `t` timestamp modes / `log_timestamp_mode` / `key_map.log_viewer.cycle_timestamps`, 4 scopes) | [log-viewer.md](./log-viewer.md) |
-| Trigger loading feedback + confirm + My Runs, `agent` tag, changes by other processes, `runs.db` upgrade | [trigger-and-my-runs.md](./trigger-and-my-runs.md) |
-| Completion footer expiry and delivery-retry deduplication | [completion-footer.md](./completion-footer.md) |
-| Favorites scope, navigation hints, result focus, and saved items | [favorites.md](./favorites.md) |
-| Build form, artifacts/open-folder confirmation, replay, cancellation | [build-actions.md](./build-actions.md) |
-| Server picker, add/edit setup, confirmed delete (framed dialog shell), private-CA test/save | [server-selector.md](./server-selector.md) |
+Run `task test:e2e -- -coverage` from the repo root for the offline inventory of
+all recipe families. It prints recipe paths, stable `feature/entry` IDs, exact
+entry points, outcomes, and either suite/scenario registrations or gaps.
+Palette actions that open a feature are listed under their destination
+(e.g. `favorites/open-palette`). The [route catalog](../../../../dev/e2e/coverage_routes.json)
+is the authoritative inventory; these recipes describe how to drive it.
+[Overlay a suite summary](../../../../docs/e2e.md#route-inventory-and-run-evidence)
+to see results for that run only; historical recipe evidence does not count as
+a scenario pass.
 
 Trigger verification (2026-11-08): `dist/verify/trigger-1-all/` and
 `trigger-1-params/` cover job/build/My Runs triggers; `trigger-1-dynamic-e2e/`
 proves cascading Active Choices values reach Jenkins and a resolved `SUCCESS`
-run is stored. See the trigger recipe for the required entry points.
+run is stored. The `trigger-my-runs` smoke scenario also captures the selected
+row's brief trigger feedback before confirmation; see the trigger recipe for
+that check and the separate submit entry points.
 
-Replay edit (`e` via `JT_EDITOR`) now has a safe non-interactive recipe in
-[build-actions.md](./build-actions.md).
+Replay edit (`e` via `JT_EDITOR`), cancellation, and artifact download now
+have automated E2E scenarios listed in [build-actions.md](./build-actions.md)
+(`build-actions-artifacts`, `build-actions-cancel`, and `build-actions-replay`,
+the last currently skipped via `Scenario.Exception` due to the pre-existing
+router double-eviction defect in `src/ui/router/router.go:54-59`).
 
 Not verified yet:
 
@@ -142,4 +155,5 @@ harness failures:
 6. Build help (`build-help`): at `160×45`, `bubbles/help` overflows past
    column 160 on the Build page, clipping the rightmost column (`o`/`O`) and
    hiding `ctrl+g more` / merged global bindings
-   ([job-and-build.md](./job-and-build.md)).
+   ([job-and-build.md](./job-and-build.md)), including the opt-in
+   [live replay control](./job-and-build.md#live-replay-control).

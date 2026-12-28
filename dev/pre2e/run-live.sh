@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Run from the checkout root, using the existing disposable LTS image.
+# Optional env vars:
+#   E2E_TIMEOUT         timeout passed to GNU timeout (default: 8m smoke, 35m full)
+#   E2E_TARGET_SECONDS  advisory target printed in summary (default: 300 smoke, 1800 full)
+set -euo pipefail
+
+if [[ $# != 2 || ( $1 != smoke && $1 != full ) ]]; then
+  echo 'usage: bash dev/pre2e/run-live.sh smoke|full NEW_OUTPUT_DIR' >&2
+  exit 2
+fi
+suite=$1
+if [[ $suite == full ]]; then
+  run_timeout=${E2E_TIMEOUT:-35m}
+  target_seconds=${E2E_TARGET_SECONDS:-1800}
+else
+  run_timeout=${E2E_TIMEOUT:-8m}
+  target_seconds=${E2E_TARGET_SECONDS:-300}
+fi
+mkdir -- "$2"
+output=$(cd -- "$2" && pwd -P)
+work=$(mktemp -d)
+started=$SECONDS
+child=
+finish() {
+  local rc=$? elapsed=$((SECONDS - started)) summary_src= summary_md=
+  if [[ -d $work/evidence ]]; then
+    summary_src=$(find "$work/evidence" -mindepth 2 -maxdepth 2 -name summary.json -type f | head -n 1 || true)
+    if [[ -n $summary_src ]]; then
+      cp -- "$summary_src" "$output/summary.json" || true
+      chmod 0600 "$output/summary.json" || true
+    fi
+  fi
+  rm -rf -- "$work" || true
+  printf 'E2E %s: exit=%s, suite wall time=%ss (initial target: %ss)\n' "$suite" "$rc" "$elapsed" "$target_seconds"
+  if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+    printf 'Suite wall time: %ss (includes builds and cleanup; initial %s target: %ss).\n\n' "$elapsed" "$suite" "$target_seconds" >> "$GITHUB_STEP_SUMMARY" || true
+  fi
+  if [[ -f $output/summary.json ]]; then
+    summary_md=$(go run ./dev/pre2e -summary "$output/summary.json" 2>&1 || true)
+    if [[ -n $summary_md ]]; then
+      printf '%s\n' "$summary_md"
+      if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+        printf '%s\n' "$summary_md" >> "$GITHUB_STEP_SUMMARY" || true
+      fi
+    fi
+  fi
+  exit "$rc"
+}
+interrupt() {
+  if [[ -n $child ]]; then
+    kill -TERM "$child" 2>/dev/null || true
+    wait "$child" || true
+  fi
+  exit 130
+}
+trap finish EXIT
+trap interrupt INT TERM
+
+# Invoke the built binary, not `go run`, so timeout/cancellation reaches
+# the suite's signal handler. Give teardown a grace period before a hard kill.
+go build -o "$work/e2e" ./dev/e2e
+timeout --kill-after=90s "$run_timeout" "$work/e2e" -suite "$suite" \
+  -evidence-root "$work/evidence" -state-root "$work/state" \
+  -failure-output "$output/failure-bundles" &
+child=$!
+wait "$child"

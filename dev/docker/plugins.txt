@@ -11,4 +11,6 @@ ansicolor
 # Adds timestamps to Pipeline (options { timestamps() }) and Freestyle console logs.
 timestamper
 # Active Choices: dynamic/cascading parameters used by the Dynamic/* seed jobs.
-uno-choice
+# Pinned to 2.8.11 (ATM-74): 2.8.12 removed doUpdate and changed getChoicesForUI,
+# which breaks JenkTui. Raising this pin requires a reviewed change and full E2E run.
+uno-choice:2.8.11

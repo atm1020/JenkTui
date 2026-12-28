@@ -436,7 +436,8 @@ Local workflows are driven by [Task](https://taskfile.dev) (`Taskfile.yml`).
 |------|----------|
 | [Go](https://go.dev/dl/) 1.25.13+ | build, test, run |
 | [Task](https://taskfile.dev/installation/) | every `task …` command below |
-| [Docker](https://docs.docker.com/get-docker/) | local Jenkins and the SQLite admin UI |
+| [Docker](https://docs.docker.com/get-docker/) | local Jenkins, disposable E2E Jenkins, and the SQLite admin UI |
+| `tmux` | isolated terminal sessions for `task test:e2e` and `dev/jt` |
 | [Delve](https://github.com/go-delve/delve) (`dlv`) | `task debug` |
 
 Install Task, then the Go lint/format tools:
@@ -555,7 +556,49 @@ task seed:2479        # same fixtures on :8081
 task seed:tls         # same fixtures over HTTPS on :8443
 ```
 
-Extra users (`developer`, `qa`, `ops`) use matching passwords. Jobs cover the cases the TUI needs: long logs, flaky failures, in-progress pulse, parameters, artifacts, approvals, and a long build history.
+Extra users (`developer`, `qa`, `ops`) use matching passwords. Jobs cover the cases the TUI needs: long logs, flaky failures, in-progress pulse, parameters, artifacts, approvals, and a long build history. `dev/seed` accepts `users`, `jobs`, `smoke`, or no target (which seeds users and jobs as before); unknown targets or extra arguments exit with status `2` instead of falling back to seeding everything.
+
+### Disposable smoke Jenkins
+
+For automated smoke runs on fresh disposable storage without touching the developer `jenkins-lts` container (`:8080`) or `jenkins_lts_home` volume, reuse the existing `docker-jenkins-lts:latest` image with owned resources (`jenktui-smoke-<id>` container and `jenktui-smoke-<id>-home` volume, bound to `127.0.0.1:18080`):
+
+```bash
+task jenkins:smoke:up                          # start/reuse disposable LTS + prepare minimal smoke fixtures
+task jenkins:smoke:up -- -fresh                # reset owned disposable storage and re-prepare cleanly
+task jenkins:smoke:up -- -provenance-out p.json # also record version, plugins, image ID, and fixture digest
+task jenkins:smoke:verify                      # verify readiness and fixture state without mutating builds
+task jenkins:smoke:down                        # remove only the owned smoke container and volume
+```
+
+Smoke mode (`task seed:smoke` / `go run ./dev/seed smoke`) selects only `DevTeam/Frontend/mobile-app` (one completed, verified `SUCCESS` build with expected stages and console log), `DevTeam/Frontend/webapp-build` (two completed, verified `SUCCESS` builds with parallel branches), `DevTeam/Backend/api-service` (trigger-ready job, zero historical builds), `QA/smoke-tests` (trigger-ready pipeline, zero historical builds), `quick-health-check` (root freestyle job, zero historical builds), `DevTeam/Backend/log-heavy-job` (one completed `SUCCESS` build with 1,500+ log lines), `DevTeam/Backend/timestamp-formats-log` (one completed `SUCCESS` build with timestamp format varieties), `QA/all-param-types` (ordinary parameterized pipeline: string, text, bool, choice, password), `Dynamic/dynamic-reference-summary` (Active Choices cascading checkboxes and `DynamicReferenceParameter` read-only/degraded fields), `DevTeam/Backend/artifact-generator` (one completed `SUCCESS` build with 5 archived artifacts), and `Ops/Monitoring/long-running-scan` (idle cancellable pipeline, zero initial builds; completed historical builds permitted), suppresses startup demo jobs so job selection is unambiguous, and skips re-triggering builds on repeated preparation. Once `QA/smoke-tests` or `quick-health-check` has a build (for example after running a smoke suite), `up` and `verify` fail on purpose until you reset disposable storage with `task jenkins:smoke:down` then `task jenkins:smoke:up` (or `task jenkins:smoke:up -- -fresh`).
+
+### End-to-end scenarios
+
+Ordinary unit and race tests (`task test`, `task check`) run completely offline and require neither Docker nor `tmux`. Run the opt-in end-to-end suite locally against disposable Jenkins LTS. The [advisory PR check](docs/e2e.md#advisory-e2e-on-pull-requests) selects smoke, full, or an intentional skip based on the changed paths.
+
+```bash
+task lint:e2e                                                  # check scenario boundaries (offline)
+task validate:e2e                                              # validate routes, suites, fixtures and exceptions (offline)
+task test:e2e -- -list                                          # list suites and scenario IDs (offline)
+task test:e2e -- -coverage                                      # list routes, registrations and gaps (offline)
+task test:e2e                                                   # run default smoke suite sequentially
+task test:e2e -- -suite full                                    # run every registered scenario once
+task test:e2e -- -scenario home-authenticated                   # run one scenario by stable ID
+task test:e2e -- -scenario trigger-my-runs                      # follow one UI trigger to completion
+task test:e2e -- -scenario home-restart-state,home-authenticated # run scenarios in explicit order
+```
+
+Prerequisites: Go, Task, `tmux`, and access to Docker with the local `docker-jenkins-lts:latest` image. If the image is missing, build it with `docker build -t docker-jenkins-lts:latest -f dev/docker/Dockerfile dev/docker`; there is no need to start the developer Jenkins stack. `nix develop` provides Go, Task, and `tmux`.
+
+Each invocation:
+
+- validates selection first (unknown IDs, unknown suites, duplicates, and empty runs exit `2` offline before building or starting Docker)
+- unless all selected scenarios are explicitly skipped, builds JenkTui once and starts one owned disposable Jenkins LTS via `dev/smoke` on a free loopback port (never touching developer `jenkins-lts` on `:8080`, `jenkins_lts_home`, or `~/.config/JenkTui`)
+- gives each scenario a fresh JenkTui process, private `tmux` server (`jtv-<run>`), isolated `HOME`, config, `runs.db`, and evidence folder under `dist/e2e/<run-id>/`
+- supports explicit state-retaining restart within a scenario (`sc.Restart(ctx)`) without leaking state to other scenarios
+- verifies health (`Doctor`, failing on crashes, panics, or `router bug:` lines) before and after driving, captures before/after evidence without `server.json` or API tokens, and cleans up only its owned container, volume, tmux server, and temporary state on success, failure, or `SIGINT`
+
+See the [E2E design](docs/e2e.md) for architecture, coverage, and roadmap, or the [E2E standards](E2E_STANDARDS.md) to add or change a scenario.
 
 ### Run and debug the TUI
 

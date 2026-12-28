@@ -67,6 +67,8 @@ var requiredPlugins = []struct {
 type App struct {
 	ctx                        *context.ProgramContext
 	wWidth, wHeight, maxHeight int
+	termWidth, termHeight      int
+	tooSmall                   bool
 	keyMap                     util.GlobalKeyMap
 	header                     *header.Model
 	footer                     *footer.Model
@@ -572,6 +574,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (a *App) View() tea.View {
+	if a.tooSmall {
+		return a.tooSmallView()
+	}
+
 	t := styles.GetTheme()
 
 	var body string
@@ -632,6 +638,33 @@ func (a *App) View() tea.View {
 	// without any per-cell painting (same model as Charm's crush).
 	view.BackgroundColor = t.BgBase
 	view.Content = clipToWindow(comp.Render(), a.maxHeight)
+	return view
+}
+
+func (a *App) tooSmallView() tea.View {
+	t := styles.GetTheme()
+	msg := fmt.Sprintf(
+		"Terminal too small: need at least %dx%d, have %dx%d. Resize to continue.",
+		styles.MinTerminalWidth, styles.MinTerminalHeight, a.termWidth, a.termHeight,
+	)
+	contentWidth := max(1, a.termWidth-2)
+	styled := lipgloss.NewStyle().
+		Foreground(t.Warning).
+		Bold(true).
+		Width(contentWidth).
+		Align(lipgloss.Center).
+		Render(msg)
+
+	var view tea.View
+	view.AltScreen = true
+	view.BackgroundColor = t.BgBase
+	view.Content = lipgloss.Place(
+		max(1, a.termWidth),
+		max(1, a.termHeight),
+		lipgloss.Center,
+		lipgloss.Center,
+		styled,
+	)
 	return view
 }
 
@@ -846,6 +879,13 @@ func (a *App) updateComponents(msg tea.Msg) tea.Cmd {
 }
 
 func (a *App) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
+	if a.tooSmall {
+		if key.Matches(msg, a.keyMap.Quit) || msg.String() == "ctrl+c" {
+			return a.quit()
+		}
+		return nil
+	}
+
 	if a.dialog != nil {
 		var cmd tea.Cmd
 		a.dialog, cmd = a.dialog.Update(msg)
@@ -924,6 +964,13 @@ func (a *App) setHelpLevel(level HelpLevel) tea.Cmd {
 }
 
 func (a *App) handleWindowResize(msg tea.WindowSizeMsg) tea.Cmd {
+	a.termWidth = msg.Width
+	a.termHeight = msg.Height
+	a.tooSmall = msg.Width < styles.MinTerminalWidth || msg.Height < styles.MinTerminalHeight
+	if a.tooSmall {
+		return nil
+	}
+
 	var cmds []tea.Cmd
 	_, _ = a.header.Update(msg)
 	a.footer, _ = a.footer.Update(msg)
