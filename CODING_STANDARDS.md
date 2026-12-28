@@ -48,8 +48,8 @@ Keep verification current **in the same change**; read the affected
 [feature index](.agents/skills/verify-jenktui/features/README.md), or
 [performance skill](.agents/skills/jenktui-perf-test/SKILL.md).
 
-- New or changed feature, key, view, dialog, or footer text: update or add
-  the matching recipe in `.agents/skills/verify-jenktui/features/` and its index.
+- User-facing changes: follow [E2E same-change coverage](E2E_STANDARDS.md#same-change-coverage)
+  for scenario and live-recipe maintenance, including affected entry points.
 - Changed default keys, wait handles (breadcrumb, headers, `Loaded:` line),
   router history size, config fields, or directory layout: update the live skill.
 - Changed `dev/jt/` behavior: update the live skill and the `jt` unit tests.

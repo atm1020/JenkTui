@@ -7,8 +7,9 @@ description: Launch and drive the real JenkTui terminal UI against the repo's lo
 
 JenkTui is a full-screen Bubble Tea TUI. The only user surface is the terminal,
 so you drive it by sending keys to a tmux pane and reading the pane back as
-text. Everything goes through `jt`, a Go command in `dev/jt/`. Build it once
-per session from the repo root, then call the binary:
+text. Everything goes through `jt` (`dev/jt/`), a thin CLI over the shared
+`dev/driver/` package so Go tests and `jt` can operate the same isolated RUN.
+Build `jt` once per session from the repo root, then call the binary:
 
 ```bash
 go build -o dist/bin/jt ./dev/jt && J=dist/bin/jt   # dist/ is gitignored
@@ -17,7 +18,7 @@ go build -o dist/bin/jt ./dev/jt && J=dist/bin/jt   # dist/ is gitignored
 `$J --help` lists every command and environment override, and
 `$J COMMAND --help` gives details and examples. Usage errors exit 2 with a
 correct example invocation; timeouts, a dead app, and failed checks exit 1.
-Rebuild after pulling changes to `dev/jt/`.
+Rebuild after pulling changes to `dev/jt/` or `dev/driver/`.
 
 Each command takes a **RUN id** that you choose (for example `fav-fix`). A RUN
 gets its own binary build, its own `$HOME` (so its config, `runs.db`, logs, and
@@ -47,7 +48,8 @@ $J up demo
 
 - refuses any Jenkins URL that is not localhost
 - checks that Jenkins answers HTTP 200 with the configured credentials
-- runs `go build` into `${TMPDIR:-/tmp}/jenktui-verify/<RUN>/jenktui`
+- runs `go build` into `${TMPDIR:-/tmp}/jenktui-verify/<RUN>/jenktui` (or uses
+  `$JT_BINARY` directly when set)
 - writes `server.json` (server id `local`, name `Local`) and `config.json`
   (`poll_interval: 3`, desktop and sound notifications off)
 - starts the app in a 160x45 tmux pane
@@ -62,6 +64,8 @@ dumps the screen. After a failed `up`, run `down`.
 
 Options:
 
+- `JT_BINARY` launches an already-built `jenktui` binary instead of running
+  `go build` on `up` (build-on-launch remains the default when unset).
 - `JT_COLS`/`JT_ROWS` change the terminal size.
 - `JT_CONFIG_JSON='{"theme":"Nord"}'` replaces config.json. Fields you leave
   out fall back to defaults (for example `log_timestamp_mode` defaults to
@@ -118,11 +122,25 @@ unexpected, reset to a known view or relaunch before continuing.
 
 | Command | Use |
 |---|---|
-| `$J keys RUN K...` | tmux key names: `Enter` `Escape` `Tab` `Up` `Down` `C-p` `C-b` `C-s` `C-t` `C-r` `C-c`, or single characters like `b` `F` `L` |
-| `$J type RUN 'text'` | literal text, for search boxes (no key-name parsing) |
+| `$J keys RUN K...` | tmux key names: `Enter` `Escape` `Tab` `Up` `Down` `C-p` `C-b` `C-s` `C-t` `C-r` `C-c`, or single characters like `b` `F` `L` (exits 1 if the app process died) |
+| `$J type RUN 'text'` | literal text, for search boxes (no key-name parsing; exits 1 if the app process died) |
 | `$J wait RUN 'ERE' [secs]` | poll until the regex matches the screen (default 20s); on timeout, dumps the screen and exits 1 |
 | `$J crumb RUN 'ERE' [secs]` | like `wait`, but matches only the footer row (breadcrumb + toast). Use it to prove **which page is active** |
+| `$J assert RUN FLAGS...` | assert region (`--dialog`, `--pane`, `--footer`, `--screen`), selection (`--selected`, `--no-selection`), presence/absence, alignment (`--align`), clipping (`--no-clipping`, `--not-clipped`), styles (`--style`), disappearance (`--gone`), and timing (`--timeout`, `--stable`) against one parsed ANSI frame; exits 0 on pass, 1 on failed check/timeout/missing or ambiguous region, 2 on usage error |
 | `$J screen RUN` | print the current screen |
+
+Prefer `$J assert` over plain `$J wait` whenever you need to prove content or
+selection **inside** a dialog, pane, or footer (for example
+`$J assert RUN --dialog Favorites --selected mobile-app --timeout 5s` or
+`$J assert RUN --dialog Favorites --gone --timeout 5s`) so text on the
+underlying screen cannot produce a false positive. All clauses in one
+`jt assert` call evaluate against the same parsed ANSI frame, and missing or
+ambiguous regions never pass negative assertions (`--absent`, `--no-selection`).
+Negative clauses also require an uncovered region and a recognised app surface
+(styled footer bar or titled box); `--no-selection` only recognises background-color
+or reverse-video highlights, and `--screen --absent` means "not visible now".
+Go end-to-end tests share the same assertion engine via `dev/driver`
+(`Session.Assert`, `Session.AssertNow`, `Session.WaitAssert`, `Session.WaitRegionGone`).
 
 **Always wait for the next view before sending the next key. Never use
 `sleep` instead.** `wait` uses Go regular expressions over the entire screen;
@@ -269,25 +287,52 @@ every entry point it lists.
 
 ## Watching a run
 
-A human can watch any RUN live from another terminal, without disturbing it:
+A human can watch any RUN live from another terminal without attaching a tmux
+client, disturbing it, or resizing it:
 
 ```bash
-tmux -L jtv-<RUN> attach -r -t jt     # -r: read-only; detach with Ctrl-b d
+$J attach <RUN>          # polls capture-pane -p -e; Ctrl+C stops
 ```
 
-`up` pins the window at `JT_COLS`x`JT_ROWS`, so a smaller viewer terminal
-crops the view instead of resizing the app. Use a viewer terminal of at least
-160x45 to see the whole screen.
+To follow an E2E suite run automatically across scenarios (polls
+`tmux capture-pane -p -e -t jt` on the newest live E2E runner socket matching
+`jtv-<digits>-<8hex>-NN-<scenario>` owned by your user under
+`${TMUX_TMPDIR:-/tmp}/tmux-<uid>/`):
+
+```bash
+$J watch                 # exits 1 if no E2E run is active
+$J watch --wait 60s      # wait up to 60s for the first scenario
+$J watch --all           # fall back to manual jtv-* sessions when no E2E run is live
+```
+
+Manual instances (e.g. `jtv-demo`) are ignored by default and logged with the
+`jt attach <RUN>` hint. With `--all`, `watch` still prefers live E2E sessions
+and switches away from a manual session as soon as a live E2E session appears
+(leaving the manual session running).
+
+Neither command attaches a tmux client (`tmux attach -r` causes `tmux send-keys`
+from the driver or E2E suite to fail with `client is read-only`). Both commands
+only touch `jtv-*` sockets owned by the current user and never attach, send
+keys, resize, use `pipe-pane`, create, or kill tmux servers. Each frame shows
+the socket name and pane size; if your terminal is smaller than the pane,
+output is cropped with a clear marker. Press `Ctrl+C` at any time to stop and
+restore your terminal. Use a viewer terminal of at least 160x45 to see the
+whole screen.
 
 ## Evidence
 
 | Command | Writes |
 |---|---|
 | `$J snap RUN NAME` | `NAME.txt` (plain screen) and `NAME.ansi` (with colors: `cat` it in a terminal, or `less -R`) |
+| `$J snapshot RUN NAME --dir DIR [--dialog TITLE\|--dialog-any\|--dialog-re ERE\|--pane TITLE\|--pane-re ERE\|--footer\|--screen] [--evidence DIR] [--mask x,y,w,h:REASON] [--update]` | compares cell-aware geometry/style/text against `DIR/NAME.{meta.json,ansi,txt}`; writes `expected.*`, `actual.*`, `diff.*`, and `summary.json` on mismatch (`--update` is local-only and forbidden in CI) |
 | `$J note RUN 'text'` | a line in `transcript.log` |
 | `$J db RUN 'SQL'` | runs a read-only query on the instance's `runs.db` and copies the output into the transcript |
 | `$J jenkins RUN /path/api/json` | GET from the local Jenkins (use `-g`-style brackets such as `?tree=lastBuild[number,result]`) |
 | `$J log RUN [N]` | tail of `jenktui.log` (has ANSI colors) |
+
+`$J snapshot` supplements `$J assert` and never replaces behavioral
+assertions; use it only against deterministic fixtures (for example, static
+seeded jobs and pinned terminal dimensions).
 
 Evidence lives in **`dist/verify/<RUN>/`** (gitignored; set `JT_EVIDENCE_ROOT`
 to change it). It contains `transcript.log`, which timestamps every
@@ -320,6 +365,43 @@ Proof standards:
   they are the feature under test. If they are, say in the proof which effect
   you observed.
 
+### Inspect an E2E failure bundle offline
+
+Point `jt inspect` at the captured `failure-bundle/` directory, not the live RUN.
+No Docker, Jenkins, tmux, JenkTui binary, or live config is needed:
+
+```bash
+B='dist/e2e/<suite-run-id>/scenarios/<scenario-run-id>/failure-bundle'  # substitute the actual path
+$J inspect "$B"                                               # failure frame, text and regions
+$J inspect "$B" --frame before --dialog Favorites --cell 12,40 # saved region, highlight and cell style
+$J inspect "$B" --assertions                                  # discover recorded sequence numbers
+$J inspect "$B" --event 17                                    # evaluate assertion #17 on failure frame
+$J inspect "$B" --event 17 --frame before                     # compare against the before frame
+```
+
+Use the actual bundle path and sequence number. `--pane TITLE` selects a pane
+instead of a dialog. Cell coordinates are zero-based `ROW,COL` in display
+columns; a wide glyph's continuation reports its lead column and width. Style
+and highlight observations require an ANSI capture. Use inspection rather than
+printing raw ANSI from an untrusted bundle: `jt inspect` quotes text, accepts
+only SGR styling in ANSI frames, and does not execute events or links.
+
+`PASS`/`FAIL` describes the recorded predicate **on the selected frame**, not
+what happened at assertion time. v1 did not retain assertion-time frames or
+poll/stability observations. Missing, truncated, or redacted captures and
+assertions without a recoverable terminal predicate produce no verdict. Exit
+1 covers failed checks, no verdict, or invalid bundle; read the diagnostic to
+distinguish them. For live reproduction, rerun the scenario against disposable
+Jenkins as described below; offline inspection is not live proof. For exported CI failure archives, use
+`jt repro --repo OWNER/REPO --run ID --attempt N --rev SHA [--archive PATH] --dry-run`
+(or `--trust-pr-code --allow-mismatch` to replay in an isolated checkout; v1
+manifests do not record plugin digests, so `--allow-mismatch` is required for
+local replay). Partial output from an earlier `--dry-run`, identity-mismatch
+stop, archive failure, infrastructure failure, or interrupted replay can be
+retried with the same `--output` dir, while completed runs, partial dirs with
+unknown entries, and unrelated non-empty `--output` dirs are refused without
+deletion; see [docs/e2e.md](../../../docs/e2e.md).
+
 ## Cleanup
 
 ```bash
@@ -342,7 +424,51 @@ build history, so ask first if anyone else uses that container).
 
 ## Helpers
 
-`jt` (source in `dev/jt/`, unit tests beside it) is the only helper. It talks
-to Jenkins over HTTP and reads `runs.db` with the repo's pure-Go SQLite
-driver, so it needs no `curl` or `sqlite3`. Run `$J list` to see RUNs that
-still have state.
+`jt` (`dev/jt/`) is a thin CLI over `dev/driver/`, which owns the shared session
+lifecycle (`Up`, `Restart`, `Down`, `Doctor`, `PanePID`), process health,
+deadlines, screen captures, and teardown for both manual CLI verification and
+Go end-to-end tests. A session started by either interface can be inspected,
+driven, or torn down from the other using the same RUN id, `JT_STATE_ROOT`, and
+`JT_EVIDENCE_ROOT`. It talks to Jenkins over HTTP and reads `runs.db` with the
+repo's pure-Go SQLite driver, so it needs no `curl` or `sqlite3`. Run `$J list`
+to see RUNs that still have state.
+
+For automated, repeatable end-to-end scenarios against a disposable Jenkins LTS
+container (separate from the developer `jenkins-lts` on `:8080`), run the opt-in
+suite in `dev/e2e/`:
+
+```bash
+task validate:e2e          # Jenkins-free registration and exception check
+task test:e2e -- -list
+task test:e2e -- -coverage  # offline route inventory, not run evidence
+task test:e2e              # smoke; use -- -suite full for every scenario
+task test:e2e -- -scenario home-authenticated
+task test:e2e -- -scenario home-restart-state,home-authenticated
+task test:e2e -- -scenario favorites-lifecycle
+task test:e2e -- -scenario search-job-build-log
+task test:e2e -- -scenario search-job-build-log,home-authenticated
+task test:e2e -- -scenario trigger-my-runs
+```
+
+To distinguish registered routes from actual results, pass the run's
+`summary.json` to `-coverage -summary` as shown in the
+[route report guide](../../../docs/e2e.md#route-inventory-and-run-evidence).
+`summary.json` also records `counts` (`selected`, `executed`, `missing`,
+`passed`, `skipped`, `failed`, `expected_failure`, `unexpected_pass`),
+`missing_ids`, `build_ms`, and `env_setup_ms`; format it for reading with
+`go run ./dev/pre2e -summary <summary.json>`.
+Missing scenario coverage does not remove a route from the manual recipe.
+
+`dev/e2e` builds JenkTui once, reuses `dev/smoke` to start and tear down one
+owned disposable Jenkins instance on a free loopback port, gives every scenario
+a fresh isolated `HOME`, private `tmux` socket, `runs.db`, and evidence folder
+under `dist/e2e/<run-id>/` (excluding `server.json` and tokens), runs `Doctor`
+before and after each scenario, captures a sanitized agent-ready failure bundle
+under `scenarios/<scenario-run-id>/failure-bundle/` on any failure (contract:
+[`dev/e2e/FAILURE_BUNDLE.md`](../../../dev/e2e/FAILURE_BUNDLE.md)), and supports
+explicit state-retaining restart via `Session.Restart`. The `search-job-build-log`
+smoke scenario uses the existing seeded `DevTeam/Frontend/mobile-app` build
+without triggering another one. See the
+[navigation recipe](features/search-and-browse.md#automated-e2e-scenario) for the
+keys and `nav-*` evidence names. To author or maintain automated scenarios, use
+[jenktui-e2e-tests](../jenktui-e2e-tests/SKILL.md).

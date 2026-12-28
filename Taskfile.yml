@@ -23,9 +23,10 @@ tasks:
       GOTOOLCHAIN: go1.26.0
 
   lint:
-    desc: Run base linters
+    desc: Run base linters and scenario source checker
     cmds:
       - golangci-lint run --path-mode=abs --config=".golangci.yml" --timeout=5m
+      - go run ./dev/scenariolint
     env:
       GOEXPERIMENT: null
 
@@ -87,6 +88,31 @@ tasks:
       - go test -race -failfast ./... {{.CLI_ARGS}}
     env:
       CGO_ENABLED: "1"
+
+  test:e2e:
+    desc: Run opt-in isolated E2E scenarios sequentially against one owned disposable Jenkins LTS (requires Docker and tmux; pass flags via --, e.g. -- -list or -- -scenario home-authenticated)
+    cmds:
+      - go run ./dev/e2e {{.CLI_ARGS}}
+
+  validate:e2e:
+    desc: Validate scenario registrations, route baseline, fixtures and exceptions offline
+    cmds:
+      - go run ./dev/e2e -validate
+
+  lint:e2e:
+    desc: Check scenario boundaries without Docker or tmux
+    cmds:
+      - golangci-lint run --path-mode=abs --config=".golangci.yml" --enable-only=depguard,forbidigo ./dev/e2e/...
+      - go run ./dev/scenariolint
+    env:
+      GOEXPERIMENT: null
+
+  test:e2e:lint:
+    desc: Exercise scenario lint rules against broken and compliant fixtures
+    cmds:
+      - go test ./dev/scenariolint -run '^TestLintFixtures$' -count=1 -args -lint-fixtures
+    env:
+      GOEXPERIMENT: null
 
   test:coverage:
     desc: Run tests and enforce minimum coverage
@@ -304,9 +330,10 @@ tasks:
       - go run golang.org/x/tools/go/analysis/passes/modernize/cmd/modernize@latest -fix -test ./...
 
   check:
-    desc: Run all checks (format, lint, test)
+    desc: Run all checks (format, lint, E2E registration, test)
     cmds:
       - task: fmt:check
+      - task: validate:e2e
       - task: lint
       - task: test
 
@@ -335,6 +362,11 @@ tasks:
     deps: [certs:require]
     cmds:
       - go run ./dev/seed -url {{.TLS_URL}} -ca {{.TLS_CA}} {{.CLI_ARGS}}
+
+  seed:smoke:
+    desc: Prepare and verify minimal smoke fixtures (mobile-app, webapp-build, api-service, smoke-tests, quick-health-check, log-heavy-job, timestamp-formats-log, all-param-types, dynamic-reference-summary, artifact-generator, long-running-scan)
+    cmds:
+      - go run ./dev/seed {{.CLI_ARGS}} smoke
 
   certs:
     desc: Issue the dev CA and server certificate for the HTTPS Jenkins stack
@@ -483,3 +515,18 @@ tasks:
       - docker compose -f {{.COMPOSE_FILE}} rm -sf jenkins-2479
       - docker volume rm -f jenkins_2479_home
       - docker compose -f {{.COMPOSE_FILE}} up -d jenkins-2479
+
+  jenkins:smoke:up:
+    desc: Start or reuse an owned disposable Jenkins LTS smoke instance on 127.0.0.1:18080 and prepare minimal smoke fixtures (use -- -fresh after QA/smoke-tests or quick-health-check has builds)
+    cmds:
+      - go run ./dev/smoke up {{.CLI_ARGS}}
+
+  jenkins:smoke:verify:
+    desc: Verify readiness and clean smoke fixture state on an owned disposable Jenkins LTS instance (fails once QA/smoke-tests or quick-health-check has builds until reset)
+    cmds:
+      - go run ./dev/smoke verify {{.CLI_ARGS}}
+
+  jenkins:smoke:down:
+    desc: Stop and remove only the owned disposable Jenkins LTS smoke container and volume
+    cmds:
+      - go run ./dev/smoke down {{.CLI_ARGS}}

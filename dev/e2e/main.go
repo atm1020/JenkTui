@@ -1,0 +1,248 @@
+// Command e2e runs isolated Go end-to-end scenarios sequentially against one
+// owned disposable Jenkins LTS environment.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/atm1020/jenktui/dev/driver"
+)
+
+type stringSliceFlag []string
+
+func (s *stringSliceFlag) String() string { return strings.Join(*s, ",") }
+func (s *stringSliceFlag) Set(val string) error {
+	*s = append(*s, val)
+	return nil
+}
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	reg := NewRegistry()
+	if err := registerDefaultScenarios(reg); err != nil {
+		fmt.Fprintf(os.Stderr, "e2e: registration: %v; fix registerDefaultScenarios\n", err)
+		os.Exit(1)
+	}
+	os.Exit(runCLI(ctx, os.Args[1:], reg, os.Stdout, os.Stderr))
+}
+
+type cliDeps struct {
+	repoRoot       string
+	builder        BinaryBuilder
+	env            EnvironmentBackend
+	sessionFactory SessionFactory
+}
+
+func runCLI(ctx context.Context, args []string, reg *Registry, stdout, stderr io.Writer) int {
+	return runCLIWithDeps(ctx, args, reg, cliDeps{}, stdout, stderr)
+}
+
+func runCLIWithDeps(ctx context.Context, args []string, reg *Registry, deps cliDeps, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("e2e", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	var (
+		suiteFlag    = fs.String("suite", "", "Suite to run: smoke (default when -scenario is unset) or full (all scenarios)")
+		scenarioFlag stringSliceFlag
+		listFlag     = fs.Bool("list", false, "List registered suites and scenario IDs without starting Jenkins")
+		validateFlag = fs.Bool("validate", false, "Validate scenario registrations offline (standalone)")
+		replayFlag   = fs.String("replay", "", "Replay a supported failure bundle directory against new disposable Jenkins")
+		coverageFlag = fs.Bool("coverage", false, "Report the route inventory without starting Jenkins")
+		formatFlag   = fs.String("format", "text", "Coverage output format: text or json")
+		summaryFlag  = fs.String("summary", "", "Optional suite summary.json to overlay on the coverage inventory")
+		portFlag     = fs.Int("port", 0, "Disposable loopback port for Jenkins (0 allocates a free port)")
+		imageFlag    = fs.String("image", "", "Optional local Jenkins LTS Docker image override")
+		timeoutFlag  = fs.Duration("timeout", defaultSuiteTimeout, "Timeout for Jenkins startup and fixture preparation")
+		pollFlag     = fs.Duration("poll-interval", defaultPollInterval, "Poll interval for Jenkins readiness")
+		failFastFlag = fs.Bool("fail-fast", false, "Stop running remaining scenarios after the first failure")
+		evidRootFlag = fs.String("evidence-root", "", "Optional evidence output directory (default: <repo>/dist/e2e)")
+		stateRootFlg = fs.String("state-root", "", "Optional disposable state directory")
+		failureOut   = fs.String("failure-output", "", "Export bounded, sanitized bundles on suite failure to a new directory")
+	)
+	fs.Var(&scenarioFlag, "scenario", "Scenario ID to run (repeatable or comma-separated; runs in listed order)")
+
+	fs.Usage = func() {
+		fmt.Fprintf(stderr, `Usage: go run ./dev/e2e [flags]
+
+Run isolated JenkTui E2E scenarios sequentially against one owned disposable
+Jenkins LTS instance (never touches developer jenkins-lts on :8080).
+
+Examples:
+  go run ./dev/e2e -list
+  go run ./dev/e2e -validate
+  go run ./dev/e2e -coverage
+  go run ./dev/e2e -coverage -format json -summary dist/e2e/<run-id>/summary.json
+  go run ./dev/e2e -replay dist/e2e/<run-id>/scenarios/<scenario-run-id>/failure-bundle
+  go run ./dev/e2e -suite full
+  go run ./dev/e2e -scenario home-authenticated
+  go run ./dev/e2e -scenario home-restart-state,home-authenticated
+
+Flags:
+`)
+		fs.PrintDefaults()
+	}
+
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "e2e: unexpected positional arguments: %v\n", fs.Args())
+		return 2
+	}
+
+	if *validateFlag {
+		if fs.NFlag() != 1 {
+			fmt.Fprintln(stderr, "e2e: -validate must be used alone")
+			return 2
+		}
+		if err := validateCLIRegistrations(ctx, deps.repoRoot, reg); err != nil {
+			fmt.Fprintf(stderr, "e2e: registration: %v\n", err)
+			return 1
+		}
+		fmt.Fprintln(stdout, "e2e: scenario registrations valid")
+		return 0
+	}
+
+	var replaySet bool
+	fs.Visit(func(f *flag.Flag) { replaySet = replaySet || f.Name == "replay" })
+	if replaySet {
+		if fs.NFlag() != 1 || *replayFlag == "" {
+			fmt.Fprintln(stderr, "e2e: -replay requires a bundle directory and cannot be combined with other options")
+			return 2
+		}
+		return runReplayCLI(ctx, *replayFlag, reg, deps, stdout, stderr)
+	}
+
+	var suiteSet, coverageOptions bool
+	var nonCoverageFlag string
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "coverage":
+		case "format", "summary":
+			coverageOptions = true
+		default:
+			nonCoverageFlag = f.Name
+			suiteSet = suiteSet || f.Name == "suite"
+		}
+	})
+	if *coverageFlag {
+		if nonCoverageFlag != "" || (*formatFlag != "text" && *formatFlag != "json") {
+			fmt.Fprintln(stderr, "e2e: -coverage accepts only -format text|json and -summary path")
+			return 2
+		}
+		if err := writeCoverageReport(stdout, *formatFlag, *summaryFlag, reg); err != nil {
+			fmt.Fprintf(stderr, "e2e: coverage: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	if coverageOptions {
+		fmt.Fprintln(stderr, "e2e: -format and -summary require -coverage")
+		return 2
+	}
+	if *listFlag {
+		printScenarioList(stdout, reg)
+		return 0
+	}
+
+	sel := Selection{
+		Suite:       *suiteFlag,
+		SuiteSet:    suiteSet,
+		ScenarioIDs: scenarioFlag,
+	}
+	// Validate selection before locating repo or starting Docker so invalid
+	// selections fail fast offline with exit code 2.
+	if _, err := reg.Select(sel); err != nil {
+		fmt.Fprintf(stderr, "e2e: %v\n", err)
+		return 2
+	}
+
+	repoRoot := deps.repoRoot
+	if repoRoot == "" {
+		var err error
+		repoRoot, err = driver.FindRepoRoot(ctx)
+		if err != nil {
+			fmt.Fprintf(stderr, "e2e: %v\n", err)
+			return 1
+		}
+	}
+
+	runner := NewSuiteRunner(reg, SuiteConfig{
+		RepoRoot:       repoRoot,
+		StateRoot:      *stateRootFlg,
+		EvidenceRoot:   *evidRootFlag,
+		FailureOutput:  *failureOut,
+		Port:           *portFlag,
+		Image:          *imageFlag,
+		Timeout:        *timeoutFlag,
+		PollInterval:   *pollFlag,
+		FailFast:       *failFastFlag,
+		CommandArgs:    slices.Clone(args),
+		Selection:      sel,
+		Stdout:         stdout,
+		Stderr:         stderr,
+		Builder:        deps.builder,
+		Env:            deps.env,
+		SessionFactory: deps.sessionFactory,
+	})
+
+	report, err := runner.Run(ctx)
+	if err != nil {
+		if report.Canceled || errors.Is(err, context.Canceled) {
+			fmt.Fprintf(stderr, "e2e: cancelled (%s; evidence: %s)\n", formatSuiteCounts(report.Counts), report.EvidenceDir)
+			return 130
+		}
+		fmt.Fprintf(stderr, "e2e: FAILED: %v (%s; evidence: %s)\n", err, formatSuiteCounts(report.Counts), report.EvidenceDir)
+		return 1
+	}
+
+	fmt.Fprintf(stdout, "e2e: completed in %s (%s; evidence: %s)\n",
+		time.Duration(report.DurationMS)*time.Millisecond, formatSuiteCounts(report.Counts), report.EvidenceDir)
+	return 0
+}
+
+func formatSuiteCounts(c SuiteCounts) string {
+	return fmt.Sprintf("selected=%d, executed=%d, missing=%d, passed=%d, skipped=%d, failed=%d, expected-failure=%d, unexpected-pass=%d",
+		c.Selected, c.Executed, c.Missing, c.Passed, c.Skipped, c.Failed, c.ExpectedFailure, c.UnexpectedPass)
+}
+
+func validateCLIRegistrations(ctx context.Context, repoRoot string, reg *Registry) error {
+	if repoRoot == "" {
+		var err error
+		repoRoot, err = driver.FindRepoRoot(ctx)
+		if err != nil {
+			return err
+		}
+	}
+	return validateDefaultRegistrations(os.DirFS(repoRoot), reg)
+}
+
+func printScenarioList(w io.Writer, reg *Registry) {
+	scenarios := reg.List()
+	if len(scenarios) == 0 {
+		fmt.Fprintln(w, "No scenarios registered.")
+		return
+	}
+	fmt.Fprintf(w, "Suites: %s\n\n", strings.Join(reg.Suites(), ", "))
+	for _, sc := range scenarios {
+		membership := FullSuiteName
+		if sc.Suite == DefaultSuiteName {
+			membership = DefaultSuiteName + "," + FullSuiteName
+		}
+		fmt.Fprintf(w, "%-28s  suites=%-10s  seed=%-8s  %s\n", sc.ID, membership, sc.SeedProfile, sc.Description)
+	}
+}

@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "name": "min-size-guard-79x24",
+  "region": "full",
+  "theme": "default",
+  "locale": "en_US.UTF-8",
+  "terminal": "tmux-256color (colorterm=truecolor)",
+  "tmux_version": "tmux 3.7c",
+  "width": 75,
+  "height": 24,
+  "captured_at": "2026-12-27T16:11:58Z"
+}

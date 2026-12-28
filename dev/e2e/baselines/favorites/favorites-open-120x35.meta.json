@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "name": "favorites-open-120x35",
+  "region": "dialog(\"Favorites\")",
+  "theme": "default",
+  "locale": "en_US.UTF-8",
+  "terminal": "tmux-256color (colorterm=truecolor)",
+  "tmux_version": "tmux 3.8",
+  "width": 80,
+  "height": 22,
+  "captured_at": "2026-12-27T05:06:59Z"
+}

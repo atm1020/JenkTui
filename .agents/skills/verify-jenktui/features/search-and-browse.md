@@ -140,3 +140,31 @@ Steps:
 - The seed folders are `DevTeam`, `Ops`, `QA`, and `Dynamic`. The live
   Jenkins also holds extra top-level jobs from other work (such as
   `badge-*`). Do not count on exact top-level item counts.
+
+## Automated E2E scenario
+
+`search-job-build-log` in `dev/e2e/navigation_scenario.go` (suite `smoke`)
+automates the Global Search (`C-p`) → exact `DevTeam/Frontend/mobile-app` job →
+build → full console log (`L`, `z`) → back navigation (`z`, `1`, `b`, `b`) journey
+without fixed build numbers, fixed sleeps, persistent mutations, or extra
+fixture builds.
+
+- Entry points: `C-p` (Global Search), `Enter` (submit search / open job /
+  open build), `j` (move stage selection in `[1] stages`), `L` (focus the full
+  console), `z` (zoom and unzoom), `/` (log search), `1` (return focus to
+  stages), `b` (build → job → home).
+- Named evidence snaps: `nav-01-home`, `nav-02-search-results`,
+  `nav-03-job-page`, `nav-04-build-page`, `nav-05-build-stage-selected`,
+  `nav-06-log-viewer`, `nav-07-back-build`, `nav-08-back-job`,
+  `nav-09-back-home`.
+
+```bash
+task test:e2e -- -scenario search-job-build-log
+task test:e2e -- -scenario search-shortcuts-palette-scope
+task test:e2e -- -scenario folder-nested-navigation
+```
+
+Additional `full` suite scenarios (using the `smoke` profile, which includes `DevTeam/Backend/api-service` with zero builds alongside `DevTeam/Frontend/mobile-app` and `QA/smoke-tests`):
+
+- `search-shortcuts-palette-scope` (`dev/e2e/search_scope_scenario.go`): covers `search-and-browse/open-palette`, `search-and-browse/query-folder`, `search-and-browse/scope-to-jenkins`, `favorites/open-key`, `favorites/open-palette`, and `favorites/open-scope-switch`. Verifies `No Jenkins results found` empty state, `Ctrl+R` query clearing, focus toggling (`Enter` / `Tab`), preserved queries across `S` scope switches, and selection without accidental navigation. Declares a scoped expected-failure exception for `ATM-71` (folder search hit renders `"Item"` instead of `"Folder"` when Jenkins omits class/group metadata).
+- `folder-nested-navigation` (`dev/e2e/folder_scenario.go`): covers `search-and-browse/folder-from-search`, `search-and-browse/filter-folder`, `search-and-browse/folder-from-folder`, `job-and-build/job-from-folder`, and `search-and-browse/forward`. Uses `readyFolderCheck` to reject `Loading children...` and `Could not load children.` frames. Also opens the single-item `Ops` folder (which contains only `Monitoring`; `QA` now holds both `smoke-tests` and `all-param-types`) and declares a scoped expected-failure exception for `ATM-70` (single-item folder panes currently display `"1 items"` instead of `"1 item"` in the top border).

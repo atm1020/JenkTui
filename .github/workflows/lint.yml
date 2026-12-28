@@ -33,3 +33,6 @@ jobs:
         with:
           version: v2.9.0
           args: --path-mode=abs --timeout=5m
+
+      - name: Check scenario source boundaries
+        run: go run ./dev/scenariolint

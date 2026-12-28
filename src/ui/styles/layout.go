@@ -9,6 +9,14 @@ package styles
 // WidthTier buckets a terminal width into named responsive breakpoints.
 type WidthTier int
 
+// Minimum supported terminal dimensions. Below either bound the root shell
+// replaces the active UI with a centered resize guard instead of rendering
+// cramped views.
+const (
+	MinTerminalWidth  = 80
+	MinTerminalHeight = 24
+)
+
 const (
 	TierTiny   WidthTier = iota // < 58: minimal chrome, smallest cells
 	TierNarrow                  // 58–79: compact

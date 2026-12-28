@@ -1,0 +1,380 @@
+{
+  "registrations": [
+    {
+      "scenario": "favorites-folder-and-job",
+      "suite": "full",
+      "routes": [
+        "favorites/history-container",
+        "favorites/history-job",
+        "favorites/open-result",
+        "favorites/remove-from-job",
+        "favorites/toggle-from-folder",
+        "job-and-build/job-from-favorites",
+        "search-and-browse/folder-from-favorites",
+        "trigger-and-my-runs/my-runs-from-favorites"
+      ]
+    },
+    {
+      "scenario": "favorites-lifecycle",
+      "suite": "smoke",
+      "routes": [
+        "favorites/add-from-job",
+        "favorites/filter",
+        "favorites/focus-results",
+        "favorites/open-key",
+        "favorites/remove-from-picker",
+        "favorites/restart",
+        "job-and-build/job-from-search",
+        "search-and-browse/open-key",
+        "search-and-browse/query-job"
+      ]
+    },
+    {
+      "scenario": "folder-nested-navigation",
+      "suite": "full",
+      "routes": [
+        "job-and-build/job-from-folder",
+        "search-and-browse/filter-folder",
+        "search-and-browse/folder-from-folder",
+        "search-and-browse/folder-from-search",
+        "search-and-browse/forward"
+      ]
+    },
+    {
+      "scenario": "help-palette-controls",
+      "suite": "full",
+      "routes": [
+        "command-palette/empty-filter",
+        "command-palette/input-capture",
+        "command-palette/notification-style",
+        "command-palette/open-key",
+        "home-theme-help/help-key",
+        "home-theme-help/help-palette",
+        "job-and-build/build-help"
+      ]
+    },
+    {
+      "scenario": "home-authenticated",
+      "suite": "smoke",
+      "routes": [
+        "home-theme-help/start-single-server"
+      ]
+    },
+    {
+      "scenario": "home-layout-120x35",
+      "suite": "full",
+      "routes": [
+        "home-theme-help/start-single-server"
+      ]
+    },
+    {
+      "scenario": "home-layout-20x20",
+      "suite": "full",
+      "routes": [
+        "home-theme-help/min-terminal-size"
+      ]
+    },
+    {
+      "scenario": "home-layout-48x20",
+      "suite": "full",
+      "routes": [
+        "home-theme-help/min-terminal-size"
+      ]
+    },
+    {
+      "scenario": "home-layout-80x24",
+      "suite": "full",
+      "routes": [
+        "home-theme-help/start-single-server"
+      ]
+    },
+    {
+      "scenario": "terminal-min-size-boundaries",
+      "suite": "full",
+      "routes": [
+        "home-theme-help/min-terminal-size"
+      ]
+    },
+    {
+      "scenario": "home-restart-state",
+      "suite": "smoke",
+      "routes": [
+        "home-theme-help/theme-key",
+        "home-theme-help/theme-restart"
+      ]
+    },
+    {
+      "scenario": "job-build-master-detail",
+      "suite": "full",
+      "routes": [
+        "job-and-build/build-from-job-stage",
+        "job-and-build/build-params",
+        "job-and-build/build-zoom-stages",
+        "job-and-build/job-filter-builds",
+        "job-and-build/job-from-build",
+        "job-and-build/job-stage-preview",
+        "search-and-browse/forward"
+      ]
+    },
+    {
+      "scenario": "job-states-recovery",
+      "suite": "full",
+      "routes": [
+        "job-and-build/job-poll-failure",
+        "job-and-build/job-unsupported"
+      ]
+    },
+    {
+      "scenario": "log-heavy-nav-search-wrap",
+      "suite": "full",
+      "routes": [
+        "log-viewer/scroll",
+        "log-viewer/search",
+        "log-viewer/search-next-prev",
+        "log-viewer/wrap"
+      ]
+    },
+    {
+      "scenario": "log-live-follow-and-my-runs",
+      "suite": "full",
+      "routes": [
+        "log-viewer/live-follow",
+        "log-viewer/open-from-my-runs"
+      ]
+    },
+    {
+      "scenario": "log-scope-focus-controls",
+      "suite": "full",
+      "routes": [
+        "log-viewer/focus-inline",
+        "log-viewer/open-from-job",
+        "log-viewer/scopes",
+        "log-viewer/search-bridge",
+        "log-viewer/sidebar"
+      ]
+    },
+    {
+      "scenario": "log-timestamp-custom-config",
+      "suite": "full",
+      "routes": [
+        "log-viewer/timestamp-default"
+      ]
+    },
+    {
+      "scenario": "log-timestamps-and-visual",
+      "suite": "full",
+      "routes": [
+        "log-viewer/timestamps"
+      ]
+    },
+    {
+      "scenario": "my-runs-actors-second-process",
+      "suite": "full",
+      "routes": [
+        "trigger-and-my-runs/agent-trigger"
+      ]
+    },
+    {
+      "scenario": "my-runs-controls",
+      "suite": "full",
+      "routes": [
+        "job-and-build/build-from-my-runs",
+        "job-and-build/job-from-my-runs",
+        "trigger-and-my-runs/my-runs-delete",
+        "trigger-and-my-runs/my-runs-filter",
+        "trigger-and-my-runs/my-runs-from-favorites",
+        "trigger-and-my-runs/my-runs-key",
+        "trigger-and-my-runs/my-runs-palette",
+        "trigger-and-my-runs/my-runs-sort"
+      ]
+    },
+    {
+      "scenario": "parallel-build-logs",
+      "suite": "full",
+      "routes": [
+        "job-and-build/build-parallel-stages",
+        "job-and-build/build-step-log",
+        "log-viewer/focus-inline",
+        "log-viewer/scopes"
+      ]
+    },
+    {
+      "scenario": "param-builds-dynamic",
+      "suite": "full",
+      "routes": [
+        "trigger-and-my-runs/dynamic-params"
+      ]
+    },
+    {
+      "scenario": "param-builds-ordinary",
+      "suite": "full",
+      "routes": [
+        "build-actions/params-cancel",
+        "build-actions/params-from-build",
+        "build-actions/params-from-job",
+        "build-actions/params-from-my-runs",
+        "build-actions/params-submit"
+      ]
+    },
+    {
+      "scenario": "replay-build-navigation",
+      "suite": "full",
+      "routes": [
+        "job-and-build/build-from-job",
+        "job-and-build/job-from-search",
+        "search-and-browse/open-key",
+        "search-and-browse/query-job"
+      ]
+    },
+    {
+      "scenario": "search-job-build-log",
+      "suite": "smoke",
+      "routes": [
+        "home-theme-help/return-home",
+        "job-and-build/build-from-job",
+        "job-and-build/build-select-stage",
+        "job-and-build/job-from-build-back",
+        "job-and-build/job-from-search",
+        "log-viewer/full-from-build",
+        "log-viewer/search",
+        "log-viewer/unzoom-from-log",
+        "search-and-browse/open-key",
+        "search-and-browse/query-job"
+      ]
+    },
+    {
+      "scenario": "search-shortcuts-palette-scope",
+      "suite": "full",
+      "routes": [
+        "favorites/open-key",
+        "favorites/open-palette",
+        "favorites/open-scope-switch",
+        "search-and-browse/open-palette",
+        "search-and-browse/query-folder",
+        "search-and-browse/scope-to-jenkins"
+      ]
+    },
+    {
+      "scenario": "server-identity-lifecycle",
+      "suite": "full",
+      "routes": [
+        "home-theme-help/start-from-picker",
+        "home-theme-help/start-remembered-server",
+        "server-selector/add",
+        "server-selector/delete",
+        "server-selector/edit",
+        "server-selector/startup-picker",
+        "server-selector/switch-key",
+        "server-selector/switch-palette"
+      ]
+    },
+    {
+      "scenario": "store-refuse-beta-v2",
+      "suite": "full",
+      "routes": [
+        "trigger-and-my-runs/store-beta-refused"
+      ]
+    },
+    {
+      "scenario": "store-upgrade-v1",
+      "suite": "full",
+      "routes": [
+        "trigger-and-my-runs/store-upgrade"
+      ]
+    },
+    {
+      "scenario": "theme-selector-controls",
+      "suite": "full",
+      "routes": [
+        "command-palette/open-key",
+        "home-theme-help/theme-key",
+        "home-theme-help/theme-palette",
+        "home-theme-help/theme-restart"
+      ]
+    },
+    {
+      "scenario": "trigger-my-runs",
+      "suite": "smoke",
+      "routes": [
+        "job-and-build/job-from-search",
+        "search-and-browse/open-key",
+        "search-and-browse/query-job",
+        "trigger-and-my-runs/my-runs-key",
+        "trigger-and-my-runs/my-runs-trigger-feedback",
+        "trigger-and-my-runs/trigger-from-job"
+      ]
+    },
+    {
+      "scenario": "build-actions-artifacts",
+      "suite": "full",
+      "routes": [
+        "build-actions/artifacts-all",
+        "build-actions/artifacts-select"
+      ]
+    },
+    {
+      "scenario": "build-actions-cancel",
+      "suite": "full",
+      "routes": [
+        "build-actions/cancel-from-build",
+        "build-actions/cancel-from-job",
+        "build-actions/cancel-from-my-runs"
+      ]
+    },
+    {
+      "scenario": "build-actions-replay",
+      "suite": "full",
+      "routes": [
+        "build-actions/replay-edit",
+        "build-actions/replay-from-build",
+        "build-actions/replay-from-job",
+        "build-actions/replay-from-my-runs",
+        "build-actions/replay-submit"
+      ]
+    },
+    {
+      "scenario": "completion-footer-retry",
+      "suite": "full",
+      "routes": [
+        "completion-footer/delivery-retry",
+        "completion-footer/trigger-from-job"
+      ]
+    },
+    {
+      "scenario": "error-details-dialogs",
+      "suite": "full",
+      "routes": [
+        "error-details/close",
+        "error-details/copy-html",
+        "error-details/open-deleted-build",
+        "error-details/ordinary-error"
+      ]
+    },
+    {
+      "scenario": "crumb-preflight-flows",
+      "suite": "full",
+      "routes": [
+        "crumb-preflight/replay-from-job",
+        "crumb-preflight/trigger-from-job"
+      ]
+    }
+  ],
+  "migration_gaps": [
+    "command-palette/open-custom-key",
+    "command-palette/copy-node-from-job",
+    "command-palette/copy-node-from-build",
+    "crumb-preflight/trigger-from-build",
+    "crumb-preflight/trigger-from-my-runs",
+    "crumb-preflight/replay-from-build",
+    "crumb-preflight/replay-from-my-runs",
+    "error-details/trigger-error",
+    "error-details/replay-error",
+    "job-and-build/open-in-browser",
+    "log-viewer/visual-yank",
+    "log-viewer/retry",
+    "server-selector/startup-setup",
+    "server-selector/private-ca",
+    "trigger-and-my-runs/trigger-from-build",
+    "trigger-and-my-runs/trigger-from-my-runs"
+  ]
+}
