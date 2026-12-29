@@ -184,6 +184,7 @@ func TestFocusModelViewMatchesFolderView(t *testing.T) {
 		"github.com/atm1020/jenktui/src/ui/components/myruns.(*Model).View",
 		"github.com/atm1020/jenktui/src/ui/components/job.(*Model).View",
 		"github.com/atm1020/jenktui/src/ui/components/build.(*Model).View",
+		"github.com/atm1020/jenktui/src/ui/components/logviewer.Model.View",
 		"github.com/atm1020/jenktui/src/ui/components/dialogs/serversetup.(*Dialog).View",
 	} {
 		if !focusModelView.MatchString(fn) {
@@ -346,6 +347,16 @@ func TestScriptViewWorkloadRegistration(t *testing.T) {
 	}
 	if o.page.pkg != "./src/ui/components/scriptview" || o.page.benchmark != "BenchmarkScriptViewScrollFrame" || o.page.profileTest != "TestScriptViewScrollProfile" {
 		t.Fatalf("wrong scriptview workload: %+v", o.page)
+	}
+}
+
+func TestLogViewerWorkloadRegistration(t *testing.T) {
+	o := measureOpts{pageName: "logviewer", rounds: 1, benchCount: 1, duration: 1e9}
+	if err := o.validate(); err != nil {
+		t.Fatal(err)
+	}
+	if o.page.pkg != "./src/ui/components/logviewer" || o.page.benchmark != "BenchmarkLogViewerHighlightFrame" || o.page.profileTest != "TestLogViewerHighlightProfile" {
+		t.Fatalf("wrong logviewer workload: %+v", o.page)
 	}
 }
 

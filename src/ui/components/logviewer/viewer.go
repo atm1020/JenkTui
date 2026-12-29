@@ -201,12 +201,12 @@ func (m *Model) AppendLines(lines []string, follow bool) tea.Cmd {
 
 	pattern := m.searchInput.Value()
 	tsMode := m.timestampMode
+	highlight := highlightPattern(pattern)
+	matchStyle := styles.GetTheme().S().TextMatchStyle
 	styled := make([]string, len(lines))
 	for i, line := range lines {
 		line = StyleLogLine(line, tsMode)
-		if pattern != "" {
-			line = HighlightMatches(line, pattern, styles.GetTheme().S().TextMatchStyle)
-		}
+		line = applyHighlight(line, highlight, matchStyle)
 		styled[i] = line
 	}
 
@@ -386,15 +386,14 @@ func (m *Model) loadChunkRequest(request chunkLoadRequest) tea.Cmd {
 	loader := m.loader
 	// Capture resolved styles on the update loop so the background chunk worker
 	// never reads mutable global theme state concurrently with rendering.
+	// Compile the search regexp here too, and reuse it for every line in the chunk.
 	lineStyles := captureLogLineStyles()
+	highlight := highlightPattern(pattern)
 
 	load := func() tea.Msg {
 		styleFn := func(line string) string {
 			line = styleLogLineWith(line, tsMode, lineStyles)
-			if pattern != "" {
-				line = HighlightMatches(line, pattern, lineStyles.textMatch)
-			}
-			return line
+			return applyHighlight(line, highlight, lineStyles.textMatch)
 		}
 
 		log.Debug("Loading chunk", "from", request.from, "to", request.to)
