@@ -66,7 +66,7 @@ type Row struct {
 // Pointer renders the two-cell selection pointer (or blank cells) for r.
 func (r Row) Pointer() string {
 	if !r.Selected {
-		return r.Base.Render("  ")
+		return r.Pad(PointerWidth)
 	}
 	t := styles.GetTheme()
 	color := t.StageFocusedBorder
@@ -74,6 +74,35 @@ func (r Row) Pointer() string {
 		color = t.SubtleText
 	}
 	return r.Base.Foreground(color).Bold(true).Render("▸ ")
+}
+
+// Pad returns n blank cells. Only a selected row needs them styled, to carry
+// its background; elsewhere plain spaces look the same and cost nothing.
+func (r Row) Pad(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	blank := strings.Repeat(" ", n)
+	if !r.Selected {
+		return blank
+	}
+	return r.Base.Render(blank)
+}
+
+// Cell fits styled content into a column of width cells, keeping the last
+// cell as a gutter so neighbouring columns never touch. A zero width hides
+// it.
+func (r Row) Cell(s string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	w := ansi.StringWidth(s)
+	if w > width-1 {
+		s = ansi.Truncate(s, width-1, "…")
+		// A wide rune at the cut can leave s a cell short, so measure again.
+		w = ansi.StringWidth(s)
+	}
+	return s + r.Pad(width-w)
 }
 
 // KeyMap holds the configurable keys. Paging and jump keys (g/G, home/end,
@@ -101,6 +130,16 @@ type Model[T any] struct {
 	filtering   bool
 	filterInput textinput.Model
 	filterQuery string
+
+	chrome    block.FrameChrome
+	chromeKey chromeKey
+}
+
+// chromeKey is everything the frame's border chrome is drawn from. The theme
+// pointer changes on a theme switch and while a dialog dims the focus accent.
+type chromeKey struct {
+	theme *styles.Theme
+	opts  block.FrameOpts
 }
 
 // New returns an empty, focused table.
@@ -413,11 +452,11 @@ func (m *Model[T]) View(opts block.FrameOpts) string {
 	if len(m.items) == 0 {
 		return m.Message(opts, Muted(m.spec.EmptyText))
 	}
-	iw, _ := m.innerSize()
+	iw, ih := m.innerSize()
 	div := m.divider(iw)
 	hdrH := m.headerHeight()
-	lines := make([]string, 0, m.bodyHeight()+hdrH)
-	lines = append(lines, m.renderHeader(iw))
+	lines := make([]string, 0, ih)
+	lines = append(lines, fitLine(m.renderHeader(iw), iw, Row{}))
 	if hdrH >= headerLines {
 		lines = append(lines, div)
 	}
@@ -432,7 +471,23 @@ func (m *Model[T]) View(opts block.FrameOpts) string {
 		}
 		lines = append(lines, m.renderRow(i, iw))
 	}
-	return block.RenderFrame(opts, strings.Join(lines, "\n"))
+	if len(lines) < ih {
+		blank := strings.Repeat(" ", iw)
+		for len(lines) < ih {
+			lines = append(lines, blank)
+		}
+	}
+	return m.frameChrome(opts).Join(lines)
+}
+
+// frameChrome returns the border chrome for opts, redrawn only when something
+// it shows has changed.
+func (m *Model[T]) frameChrome(opts block.FrameOpts) block.FrameChrome {
+	key := chromeKey{theme: styles.GetTheme(), opts: opts}
+	if key != m.chromeKey {
+		m.chrome, m.chromeKey = block.BuildFrameChrome(opts), key
+	}
+	return m.chrome
 }
 
 // Message renders an already-styled body centered inside the table's frame,
@@ -459,7 +514,7 @@ func (m *Model[T]) renderHeader(iw int) string {
 	t := styles.GetTheme()
 	if m.filtering {
 		prefix := t.S().Base.Foreground(t.StageFocusedBorder).Bold(true).Render(" / ")
-		return ansi.Truncate(prefix+m.filterInput.View(), iw, "")
+		return prefix + m.filterInput.View()
 	}
 	subtle := t.S().Base.Foreground(t.SubtleText)
 	if m.HasActiveFilter() {
@@ -469,7 +524,7 @@ func (m *Model[T]) renderHeader(iw int) string {
 	if m.spec.Header == nil {
 		return ""
 	}
-	return subtle.Render(ansi.Truncate(m.spec.Header(iw), iw, ""))
+	return subtle.Render(m.spec.Header(iw))
 }
 
 func (m *Model[T]) renderRow(i, iw int) string {
@@ -479,22 +534,20 @@ func (m *Model[T]) renderRow(i, iw int) string {
 	if selected {
 		base = base.Background(t.SelectedBackground)
 	}
-	line := m.spec.Row(m.filtered[i], Row{Selected: selected, Focused: m.focused, Width: iw, Base: base})
-	return fitLine(line, iw, base)
+	r := Row{Selected: selected, Focused: m.focused, Width: iw, Base: base}
+	return fitLine(m.spec.Row(m.filtered[i], r), iw, r)
 }
 
-// fitLine truncates or pads line to exactly width cells, painting padding
-// with base so a selected row's highlight spans the whole frame.
-func fitLine(line string, width int, base lipgloss.Style) string {
+// fitLine truncates or pads line to exactly width cells, padding with r so a
+// selected row's highlight spans the whole frame.
+func fitLine(line string, width int, r Row) string {
 	w := ansi.StringWidth(line)
 	if w > width {
 		line = ansi.Truncate(line, width, "")
+		// A wide rune at the cut can leave line a cell short.
 		w = ansi.StringWidth(line)
 	}
-	if w < width {
-		line += base.Render(strings.Repeat(" ", width-w))
-	}
-	return line
+	return line + r.Pad(width-w)
 }
 
 // PadRight pads s with spaces to width cells, or truncates it with an
@@ -503,10 +556,11 @@ func PadRight(s string, width int) string {
 	if width <= 0 {
 		return ""
 	}
-	if ansi.StringWidth(s) > width {
+	w := ansi.StringWidth(s)
+	if w > width {
 		return ansi.Truncate(s, width, "…")
 	}
-	return s + strings.Repeat(" ", width-ansi.StringWidth(s))
+	return s + strings.Repeat(" ", width-w)
 }
 
 // FuzzyMatch reports whether every rune of lowerQuery appears in order in
