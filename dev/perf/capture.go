@@ -37,6 +37,7 @@ var pages = map[string]page{
 	"folder":       {name: "folder", pkg: "./src/ui/components/folder", benchmark: "BenchmarkFolderScrollFrame", profileTest: "TestFolderScrollProfile"},
 	"myruns":       {name: "myruns", pkg: "./src/ui/components/myruns", benchmark: "BenchmarkMyRunsScrollFrame", profileTest: "TestMyRunsScrollProfile"},
 	"scriptview":   {name: "scriptview", pkg: "./src/ui/components/scriptview", benchmark: "BenchmarkScriptViewScrollFrame", profileTest: "TestScriptViewScrollProfile"},
+	"logviewer":    {name: "logviewer", pkg: "./src/ui/components/logviewer", benchmark: "BenchmarkLogViewerHighlightFrame", profileTest: "TestLogViewerHighlightProfile"},
 	"home":         {name: "home", pkg: "./src/ui/components/home", benchmark: "BenchmarkHomeResizeFrame", profileTest: "TestHomeResizeProfile"},
 	"footer":       {name: "footer", pkg: "./src/ui/components/footer", benchmark: "BenchmarkFooterChromeFrame", profileTest: "TestFooterChromeProfile"},
 	"job": {
@@ -85,7 +86,7 @@ func addMeasureFlags(fs *flag.FlagSet, o *measureOpts) {
 func (o *measureOpts) validate() error {
 	p, ok := pages[o.pageName]
 	if !ok {
-		return usageErr(fmt.Sprintf("unknown --page %q (job, build, folder, myruns, scriptview, home, footer, setup, error, palette, globalsearch)", o.pageName), "go run ./dev/perf capture my-change --page build")
+		return usageErr(fmt.Sprintf("unknown --page %q (job, build, folder, myruns, scriptview, logviewer, home, footer, setup, error, palette, globalsearch)", o.pageName), "go run ./dev/perf capture my-change --page build")
 	}
 	o.page = p
 	if o.quick {

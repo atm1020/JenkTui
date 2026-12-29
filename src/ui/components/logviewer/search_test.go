@@ -1,9 +1,14 @@
 package logviewer
 
 import (
+	"bufio"
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -202,6 +207,45 @@ func TestHighlightMatches(t *testing.T) {
 	}
 }
 
+// refHighlightMatches is the previous HighlightMatches: compile on every call.
+func refHighlightMatches(line, pattern string, style lipgloss.Style) string {
+	if pattern == "" {
+		return line
+	}
+	re := regexp.MustCompile(`(?i)` + regexp.QuoteMeta(pattern))
+	return re.ReplaceAllStringFunc(line, func(match string) string {
+		return style.Render(match)
+	})
+}
+
+func TestHighlightMatches_MatchesRegexpOracle(t *testing.T) {
+	style := lipgloss.NewStyle().Bold(true)
+	lines := []string{
+		"",
+		"plain ascii line with no hit",
+		"error then ERROR again",
+		"value is [Pipeline] test",
+		"aaaa",
+		"caf\u00e9 and \u017f and \u212a",
+		DefaultLogStyle("[ERROR] already styled line"),
+		"unterminated",
+	}
+	patterns := []string{"", "zzz", "error", "[Pipeline]", "aa", "s", "k", "caf\u00e9", "\u017f", "\u212a"}
+
+	for _, pattern := range patterns {
+		re := highlightPattern(pattern)
+		for _, line := range lines {
+			want := refHighlightMatches(line, pattern, style)
+			if got := HighlightMatches(line, pattern, style); got != want {
+				t.Fatalf("HighlightMatches(%q, %q) differs from regexp", line, pattern)
+			}
+			if got := applyHighlight(line, re, style); got != want {
+				t.Fatalf("applyHighlight(%q, %q) differs from regexp", line, pattern)
+			}
+		}
+	}
+}
+
 // --- DefaultLogStyle tests ---
 
 func TestDefaultLogStyle(t *testing.T) {
@@ -273,6 +317,188 @@ func TestDefaultLogStyle_PipelineDiffersFromOutput(t *testing.T) {
 }
 
 // --- SearchFile with large content ---
+
+// refSearchFile is the previous SearchFile: one regexp, ReadString, and
+// FindAllStringIndex. Tests compare every position against it.
+func refSearchFile(filename, pattern string) ([]MatchPosition, error) {
+	file, err := os.Open(filename)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+
+	var re *regexp.Regexp
+	if pattern != "" {
+		re = regexp.MustCompile(`(?i)` + regexp.QuoteMeta(pattern))
+	}
+	reader := bufio.NewReaderSize(file, 256*1024)
+	lineNum := 0
+	matches := []MatchPosition{}
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil && err != io.EOF {
+			return nil, err
+		}
+		lineNum++
+		if pattern == "" {
+			matches = append(matches, MatchPosition{Line: lineNum, Col: 0})
+		} else {
+			for _, loc := range re.FindAllStringIndex(line, -1) {
+				matches = append(matches, MatchPosition{Line: lineNum, Col: loc[0]})
+			}
+		}
+		if err == io.EOF {
+			break
+		}
+	}
+	return matches, nil
+}
+
+func mustMatchRegexpOracle(t *testing.T, path, pattern string) {
+	t.Helper()
+	got, err := SearchFile(path, pattern)
+	if err != nil {
+		t.Fatalf("SearchFile(%q): %v", pattern, err)
+	}
+	want, err := refSearchFile(path, pattern)
+	if err != nil {
+		t.Fatalf("oracle(%q): %v", pattern, err)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("pattern %q: got %d matches %#v, want %d %#v", pattern, len(got), got, len(want), want)
+	}
+}
+
+func TestSearchFile_MatchesRegexpOracle(t *testing.T) {
+	var body bytes.Buffer
+	body.WriteString("alpha ERROR beta error\n")
+	body.WriteString("no hit here\n")
+	body.WriteString("ERROR at end\n")
+	body.WriteString("a.b and axb and a.b\n")
+	body.WriteString("aaaa\n")
+	body.WriteString("aaa\n")
+	body.WriteString("AbC\n")
+	body.WriteString("foo\r\nbar\r\n")
+	body.WriteString("end") // unterminated last line
+	path := writeTestFile(t, body.String())
+
+	patterns := []string{
+		"", "error", "ERROR", "a.b", "aa", "aaa", "abc", "end", "missing",
+		"\x00", "a", "foo", "bar", "\r", "\n", "[x]", "*", ".",
+	}
+	for _, pat := range patterns {
+		mustMatchRegexpOracle(t, path, pat)
+	}
+
+	got, err := SearchFile(path, "aa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// aaaa -> two non-overlapping matches; aaa -> one. Columns are bytes.
+	wantAA := []MatchPosition{{Line: 5, Col: 0}, {Line: 5, Col: 2}, {Line: 6, Col: 0}}
+	if !slices.Equal(got, wantAA) {
+		t.Fatalf("aa positions = %#v, want %#v", got, wantAA)
+	}
+
+	empty, err := SearchFile(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Seven lines, then foo\r\n and bar\r\n, then the unterminated tail.
+	// The file does not end in a newline, so there is no extra record.
+	if len(empty) != 10 {
+		t.Fatalf("empty pattern lines = %d, want 10", len(empty))
+	}
+}
+
+func TestSearchFile_EmptyPatternTrailingNewline(t *testing.T) {
+	path := writeTestFile(t, "a\nb\n")
+	got, err := SearchFile(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// ReadString yields a final empty record after the trailing newline.
+	want := []MatchPosition{{Line: 1, Col: 0}, {Line: 2, Col: 0}, {Line: 3, Col: 0}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("empty pattern = %#v, want %#v", got, want)
+	}
+	mustMatchRegexpOracle(t, path, "")
+	mustMatchRegexpOracle(t, path, "a")
+}
+
+func TestSearchFile_EmptyFile(t *testing.T) {
+	path := writeTestFile(t, "")
+	got, err := SearchFile(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, []MatchPosition{{Line: 1, Col: 0}}) {
+		t.Fatalf("empty file, empty pattern = %#v", got)
+	}
+	none, err := SearchFile(path, "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(none) != 0 {
+		t.Fatalf("empty file pattern = %#v, want none", none)
+	}
+	mustMatchRegexpOracle(t, path, "")
+	mustMatchRegexpOracle(t, path, "x")
+}
+
+func TestSearchFile_UnicodeCaseFold(t *testing.T) {
+	// U+0130 does not fold to ASCII i. U+017F folds to s, U+212A folds to k.
+	// A non-ASCII pattern stays on the regexp even when the line is ASCII.
+	line := "start \u0130 mid \u017F end \u212A tail i s k\nplain ASCII\nunterminated \u0130"
+	path := writeTestFile(t, line)
+	for _, pat := range []string{"i", "I", "\u0130", "s", "S", "\u017F", "k", "K", "\u212A", "plain", "tail", "missing"} {
+		mustMatchRegexpOracle(t, path, pat)
+	}
+
+	got, err := SearchFile(path, "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	longS := strings.Index(line, "\u017F")
+	foundLongS := false
+	for _, m := range got {
+		if m.Line == 1 && m.Col == longS {
+			foundLongS = true
+		}
+	}
+	if !foundLongS {
+		t.Fatalf("long-s fold positions = %#v, want a match at col %d", got, longS)
+	}
+}
+
+func TestSearchFile_LongLine(t *testing.T) {
+	const n = 300 * 1024
+	line := bytes.Repeat([]byte("x"), n)
+	copy(line[0:5], []byte("ERROR"))
+	copy(line[100000:100005], []byte("ERROR"))
+	copy(line[n-5:], []byte("ERROR"))
+	data := append(append([]byte{}, line...), '\n')
+	data = append(data, []byte("tail ERROR")...)
+	path := writeTestFile(t, string(data))
+
+	mustMatchRegexpOracle(t, path, "error")
+	mustMatchRegexpOracle(t, path, "")
+	got, err := SearchFile(path, "ERROR")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []MatchPosition{{Line: 1, Col: 0}, {Line: 1, Col: 100000}, {Line: 1, Col: n - 5}, {Line: 2, Col: 5}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("long-line positions = %#v, want %#v", got, want)
+	}
+}
+
+func TestSearchFile_MixedASCIILog(t *testing.T) {
+	path := writeTestFile(t, string(mixedSearchLog(2000)))
+	for _, pat := range []string{"", "error", "ERROR", "café", "s", "k", "\u017F", "pipeline", "missing"} {
+		mustMatchRegexpOracle(t, path, pat)
+	}
+}
 
 func TestSearchFile_LargeFile(t *testing.T) {
 	var sb strings.Builder

@@ -28,6 +28,7 @@ go run ./dev/perf capture error-dialog --page error        # HTML error dialog r
 go run ./dev/perf ab my-change --base HEAD --page folder   # folder listing scroll workload
 go run ./dev/perf ab my-change --base HEAD --page myruns   # My Runs listing scroll workload
 go run ./dev/perf ab my-change --base HEAD --page scriptview # Replay Script scroll workload
+go run ./dev/perf ab my-change --base HEAD --page logviewer # log viewer highlight drawing workload
 go run ./dev/perf ab my-change --base HEAD --page home     # Home page resize + theme-switch workload
 go run ./dev/perf ab my-change --base HEAD --page footer   # Footer chrome resize/theme/toast workload
 go run ./dev/perf capture my-change --page globalsearch    # Global Search / Favorites dialog scroll workload
@@ -125,6 +126,27 @@ ranges-separate), `bench_bytes_per_op` 1.43 MB → 747 KB (−47.9%,
 ranges-separate), `cpu_model_view_ms` 1020 → 820 ms (−19.6%, ranges-separate),
 `terminal_bytes_per_second` 10.3 KB → 13.0 KB (+26.9%, ranges-separate, live
 bottom-right scroll readout + side borders).
+
+`--page logviewer` measures `logviewer-highlight-v1`: a 160×50 log viewer with
+an active `error` search, appending one chunk (`PageSize`, 100 lines) of
+matching lines every 50 ms and drawing the frame. `AppendLines` highlights
+that fixed batch, then caps the in-memory window, so a step costs the same
+however long the run continues. `BenchmarkLogViewerHighlightFrame` measures
+one step's Update/View pair; `TestLogViewerHighlightProfile` uses the shared
+harness, and `TestLogViewerHighlightProfileChangesVisibleFrame` guards that
+each step changes the screen and that highlighted matches are drawn. The
+workload only uses Model methods that predate the highlight change, so the
+same `src/ui/components/logviewer/profile_test.go` also runs against log
+viewers that predate it via `git commit-tree` on top of the base ref. It
+measures drawing with highlights, not `SearchFile`.
+
+Reference (2026-12-29, compile-once highlight vs `4272e84` + workload, 5 rounds,
+`atm-122-logviewer`): `bench_ns_per_op` 4.66 ms → 4.65 ms (−0.3%, negligible),
+`bench_bytes_per_op` 1.08 MB → 943 KB (−12.7%, ranges-separate),
+`bench_allocs_per_op` 18704 → 17119 (−8.5%, ranges-separate),
+`cpu_model_view_ms` 1130 → 1080 (−4.4%, ranges-overlap). No measurable
+frame-time difference. Grapheme width and lipgloss border work limit the frame,
+not the highlight regexp.
 
 `--page home` measures `home-resize-theme-v1`: a Home page alternating between
 160×50 (`GitHub Dark`) and 120×36 (`Gruvbox`) every 50 ms.
