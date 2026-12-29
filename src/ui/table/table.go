@@ -28,6 +28,9 @@ const headerLines = 2
 // starts with. Column headers must be indented by it to line up.
 const PointerWidth = 2
 
+// rowCacheScreens bounds the row memo, in screenfuls of rows.
+const rowCacheScreens = 16
+
 // Spec describes the items a table shows. ID and Row are required.
 type Spec[T any] struct {
 	// ID identifies an item across SetItems calls so the selection follows
@@ -46,6 +49,13 @@ type Spec[T any] struct {
 	// RowSeparator draws a faint horizontal rule between consecutive visible
 	// rows.
 	RowSeparator bool
+	// Memoize keeps rendered rows until the items, filter, theme or width
+	// change. Row must then draw from nothing but its item, r, and whatever
+	// RowVariant reports.
+	Memoize bool
+	// RowVariant names what else currently changes a memoized item's row,
+	// such as a spinner frame. Nil means nothing does.
+	RowVariant func(T) string
 
 	EmptyText   string
 	NoMatchText string
@@ -133,6 +143,20 @@ type Model[T any] struct {
 
 	chrome    block.FrameChrome
 	chromeKey chromeKey
+
+	// rows memoizes rendered lines for rowsTheme and rowsWidth.
+	rows      map[rowKey]string
+	rowsTheme *styles.Theme
+	rowsWidth int
+}
+
+// rowKey is what tells two renderings of the same items apart, beyond the
+// theme and width the whole memo is drawn for.
+type rowKey struct {
+	id       string
+	selected bool
+	focused  bool
+	variant  string
 }
 
 // chromeKey is everything the frame's border chrome is drawn from. The theme
@@ -361,7 +385,10 @@ func (m *Model[T]) syncFilterInput(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
+// applyFilter runs on every change to the items or the query, so it also
+// drops the memoized rows.
 func (m *Model[T]) applyFilter(preserveID string) {
+	m.rows = nil
 	query := strings.ToLower(strings.TrimSpace(m.filterQuery))
 	if query == "" || m.spec.Match == nil {
 		m.filtered = m.items
@@ -527,7 +554,32 @@ func (m *Model[T]) renderHeader(iw int) string {
 	return subtle.Render(m.spec.Header(iw))
 }
 
+// renderRow returns row i, from the memo when the Spec allows it.
 func (m *Model[T]) renderRow(i, iw int) string {
+	if !m.spec.Memoize {
+		return m.drawRow(i, iw)
+	}
+	if theme := styles.GetTheme(); theme != m.rowsTheme || iw != m.rowsWidth {
+		m.rows, m.rowsTheme, m.rowsWidth = nil, theme, iw
+	}
+	key := rowKey{id: m.spec.ID(m.filtered[i]), selected: i == m.selectedIdx, focused: m.focused}
+	if m.spec.RowVariant != nil {
+		key.variant = m.spec.RowVariant(m.filtered[i])
+	}
+	if line, ok := m.rows[key]; ok {
+		return line
+	}
+	// Dropping everything when full is enough: the visible rows are back in
+	// the memo within one frame.
+	if m.rows == nil || len(m.rows) >= rowCacheScreens*m.visibleRows() {
+		m.rows = make(map[rowKey]string)
+	}
+	line := m.drawRow(i, iw)
+	m.rows[key] = line
+	return line
+}
+
+func (m *Model[T]) drawRow(i, iw int) string {
 	t := styles.GetTheme()
 	selected := i == m.selectedIdx
 	base := t.S().Base

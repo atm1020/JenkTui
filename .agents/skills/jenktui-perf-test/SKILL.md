@@ -95,6 +95,15 @@ Reference (2026-12-13, table redesign vs `16a1744` + workload, 5 rounds):
 `bench_allocs_per_op` 27551 → 7587, `terminal_bytes_per_second`
 33.5 KB → 17.9 KB.
 
+Reference (2026-12-29, memoized rows, allocation-free column layout and
+cached breakdown (ATM-123) vs `3c12124`, 5 rounds, `atm123-folder`):
+`bench_ns_per_op` 1.10 ms → 290 µs (−73.8%, ranges-separate),
+`bench_bytes_per_op` 157 KB → 88 KB (−43.8%, ranges-separate),
+`bench_allocs_per_op` 2502 → 593 (−76.3%, ranges-separate),
+`cpu_model_view_ms` 350 → 100 ms (ranges-separate), renderer CPU and terminal
+bytes/s unchanged; the renderer is now the limiter. The workload wraps over the
+same 200 rows, so most head frames hit the row memo.
+
 `--page myruns` measures `myruns-scroll-v1`: a 160×50 My Runs page listing
 200 runs (including live in-progress runs), the cursor stepping down one row
 every 50 ms and jumping back to the top after the last row.
@@ -110,6 +119,16 @@ Reference (2026-12-20, framed summary + table redesign vs `55527be` + workload,
 ranges-separate), `bench_allocs_per_op` 23409 → 3083 (−86.8%, ranges-separate),
 `cpu_model_view_ms` 1620 → 690 ms (−57.4%, ranges-separate),
 `terminal_bytes_per_second` 31.0 KB → 24.7 KB (−20.3%, ranges-separate).
+
+Reference (2026-12-29, memoized rows and allocation-free column layout
+(ATM-124) vs `b1e55d4`, 7 rounds, `atm124-myruns2`):
+`cpu_model_view_ms` 390 → 140 ms (−64.1%, ranges-separate),
+`bench_bytes_per_op` 135 KB → 82 KB (−38.8%, ranges-separate),
+`bench_allocs_per_op` 1858 → 495 (−73.4%, ranges-separate), renderer CPU and
+terminal bytes/s unchanged. `bench_ns_per_op` medians were 885 µs → 271 µs,
+but the harness verdict was ranges-overlap (load spikes on a shared host), so
+no replay-time claim is made. The workload wraps over the same 200 rows, so
+most head frames hit the row memo.
 
 `--page scriptview` measures `scriptview-scroll-v1`: a 160×50 Replay Script
 page displaying a 200-line Groovy pipeline script, scrolling down one line

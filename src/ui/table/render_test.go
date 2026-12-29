@@ -1,6 +1,7 @@
 package table
 
 import (
+	"fmt"
 	"image/color"
 	"strings"
 	"testing"
@@ -170,5 +171,86 @@ func TestCachedFrameChromeFollowsItsInputs(t *testing.T) {
 			t.Fatalf("%s: frame did not change", step.name)
 		}
 		before = got
+	}
+}
+
+func TestMemoizedRowsAreReusedBoundedAndDropped(t *testing.T) {
+	themeType := styles.GetCurrentThemeType()
+	t.Cleanup(func() { styles.SwitchTheme(themeType) })
+
+	draws := 0
+	m := New(Spec[item]{
+		ID:      func(i item) string { return i.id },
+		Row:     func(i item, r Row) string { draws++; return r.Pointer() + i.name },
+		Memoize: true,
+	}, newTable(0).keys)
+	m.SetSize(40, 10)
+	items := make([]item, 1000)
+	for i := range items {
+		items[i] = item{id: fmt.Sprint(i), name: fmt.Sprintf("job-%d", i)}
+	}
+	m.SetItems(items)
+	view := func() int {
+		draws = 0
+		m.View(block.FrameOpts{})
+		return draws
+	}
+
+	visible := view()
+	if got := view(); got != 0 {
+		t.Fatalf("unchanged view drew %d rows", got)
+	}
+	press(m, "j")
+	if got := view(); got != 2 {
+		t.Fatalf("cursor move drew %d rows, want the two that changed selection", got)
+	}
+	nextTheme := styles.Nord
+	if themeType == styles.Nord {
+		nextTheme = styles.Github
+	}
+	for _, step := range []struct {
+		name   string
+		change func()
+	}{
+		{"items", func() { m.SetItems(items) }},
+		{"width", func() { m.SetSize(30, 10) }},
+		{"theme", func() { styles.SwitchTheme(nextTheme) }},
+	} {
+		step.change()
+		if got := view(); got != visible {
+			t.Fatalf("%s: drew %d rows, want all %d", step.name, got, visible)
+		}
+	}
+	for range items {
+		press(m, "j")
+		view()
+		if limit := rowCacheScreens * m.visibleRows(); len(m.rows) > limit {
+			t.Fatalf("%d rows memoized, limit %d", len(m.rows), limit)
+		}
+	}
+}
+
+func TestMemoizedRowsFollowTheirVariant(t *testing.T) {
+	frame, draws := "a", 0
+	m := New(Spec[item]{
+		ID:      func(i item) string { return i.id },
+		Row:     func(i item, r Row) string { draws++; return r.Pointer() + i.name },
+		Memoize: true,
+		RowVariant: func(i item) string {
+			if i.id == "1" {
+				return frame
+			}
+			return ""
+		},
+	}, newTable(0).keys)
+	m.SetSize(40, 10)
+	m.SetItems([]item{{"0", "static"}, {"1", "live"}, {"2", "static"}})
+	for i, want := range []int{3, 1, 0} {
+		draws = 0
+		frame = []string{"a", "b", "a"}[i]
+		m.View(block.FrameOpts{})
+		if draws != want {
+			t.Fatalf("frame %q: drew %d rows, want %d", frame, draws, want)
+		}
 	}
 }
