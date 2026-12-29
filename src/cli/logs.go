@@ -8,7 +8,6 @@ import (
 	"io"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/atm1020/jenktui/src/core"
 )
@@ -110,7 +109,6 @@ func (r Runner) runLog(ctx context.Context, args []string, stdout, stderr io.Wri
 	var (
 		serverID    string
 		timeoutRaw  string
-		jsonFlag    bool
 		searchQuery string
 		useRegex    bool
 		ignoreCase  bool
@@ -122,7 +120,7 @@ func (r Runner) runLog(ctx context.Context, args []string, stdout, stderr io.Wri
 	)
 	fs.StringVar(&serverID, "server", "", "server ID from server.json")
 	fs.StringVar(&timeoutRaw, "timeout", "", "request timeout duration (e.g. 15s)")
-	fs.BoolVar(&jsonFlag, "json", true, "emit JSON output (always enabled)")
+	fs.Bool("json", true, "emit JSON output (always enabled)")
 	noDBOverride := noDBFlag(fs)
 	fs.StringVar(&searchQuery, "search", "", "search build console log for substring or regex")
 	fs.BoolVar(&useRegex, "regex", false, "interpret --search as a Go regular expression")
@@ -134,7 +132,6 @@ func (r Runner) runLog(ctx context.Context, args []string, stdout, stderr io.Wri
 	fs.BoolVar(&failedOnly, "failed-stage", false, "name the failed stage and return its log")
 	fs.StringVar(&stageSelect, "stage", "", "fetch log lines for a specific stage name or ID")
 	fs.BoolVar(&outsideOnly, "outside", false, "fetch log lines outside any pipeline stage")
-	_ = jsonFlag
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -187,28 +184,16 @@ func (r Runner) runLog(ctx context.Context, args []string, stdout, stderr io.Wri
 		}
 	}
 
-	var timeoutOverride time.Duration
-	if timeoutRaw != "" {
-		parsed, err := time.ParseDuration(timeoutRaw)
-		if err != nil || parsed <= 0 {
-			return writeUsageError(stdout, fmt.Sprintf("invalid --timeout %q (expected positive duration like 15s)", timeoutRaw))
-		}
-		timeoutOverride = parsed
+	timeoutOverride, err := parseTimeoutFlag(timeoutRaw)
+	if err != nil {
+		return writeUsageError(stdout, err.Error())
 	}
 
 	settings, err := r.LoadSettings(SettingsOptions{ServerID: serverID, NoDB: noDBOverride()})
 	if err != nil {
 		return writeGeneralError(stdout, "config_error", err.Error())
 	}
-	timeout := settings.RequestTimeout
-	if timeoutOverride > 0 {
-		timeout = timeoutOverride
-	}
-	if timeout <= 0 {
-		timeout = defaultRequestTimeout
-	}
-
-	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	reqCtx, cancel := context.WithTimeout(ctx, resolveRequestTimeout(settings.RequestTimeout, timeoutOverride))
 	defer cancel()
 
 	switch {
@@ -298,28 +283,26 @@ func writeStageLogOutput(stdout io.Writer, serverID, mode string, res core.Stage
 
 func writeLogError(stdout io.Writer, err error) int {
 	var stepErr *core.StepError
-	if errors.As(err, &stepErr) {
-		switch stepErr.Step {
-		case core.StepParseBuildID:
-			return writeUsageError(stdout, err.Error())
-		case core.StepGetJob:
-			return writeGeneralError(stdout, "job_lookup_failed", err.Error())
-		case core.StepGetBuild:
-			return writeGeneralError(stdout, "build_lookup_failed", err.Error())
-		case core.StepGetStages:
-			switch {
-			case errors.Is(err, core.ErrNoFailedStage):
-				return writeGeneralError(stdout, "no_failed_stage", err.Error())
-			case errors.Is(err, core.ErrStageNotFound):
-				return writeGeneralError(stdout, "stage_not_found", err.Error())
-			default:
-				return writeGeneralError(stdout, "stages_fetch_failed", err.Error())
-			}
-		case core.StepGetLog:
-			return writeGeneralError(stdout, "log_fetch_failed", err.Error())
-		case core.StepSearchLog:
-			return writeUsageError(stdout, err.Error())
-		}
+	if !errors.As(err, &stepErr) {
+		return writeGeneralError(stdout, "log_fetch_failed", err.Error())
 	}
-	return writeGeneralError(stdout, "log_fetch_failed", err.Error())
+	switch stepErr.Step {
+	case core.StepParseBuildID, core.StepSearchLog:
+		return writeUsageError(stdout, err.Error())
+	case core.StepGetJob:
+		return writeGeneralError(stdout, "job_lookup_failed", err.Error())
+	case core.StepGetBuild:
+		return writeGeneralError(stdout, "build_lookup_failed", err.Error())
+	case core.StepGetStages:
+		switch {
+		case errors.Is(err, core.ErrNoFailedStage):
+			return writeGeneralError(stdout, "no_failed_stage", err.Error())
+		case errors.Is(err, core.ErrStageNotFound):
+			return writeGeneralError(stdout, "stage_not_found", err.Error())
+		default:
+			return writeGeneralError(stdout, "stages_fetch_failed", err.Error())
+		}
+	default:
+		return writeGeneralError(stdout, "log_fetch_failed", err.Error())
+	}
 }

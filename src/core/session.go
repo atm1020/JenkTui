@@ -5,6 +5,7 @@ import (
 	"io"
 	stdlog "log"
 	"net/http"
+	"time"
 
 	"github.com/atm1020/jenktui/src/jenkinshttp"
 	"github.com/atm1020/jenktui/src/poll"
@@ -104,19 +105,6 @@ func (t storeTracker) Track(ctx context.Context, intent poll.TriggerIntent) erro
 	if intent.BuildNumber > 0 {
 		buildID = intent.BuildNumber.BuildID()
 	}
-	var createdAt, acceptedAt, expiresAt, resolvedAt int64
-	if !intent.CreatedAt.IsZero() {
-		createdAt = intent.CreatedAt.UnixMilli()
-	}
-	if !intent.AcceptedAt.IsZero() {
-		acceptedAt = intent.AcceptedAt.UnixMilli()
-	}
-	if !intent.ExpiresAt.IsZero() {
-		expiresAt = intent.ExpiresAt.UnixMilli()
-	}
-	if !intent.ResolvedAt.IsZero() {
-		resolvedAt = intent.ResolvedAt.UnixMilli()
-	}
 	return t.store.TrackTriggerIntent(ctx, store.TriggerIntentRecord{
 		IntentID:      intent.IntentID,
 		Actor:         intent.Actor,
@@ -125,9 +113,16 @@ func (t storeTracker) Track(ctx context.Context, intent poll.TriggerIntent) erro
 		QueueID:       intent.QueueID,
 		BuildID:       buildID,
 		State:         store.TriggerState(intent.State),
-		CreatedAt:     createdAt,
-		AcceptedAt:    acceptedAt,
-		ExpiresAt:     expiresAt,
-		ResolvedAt:    resolvedAt,
+		CreatedAt:     unixMillis(intent.CreatedAt),
+		AcceptedAt:    unixMillis(intent.AcceptedAt),
+		ExpiresAt:     unixMillis(intent.ExpiresAt),
+		ResolvedAt:    unixMillis(intent.ResolvedAt),
 	})
+}
+
+func unixMillis(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixMilli()
 }

@@ -14,28 +14,29 @@ import (
 	"github.com/atm1020/jenktui/src/serverconfig"
 )
 
+func testSettingsLoader(opts SettingsOptions) (Settings, error) {
+	id := opts.ServerID
+	if id == "" {
+		id = "local"
+	}
+	return Settings{
+		Server: serverconfig.ServerConfig{
+			ID:         id,
+			Name:       "Local",
+			JenkinsURL: "http://127.0.0.1:8080",
+			Username:   "testuser",
+			APIToken:   "test-token",
+		},
+		DataDir:        "/tmp/unused",
+		RequestTimeout: 5 * time.Second,
+		NoDB:           opts.NoDB != nil && *opts.NoDB,
+	}, nil
+}
+
 func testRunner(triggerFn func(ctx context.Context, settings Settings, job string, params map[string]string) (core.TriggerOutcome, error)) Runner {
 	return Runner{
-		LoadSettings: func(opts SettingsOptions) (Settings, error) {
-			id := opts.ServerID
-			if id == "" {
-				id = "local"
-			}
-			noDB := opts.NoDB != nil && *opts.NoDB
-			return Settings{
-				Server: serverconfig.ServerConfig{
-					ID:         id,
-					Name:       "Local",
-					JenkinsURL: "http://127.0.0.1:8080",
-					Username:   "testuser",
-					APIToken:   "test-token",
-				},
-				DataDir:        "/tmp/unused",
-				RequestTimeout: 5 * time.Second,
-				NoDB:           noDB,
-			}, nil
-		},
-		TriggerJob: triggerFn,
+		LoadSettings: testSettingsLoader,
+		TriggerJob:   triggerFn,
 	}
 }
 

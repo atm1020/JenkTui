@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -8,7 +9,6 @@ import (
 	"io"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/atm1020/jenktui/src/core"
 )
@@ -56,13 +56,11 @@ func (r Runner) runAbort(ctx context.Context, args []string, stdout, stderr io.W
 	var (
 		serverID   string
 		timeoutRaw string
-		jsonFlag   bool
 	)
 	fs.StringVar(&serverID, "server", "", "server ID from server.json")
 	fs.StringVar(&timeoutRaw, "timeout", "", "request timeout duration (e.g. 15s)")
-	fs.BoolVar(&jsonFlag, "json", true, "emit JSON output (always enabled)")
+	fs.Bool("json", true, "emit JSON output (always enabled)")
 	noDBOverride := noDBFlag(fs)
-	_ = jsonFlag
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -87,28 +85,16 @@ func (r Runner) runAbort(ctx context.Context, args []string, stdout, stderr io.W
 	}
 	buildID := strconv.FormatInt(buildNum, 10)
 
-	var timeoutOverride time.Duration
-	if timeoutRaw != "" {
-		parsed, err := time.ParseDuration(timeoutRaw)
-		if err != nil || parsed <= 0 {
-			return writeUsageError(stdout, fmt.Sprintf("invalid --timeout %q (expected positive duration like 15s)", timeoutRaw))
-		}
-		timeoutOverride = parsed
+	timeoutOverride, err := parseTimeoutFlag(timeoutRaw)
+	if err != nil {
+		return writeUsageError(stdout, err.Error())
 	}
 
 	settings, err := r.LoadSettings(SettingsOptions{ServerID: serverID, NoDB: noDBOverride()})
 	if err != nil {
 		return writeGeneralError(stdout, "config_error", err.Error())
 	}
-	timeout := settings.RequestTimeout
-	if timeoutOverride > 0 {
-		timeout = timeoutOverride
-	}
-	if timeout <= 0 {
-		timeout = defaultRequestTimeout
-	}
-
-	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	reqCtx, cancel := context.WithTimeout(ctx, resolveRequestTimeout(settings.RequestTimeout, timeoutOverride))
 	defer cancel()
 
 	outcome, err := r.AbortBuild(reqCtx, settings, job, buildID)
@@ -118,12 +104,9 @@ func (r Runner) runAbort(ctx context.Context, args []string, stdout, stderr io.W
 func writeAbortResult(stdout io.Writer, serverID, jobArg, buildID string, outcome AbortOutcome, err error) int {
 	out := AbortOutput{
 		ServerID: serverID,
-		Job:      outcome.JobName,
+		Job:      cmp.Or(outcome.JobName, jobArg),
 		JobURL:   outcome.JobURL,
 		Build:    buildID,
-	}
-	if out.Job == "" {
-		out.Job = jobArg
 	}
 
 	if err == nil {
@@ -137,99 +120,49 @@ func writeAbortResult(stdout io.Writer, serverID, jobArg, buildID string, outcom
 
 	switch {
 	case errors.Is(err, core.ErrBuildFinished):
-		out.OK = false
 		out.Status = "finished"
-		out.Error = &ErrorDetail{
-			Code:    "build_finished",
-			Message: err.Error(),
-		}
-		if writeJSON(stdout, out) != ExitOK {
-			return ExitError
-		}
-		return ExitBuildFinished
+		out.Error = &ErrorDetail{Code: "build_finished", Message: err.Error()}
+		return writeJSONWithCode(stdout, ExitBuildFinished, out)
 
 	case errors.Is(err, core.ErrStopRefused):
-		out.OK = false
 		out.Status = "refused"
-		out.Error = &ErrorDetail{
-			Code:    "abort_refused",
-			Message: err.Error(),
-		}
-		if writeJSON(stdout, out) != ExitOK {
-			return ExitError
-		}
-		return ExitRefused
+		out.Error = &ErrorDetail{Code: "abort_refused", Message: err.Error()}
+		return writeJSONWithCode(stdout, ExitRefused, out)
 
 	case errors.Is(err, core.ErrNoJob), hasStep && stepErr.Step == core.StepGetJob:
-		out.OK = false
 		out.Status = "error"
-		out.Error = &ErrorDetail{
-			Code:    "job_lookup_failed",
-			Message: err.Error(),
-		}
-		if writeJSON(stdout, out) != ExitOK {
-			return ExitError
-		}
-		return ExitError
+		out.Error = &ErrorDetail{Code: "job_lookup_failed", Message: err.Error()}
+		return writeJSONWithCode(stdout, ExitError, out)
 
 	case hasStep && stepErr.Step == core.StepParseBuildID:
-		out.OK = false
 		out.Status = "usage_error"
-		out.Error = &ErrorDetail{
-			Code:    "usage_error",
-			Message: err.Error(),
-		}
-		if writeJSON(stdout, out) != ExitOK {
-			return ExitError
-		}
-		return ExitUsage
+		out.Error = &ErrorDetail{Code: "usage_error", Message: err.Error()}
+		return writeJSONWithCode(stdout, ExitUsage, out)
 
 	case errors.Is(err, core.ErrBuildNotFound):
-		out.OK = false
 		out.Status = "not_found"
 		out.Error = &ErrorDetail{
 			Code:    "build_not_found",
 			Message: fmt.Sprintf("build %s not found for job %s: %s", buildID, out.Job, err.Error()),
 		}
-		if writeJSON(stdout, out) != ExitOK {
-			return ExitError
-		}
-		return ExitBuildNotFound
+		return writeJSONWithCode(stdout, ExitBuildNotFound, out)
 
 	case hasStep && stepErr.Step == core.StepGetBuild:
-		out.OK = false
 		out.Status = "error"
-		out.Error = &ErrorDetail{
-			Code:    "build_lookup_failed",
-			Message: err.Error(),
-		}
-		if writeJSON(stdout, out) != ExitOK {
-			return ExitError
-		}
-		return ExitError
+		out.Error = &ErrorDetail{Code: "build_lookup_failed", Message: err.Error()}
+		return writeJSONWithCode(stdout, ExitError, out)
 
 	case hasStep && stepErr.Step == core.StepStopBuild && errors.Is(err, context.DeadlineExceeded):
-		out.OK = false
 		out.Status = "unknown"
 		out.Error = &ErrorDetail{
 			Code:    "abort_timeout_unknown",
 			Message: fmt.Sprintf("abort timed out with an unknown outcome; the build may still be running or stopping on Jenkins: %s", err.Error()),
 		}
-		if writeJSON(stdout, out) != ExitOK {
-			return ExitError
-		}
-		return ExitUnknown
+		return writeJSONWithCode(stdout, ExitUnknown, out)
 
 	default:
-		out.OK = false
 		out.Status = "error"
-		out.Error = &ErrorDetail{
-			Code:    "abort_failed",
-			Message: err.Error(),
-		}
-		if writeJSON(stdout, out) != ExitOK {
-			return ExitError
-		}
-		return ExitError
+		out.Error = &ErrorDetail{Code: "abort_failed", Message: err.Error()}
+		return writeJSONWithCode(stdout, ExitError, out)
 	}
 }

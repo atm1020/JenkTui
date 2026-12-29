@@ -144,6 +144,26 @@ go run ./dev/seed -url "$JENKINS_URL" -user "$JENKINS_USER" -pass "$JENKINS_TOKE
 go run ./dev/seed -url "$JENKINS_URL" -user "$JENKINS_USER" -pass "$JENKINS_TOKEN" -only flaky-tests jobs \
   >>"${EVID_DIR}/seed.log" 2>&1
 
+create_qa_job() {
+  local name="$1"
+  local xml="$2"
+  local crumb_jar="${STATE_DIR}/jenkins-cookies.txt"
+  local crumb_json crumb_field crumb_value
+  local crumb_args=()
+  crumb_json="$(curl -fsS -c "$crumb_jar" -u "${JENKINS_USER}:${JENKINS_TOKEN}" "${JENKINS_URL}/crumbIssuer/api/json" || true)"
+  crumb_field="$(printf '%s' "$crumb_json" | jq -r '.crumbRequestField // empty')"
+  crumb_value="$(printf '%s' "$crumb_json" | jq -r '.crumb // empty')"
+  if [ -n "$crumb_field" ] && [ -n "$crumb_value" ]; then
+    crumb_args=(-b "$crumb_jar" -H "${crumb_field}: ${crumb_value}")
+  fi
+  curl -fsS -u "${JENKINS_USER}:${JENKINS_TOKEN}" \
+    "${crumb_args[@]}" \
+    -H "Content-Type: application/xml" \
+    --data-binary "$xml" \
+    "${JENKINS_URL}/job/QA/createItem?name=${name}" >/dev/null
+  rm -f "$crumb_jar"
+}
+
 echo "verify-cli: creating disposable QA/abort-sleep freestyle job"
 abort_job_xml='<?xml version="1.1" encoding="UTF-8"?>
 <project>
@@ -167,14 +187,7 @@ sleep 300</command>
   <publishers/>
   <buildWrappers/>
 </project>'
-abort_crumb="$(curl -fsS -c "${STATE_DIR}/cookies.txt" -u "${JENKINS_USER}:${JENKINS_TOKEN}" \
-  "${JENKINS_URL}/crumbIssuer/api/json" | jq -r '.crumbRequestField + ":" + .crumb')"
-curl -fsS -b "${STATE_DIR}/cookies.txt" -u "${JENKINS_USER}:${JENKINS_TOKEN}" \
-  -H "$abort_crumb" \
-  -H "Content-Type: application/xml" \
-  --data-binary "$abort_job_xml" \
-  "${JENKINS_URL}/job/QA/createItem?name=abort-sleep" >/dev/null
-rm -f "${STATE_DIR}/cookies.txt"
+create_qa_job "abort-sleep" "$abort_job_xml"
 
 echo "verify-cli: creating private failing pipeline job QA/cli-failing-build"
 fail_job_xml="$(cat <<'XML'
@@ -214,20 +227,7 @@ fail_job_xml="$(cat <<'XML'
 </flow-definition>
 XML
 )"
-crumb_jar="${STATE_DIR}/jenkins-cookies.txt"
-crumb_json="$(curl -fsS -c "$crumb_jar" -u "${JENKINS_USER}:${JENKINS_TOKEN}" "${JENKINS_URL}/crumbIssuer/api/json" || true)"
-crumb_field="$(printf '%s' "$crumb_json" | jq -r '.crumbRequestField // empty')"
-crumb_value="$(printf '%s' "$crumb_json" | jq -r '.crumb // empty')"
-crumb_args=()
-if [ -n "$crumb_field" ] && [ -n "$crumb_value" ]; then
-  crumb_args=(-b "$crumb_jar" -H "${crumb_field}: ${crumb_value}")
-fi
-curl -fsS -u "${JENKINS_USER}:${JENKINS_TOKEN}" \
-  "${crumb_args[@]}" \
-  -H "Content-Type: application/xml" \
-  --data-binary "$fail_job_xml" \
-  "${JENKINS_URL}/job/QA/createItem?name=cli-failing-build" >/dev/null
-rm -f "$crumb_jar"
+create_qa_job "cli-failing-build" "$fail_job_xml"
 
 run_cli_capture() {
   local label="$1"
@@ -513,32 +513,43 @@ assert_no_db() {
   fi
 }
 
-run_nodb_capture() {
+run_nodb_any() {
   local label="$1"
   local env_val="$2"
-  shift 2
+  local expected_exit="$3"
+  shift 3
   local stdout_file="${EVID_DIR}/${label}.json"
   local stderr_file="${EVID_DIR}/${label}.stderr"
   local exit_file="${EVID_DIR}/${label}.exit"
   local actual_exit=0
+  local env_args=(HOME="$NODB_HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}")
   if [ -n "$env_val" ]; then
-    env -i HOME="$NODB_HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" JENKTUI_NO_DB="$env_val" \
-      "$CLI_BIN" "$@" >"$stdout_file" 2>"$stderr_file" || actual_exit=$?
-  else
-    env -i HOME="$NODB_HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" \
-      "$CLI_BIN" "$@" >"$stdout_file" 2>"$stderr_file" || actual_exit=$?
+    env_args+=(JENKTUI_NO_DB="$env_val")
   fi
+  env -i "${env_args[@]}" "$CLI_BIN" "$@" >"$stdout_file" 2>"$stderr_file" || actual_exit=$?
   echo "$actual_exit" >"$exit_file"
-  if [ "$actual_exit" -ne 0 ]; then
-    echo "verify-cli: FAIL [$label] expected exit 0, got $actual_exit" >&2
+  if [ "$actual_exit" -ne "$expected_exit" ]; then
+    echo "verify-cli: FAIL [$label] expected exit $expected_exit, got $actual_exit" >&2
     cat "$stdout_file" >&2
     cat "$stderr_file" >&2
     exit 1
   fi
-  assert_jq "$label" "$stdout_file" \
-    '.ok == true and .status == "triggered" and .server_id == "local" and .actor == "agent" and (.queue_id > 0) and (has("intent_id") | not)'
+  if ! jq -e '.' "$stdout_file" >/dev/null 2>&1; then
+    echo "verify-cli: FAIL [$label] stdout is not valid JSON" >&2
+    cat "$stdout_file" >&2
+    exit 1
+  fi
   assert_no_db "$label"
-  echo "verify-cli: ok   [$label] exit=0 no intent_id no runs.db"
+  echo "verify-cli: ok   [$label] exit=$actual_exit no runs.db"
+}
+
+run_nodb_capture() {
+  local label="$1"
+  local env_val="$2"
+  shift 2
+  run_nodb_any "$label" "$env_val" 0 "$@"
+  assert_jq "$label" "${EVID_DIR}/${label}.json" \
+    '.ok == true and .status == "triggered" and .server_id == "local" and .actor == "agent" and (.queue_id > 0) and (has("intent_id") | not)'
 }
 
 nodb_baseline="$("$JT_BIN" jenkins "$RUN_ID" '/job/QA/job/smoke-tests/api/json?tree=nextBuildNumber' | jq -r '.nextBuildNumber')"
@@ -632,33 +643,6 @@ assert_jq "log-no-failed-stage" "${EVID_DIR}/log-no-failed-stage.json" \
 # Reuses NODB_HOME, whose config.json currently sets no_db=true; each check also
 # proves no runs.db or data directory appeared.
 echo "verify-cli: verifying no-database mode for trigger --wait, abort, and log"
-
-run_nodb_any() {
-  local label="$1"
-  local env_val="$2"
-  local expected_exit="$3"
-  shift 3
-  local stdout_file="${EVID_DIR}/${label}.json"
-  local stderr_file="${EVID_DIR}/${label}.stderr"
-  local exit_file="${EVID_DIR}/${label}.exit"
-  local actual_exit=0
-  env -i HOME="$NODB_HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" JENKTUI_NO_DB="$env_val" \
-    "$CLI_BIN" "$@" >"$stdout_file" 2>"$stderr_file" || actual_exit=$?
-  echo "$actual_exit" >"$exit_file"
-  if [ "$actual_exit" -ne "$expected_exit" ]; then
-    echo "verify-cli: FAIL [$label] expected exit $expected_exit, got $actual_exit" >&2
-    cat "$stdout_file" >&2
-    cat "$stderr_file" >&2
-    exit 1
-  fi
-  if ! jq -e '.' "$stdout_file" >/dev/null 2>&1; then
-    echo "verify-cli: FAIL [$label] stdout is not valid JSON" >&2
-    cat "$stdout_file" >&2
-    exit 1
-  fi
-  assert_no_db "$label"
-  echo "verify-cli: ok   [$label] exit=$actual_exit no runs.db"
-}
 
 # trigger --wait, no-db activated by config.json only.
 run_nodb_any "nodb-wait" "" 0 trigger --wait --timeout "${BUILD_TIMEOUT}s" QA/smoke-tests

@@ -228,7 +228,7 @@ func (s *Service) SearchBuildLog(ctx context.Context, jobURL, buildID string, op
 			Line: i + 1,
 			Text: lineText,
 		}
-		if i < len(logData.LineStages) && len(logData.LineStages[i]) > 0 {
+		if len(logData.LineStages[i]) > 0 {
 			stageID := logData.LineStages[i][0]
 			match.StageID = stageID
 			match.StageName = stageNames[stageID]
@@ -497,7 +497,7 @@ func findStage(stages []StageSummary, selector string) (StageSummary, bool) {
 func extractStageLines(logData indexedBuildLog, stageID string) []LogLine {
 	lines := make([]LogLine, 0)
 	for i, text := range logData.Lines {
-		if i < len(logData.LineStages) && slices.Contains(logData.LineStages[i], stageID) {
+		if slices.Contains(logData.LineStages[i], stageID) {
 			lines = append(lines, LogLine{Line: i + 1, Text: text})
 		}
 	}
@@ -518,7 +518,7 @@ func extractOutsideRegions(logData indexedBuildLog) ([]OutsideLogRegion, int) {
 
 	var pre, mid, post []LogLine
 	for i, text := range logData.Lines {
-		if i < len(logData.LineStages) && len(logData.LineStages[i]) > 0 {
+		if len(logData.LineStages[i]) > 0 {
 			continue
 		}
 		entry := LogLine{Line: i + 1, Text: text}
@@ -557,9 +557,8 @@ type htmlNodeMeta struct {
 }
 
 type htmlSpanFrame struct {
-	nodeID   string
-	isOutput bool
-	hidden   bool
+	nodeID string
+	hidden bool
 }
 
 type parsedHTMLLog struct {
@@ -613,9 +612,6 @@ func parseProgressiveHTML(body []byte, stageIDs map[string]struct{}) parsedHTMLL
 		switch {
 		case strings.HasPrefix(lower, "<span"):
 			frame := parseSpanTag(trimmed, nodes)
-			if frame.nodeID != "" {
-				hasNodeTags = true
-			}
 			if !strings.HasSuffix(trimmed, "/>") {
 				stack = append(stack, frame)
 				if frame.hidden {
@@ -623,6 +619,7 @@ func parseProgressiveHTML(body []byte, stageIDs map[string]struct{}) parsedHTMLL
 				}
 			}
 			if frame.nodeID != "" {
+				hasNodeTags = true
 				lineNodeID = frame.nodeID
 				lineHasOwner = true
 			}
@@ -745,11 +742,11 @@ func parseSpanTag(tag string, nodes map[string]htmlNodeMeta) htmlSpanFrame {
 				label:       extractHTMLAttr(tag, "label"),
 			}
 		}
-		return htmlSpanFrame{nodeID: nodeID, isOutput: false, hidden: hidden}
+		return htmlSpanFrame{nodeID: nodeID, hidden: hidden}
 	}
 	for cls := range strings.FieldsSeq(classVal) {
 		if nodeID, ok := strings.CutPrefix(cls, "pipeline-node-"); ok && nodeID != "" {
-			return htmlSpanFrame{nodeID: nodeID, isOutput: true, hidden: hidden}
+			return htmlSpanFrame{nodeID: nodeID, hidden: hidden}
 		}
 	}
 	return htmlSpanFrame{hidden: hidden}
@@ -828,35 +825,18 @@ func parsePlainConsoleLog(body []byte, stages []StageSummary) ([]string, [][]str
 		line := strings.TrimSuffix(scanner.Text(), "\r")
 		trimmed := strings.TrimSpace(line)
 
+		popAfter := false
 		if rest, ok := strings.CutPrefix(trimmed, "[Pipeline] { ("); ok && strings.HasSuffix(rest, ")") {
 			name := strings.TrimSuffix(rest, ")")
 			if ids := nameToIDs[name]; len(ids) > 0 {
-				idx := nameCursor[name]
-				if idx < len(ids) {
-					nameCursor[name] = idx + 1
-					stageStack = append(stageStack, ids[idx])
-				} else {
-					stageStack = append(stageStack, ids[len(ids)-1])
+				idx := min(nameCursor[name], len(ids)-1)
+				if nameCursor[name] < len(ids) {
+					nameCursor[name]++
 				}
+				stageStack = append(stageStack, ids[idx])
 			}
-			lines = append(lines, line)
-			if len(stageStack) > 0 {
-				lineStages = append(lineStages, slices.Clone(stageStack))
-			} else {
-				lineStages = append(lineStages, nil)
-			}
-			continue
-		}
-
-		if strings.HasPrefix(trimmed, "[Pipeline] // stage") {
-			lines = append(lines, line)
-			if len(stageStack) > 0 {
-				lineStages = append(lineStages, slices.Clone(stageStack))
-				stageStack = stageStack[:len(stageStack)-1]
-			} else {
-				lineStages = append(lineStages, nil)
-			}
-			continue
+		} else if strings.HasPrefix(trimmed, "[Pipeline] // stage") {
+			popAfter = true
 		}
 
 		lines = append(lines, line)
@@ -864,6 +844,9 @@ func parsePlainConsoleLog(body []byte, stages []StageSummary) ([]string, [][]str
 			lineStages = append(lineStages, slices.Clone(stageStack))
 		} else {
 			lineStages = append(lineStages, nil)
+		}
+		if popAfter && len(stageStack) > 0 {
+			stageStack = stageStack[:len(stageStack)-1]
 		}
 	}
 	return lines, lineStages

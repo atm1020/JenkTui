@@ -18,12 +18,6 @@ import (
 	"github.com/atm1020/jenktui/src/serverconfig"
 )
 
-// These tests cover how trigger --wait (ATM-14), abort (ATM-13), and the log
-// commands (ATM-16) behave in no-database mode (ATM-15). Each feature was first
-// built and tested separately, so they drive the real default runner (real
-// settings resolution, real session opening) against one fake Jenkins and then
-// inspect the filesystem.
-
 const integrationPlainConsole = `Started by user admin
 [Pipeline] { (Build)
 Building project...

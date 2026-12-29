@@ -70,8 +70,8 @@ func ResolveNoDB(cfgValue bool, envValue string, flagValue *bool) (bool, error) 
 	if flagValue != nil {
 		return *flagValue, nil
 	}
-	if strings.TrimSpace(envValue) != "" {
-		parsed, err := strconv.ParseBool(strings.TrimSpace(envValue))
+	if trimmed := strings.TrimSpace(envValue); trimmed != "" {
+		parsed, err := strconv.ParseBool(trimmed)
 		if err != nil {
 			return false, fmt.Errorf("invalid %s=%q (expected boolean such as true/false or 1/0)", EnvNoDB, envValue)
 		}
@@ -184,6 +184,27 @@ func noDBFlag(fs *flag.FlagSet) func() *bool {
 		})
 		return override
 	}
+}
+
+func parseTimeoutFlag(raw string) (time.Duration, error) {
+	if raw == "" {
+		return 0, nil
+	}
+	parsed, err := time.ParseDuration(raw)
+	if err != nil || parsed <= 0 {
+		return 0, fmt.Errorf("invalid --timeout %q (expected positive duration like 15s)", raw)
+	}
+	return parsed, nil
+}
+
+func resolveRequestTimeout(configured, override time.Duration) time.Duration {
+	if override > 0 {
+		return override
+	}
+	if configured > 0 {
+		return configured
+	}
+	return defaultRequestTimeout
 }
 
 // openSession opens a core session that honors settings.NoDB. In no-database

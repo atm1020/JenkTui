@@ -28,30 +28,28 @@ type ErrorOutput struct {
 	Error  ErrorDetail `json:"error"`
 }
 
-func writeJSON(w io.Writer, v any) int {
+func writeJSONWithCode(w io.Writer, exitCode int, v any) int {
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(v); err != nil {
 		return ExitError
 	}
-	return ExitOK
+	return exitCode
+}
+
+func writeJSON(w io.Writer, v any) int {
+	return writeJSONWithCode(w, ExitOK, v)
 }
 
 func writeError(stdout io.Writer, exitCode int, status, code, message string) int {
-	out := ErrorOutput{
+	return writeJSONWithCode(stdout, exitCode, ErrorOutput{
 		OK:     false,
 		Status: status,
 		Error: ErrorDetail{
 			Code:    code,
 			Message: message,
 		},
-	}
-	enc := json.NewEncoder(stdout)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(out); err != nil {
-		return ExitError
-	}
-	return exitCode
+	})
 }
 
 func writeUsageError(stdout io.Writer, msg string) int {

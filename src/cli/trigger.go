@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -80,18 +81,16 @@ func (r Runner) runTrigger(ctx context.Context, args []string, stdout, stderr io
 	var (
 		serverID   string
 		timeoutRaw string
-		jsonFlag   bool
 		waitFlag   bool
 		params     paramFlag
 	)
 	fs.StringVar(&serverID, "server", "", "server ID from server.json")
 	fs.StringVar(&timeoutRaw, "timeout", "", "request timeout duration, or wait timeout when --wait is set (e.g. 15s)")
-	fs.BoolVar(&jsonFlag, "json", true, "emit JSON output (always enabled)")
+	fs.Bool("json", true, "emit JSON output (always enabled)")
 	fs.BoolVar(&waitFlag, "wait", false, "wait for the triggered build to finish without aborting it on timeout/interrupt")
 	noDBOverride := noDBFlag(fs)
 	fs.Var(&params, "param", "build parameter in KEY=VALUE form (repeatable)")
 	fs.Var(&params, "p", "shorthand for --param")
-	_ = jsonFlag
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -110,30 +109,19 @@ func (r Runner) runTrigger(ctx context.Context, args []string, stdout, stderr io
 		return writeUsageError(stdout, "job argument cannot be empty")
 	}
 
-	var timeoutOverride time.Duration
-	if timeoutRaw != "" {
-		parsed, err := time.ParseDuration(timeoutRaw)
-		if err != nil || parsed <= 0 {
-			return writeUsageError(stdout, fmt.Sprintf("invalid --timeout %q (expected positive duration like 15s)", timeoutRaw))
-		}
-		timeoutOverride = parsed
+	timeoutOverride, err := parseTimeoutFlag(timeoutRaw)
+	if err != nil {
+		return writeUsageError(stdout, err.Error())
 	}
 
 	settings, err := r.LoadSettings(SettingsOptions{ServerID: serverID, NoDB: noDBOverride()})
 	if err != nil {
 		return writeGeneralError(stdout, "config_error", err.Error())
 	}
-	triggerTimeout := settings.RequestTimeout
-	if triggerTimeout <= 0 {
-		triggerTimeout = defaultRequestTimeout
-	}
+	triggerTimeout := resolveRequestTimeout(settings.RequestTimeout, 0)
 
 	if !waitFlag {
-		timeout := triggerTimeout
-		if timeoutOverride > 0 {
-			timeout = timeoutOverride
-		}
-		reqCtx, cancel := context.WithTimeout(ctx, timeout)
+		reqCtx, cancel := context.WithTimeout(ctx, resolveRequestTimeout(triggerTimeout, timeoutOverride))
 		defer cancel()
 
 		outcome, err := r.TriggerJob(reqCtx, settings, job, map[string]string(params))
@@ -161,63 +149,33 @@ func writeWaitResult(stdout io.Writer, serverID, jobArg string, outcome core.Tri
 
 	out := TriggerOutput{
 		ServerID:    serverID,
-		Job:         wait.JobName,
-		JobURL:      wait.JobURL,
-		IntentID:    wait.IntentID,
-		QueueID:     wait.QueueID,
+		Job:         cmp.Or(wait.JobName, outcome.JobName, jobArg),
+		JobURL:      cmp.Or(wait.JobURL, outcome.JobURL),
+		IntentID:    cmp.Or(wait.IntentID, outcome.IntentID),
+		QueueID:     cmp.Or(wait.QueueID, outcome.QueueID),
 		BuildNumber: wait.BuildNumber,
 		BuildURL:    wait.BuildURL,
 		Actor:       string(core.ActorAgent),
 	}
-	if out.Job == "" {
-		out.Job = outcome.JobName
-	}
-	if out.Job == "" {
-		out.Job = jobArg
-	}
-	if out.JobURL == "" {
-		out.JobURL = outcome.JobURL
-	}
-	if out.IntentID == "" {
-		out.IntentID = outcome.IntentID
-	}
-	if out.QueueID == 0 {
-		out.QueueID = outcome.QueueID
-	}
 
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-			status := "timeout"
-			code := "wait_timeout"
-			verb := "timed out"
+			status, code, verb := "timeout", "wait_timeout", "timed out"
 			if errors.Is(err, context.Canceled) {
-				status = "interrupted"
-				code = "wait_interrupted"
-				verb = "was interrupted"
+				status, code, verb = "interrupted", "wait_interrupted", "was interrupted"
 			}
 			msg := fmt.Sprintf("wait %s while queue item %d was still queued on Jenkins; build was not aborted", verb, out.QueueID)
 			if out.BuildNumber > 0 {
 				msg = fmt.Sprintf("wait %s while build #%d was still running on Jenkins; build was not aborted", verb, out.BuildNumber)
 			}
-			out.OK = false
 			out.Status = status
 			out.Error = &ErrorDetail{Code: code, Message: msg}
-			if writeJSON(stdout, out) != ExitOK {
-				return ExitError
-			}
-			return ExitWaitTimeout
+			return writeJSONWithCode(stdout, ExitWaitTimeout, out)
 		}
 
-		out.OK = false
 		out.Status = "error"
-		out.Error = &ErrorDetail{
-			Code:    "wait_failed",
-			Message: err.Error(),
-		}
-		if writeJSON(stdout, out) != ExitOK {
-			return ExitError
-		}
-		return ExitError
+		out.Error = &ErrorDetail{Code: "wait_failed", Message: err.Error()}
+		return writeJSONWithCode(stdout, ExitError, out)
 	}
 
 	out.Result = wait.Result
@@ -228,43 +186,32 @@ func writeWaitResult(stdout io.Writer, serverID, jobArg string, outcome core.Tri
 		return writeJSON(stdout, out)
 
 	case buildstatus.OutcomeAborted:
-		out.OK = false
 		out.Status = "aborted"
 		msg := fmt.Sprintf("queue item %d was canceled before starting", out.QueueID)
 		if out.BuildNumber > 0 {
 			msg = fmt.Sprintf("build #%d finished with result %s", out.BuildNumber, wait.Result)
 		}
 		out.Error = &ErrorDetail{Code: "build_aborted", Message: msg}
-		if writeJSON(stdout, out) != ExitOK {
-			return ExitError
-		}
-		return ExitBuildAborted
+		return writeJSONWithCode(stdout, ExitBuildAborted, out)
 
 	default:
-		out.OK = false
 		out.Status = "failed"
 		out.Error = &ErrorDetail{
 			Code:    "build_failed",
 			Message: fmt.Sprintf("build #%d finished with result %s", out.BuildNumber, wait.Result),
 		}
-		if writeJSON(stdout, out) != ExitOK {
-			return ExitError
-		}
-		return ExitBuildFailed
+		return writeJSONWithCode(stdout, ExitBuildFailed, out)
 	}
 }
 
 func writeTriggerResult(stdout io.Writer, serverID, jobArg string, outcome core.TriggerOutcome, err error) int {
 	out := TriggerOutput{
 		ServerID: serverID,
-		Job:      outcome.JobName,
+		Job:      cmp.Or(outcome.JobName, jobArg),
 		JobURL:   outcome.JobURL,
 		IntentID: outcome.IntentID,
 		QueueID:  outcome.QueueID,
 		Actor:    string(core.ActorAgent),
-	}
-	if out.Job == "" {
-		out.Job = jobArg
 	}
 
 	if err == nil {
@@ -278,63 +225,34 @@ func writeTriggerResult(stdout io.Writer, serverID, jobArg string, outcome core.
 
 	switch {
 	case outcome.QueueID > 0:
-		out.OK = false
 		out.Status = "queued_save_failed"
 		out.Error = &ErrorDetail{
 			Code:    "queued_save_failed",
 			Message: fmt.Sprintf("Jenkins queued the build (queue_id=%d), but saving the receipt failed; do not trigger a second build: %s", outcome.QueueID, err.Error()),
 		}
-		if writeJSON(stdout, out) != ExitOK {
-			return ExitError
-		}
-		return ExitQueuedSaveFailed
+		return writeJSONWithCode(stdout, ExitQueuedSaveFailed, out)
 
 	case hasStep && stepErr.Step == core.StepGetJob:
-		out.OK = false
 		out.Status = "error"
-		out.Error = &ErrorDetail{
-			Code:    "job_lookup_failed",
-			Message: err.Error(),
-		}
-		if writeJSON(stdout, out) != ExitOK {
-			return ExitError
-		}
-		return ExitError
+		out.Error = &ErrorDetail{Code: "job_lookup_failed", Message: err.Error()}
+		return writeJSONWithCode(stdout, ExitError, out)
 
 	case hasStep && stepErr.Step == core.StepPrepareTrigger:
-		out.OK = false
 		out.Status = "error"
-		out.Error = &ErrorDetail{
-			Code:    "prepare_failed",
-			Message: err.Error(),
-		}
-		if writeJSON(stdout, out) != ExitOK {
-			return ExitError
-		}
-		return ExitError
+		out.Error = &ErrorDetail{Code: "prepare_failed", Message: err.Error()}
+		return writeJSONWithCode(stdout, ExitError, out)
 
 	case errors.Is(err, context.DeadlineExceeded):
-		out.OK = false
 		out.Status = "unknown"
 		out.Error = &ErrorDetail{
 			Code:    "trigger_timeout_unknown",
 			Message: fmt.Sprintf("trigger timed out with an unknown outcome; the build may have been queued on Jenkins, do not blindly retry: %s", err.Error()),
 		}
-		if writeJSON(stdout, out) != ExitOK {
-			return ExitError
-		}
-		return ExitUnknown
+		return writeJSONWithCode(stdout, ExitUnknown, out)
 
 	default:
-		out.OK = false
 		out.Status = "refused"
-		out.Error = &ErrorDetail{
-			Code:    "trigger_refused",
-			Message: err.Error(),
-		}
-		if writeJSON(stdout, out) != ExitOK {
-			return ExitError
-		}
-		return ExitRefused
+		out.Error = &ErrorDetail{Code: "trigger_refused", Message: err.Error()}
+		return writeJSONWithCode(stdout, ExitRefused, out)
 	}
 }
