@@ -124,18 +124,6 @@ func cell(s string, width int) string {
 	return table.PadRight(s, width-1) + " "
 }
 
-// styledCell is cell for content that carries styling: padding is rendered
-// with base so a selected row's background stays unbroken.
-func styledCell(s string, width int, base lipgloss.Style) string {
-	if width <= 0 {
-		return ""
-	}
-	if ansi.StringWidth(s) > width-1 {
-		s = ansi.Truncate(s, width-1, "…")
-	}
-	return s + base.Render(strings.Repeat(" ", width-ansi.StringWidth(s)))
-}
-
 // render draws the row in one line. Icons are rendered from their raw glyphs
 // with r.Base rather than taken pre-styled from the theme, because a
 // pre-styled icon ends with a reset that would cut a selected row's
@@ -157,13 +145,13 @@ func (d child) render(r table.Row, c columns) string {
 
 	var b strings.Builder
 	b.WriteString(r.Pointer())
-	b.WriteString(styledCell(typeText, c.typ, base))
-	b.WriteString(styledCell(d.renderName(base, r.Selected, c.name-1), c.name, base))
-	b.WriteString(styledCell(statusText, c.status, base))
-	b.WriteString(styledCell(d.weatherIcon(base), c.weather, base))
-	b.WriteString(styledCell(subtle.Render(formatBuildRefTime(d.LastSuccessfulBuild)), c.success, base))
-	b.WriteString(styledCell(subtle.Render(formatBuildRefTime(d.LastFailedBuild)), c.failure, base))
-	b.WriteString(styledCell(subtle.Render(d.lastBuildDuration()), c.duration, base))
+	b.WriteString(r.Cell(typeText, c.typ))
+	b.WriteString(r.Cell(d.renderName(base, r.Selected, c.name-1), c.name))
+	b.WriteString(r.Cell(statusText, c.status))
+	b.WriteString(r.Cell(d.weatherIcon(base), c.weather))
+	b.WriteString(r.Cell(subtle.Render(formatBuildRefTime(d.LastSuccessfulBuild)), c.success))
+	b.WriteString(r.Cell(subtle.Render(formatBuildRefTime(d.LastFailedBuild)), c.failure))
+	b.WriteString(r.Cell(subtle.Render(d.lastBuildDuration()), c.duration))
 	return b.String()
 }
 

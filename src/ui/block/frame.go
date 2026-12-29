@@ -220,6 +220,27 @@ func BuildFrameChrome(opts FrameOpts) FrameChrome {
 	}
 }
 
+// Join frames lines, each already exactly the chrome's inner width, without
+// measuring them. It gives the same bytes as RenderFrame for such lines.
+func (c FrameChrome) Join(lines []string) string {
+	size := len(c.Top) + len(c.Bot) + 1 + len(lines)*(len(c.Left)+len(c.Right)+1)
+	for _, line := range lines {
+		size += len(line)
+	}
+	var b strings.Builder
+	b.Grow(size)
+	b.WriteString(c.Top)
+	for _, line := range lines {
+		b.WriteByte('\n')
+		b.WriteString(c.Left)
+		b.WriteString(line)
+		b.WriteString(c.Right)
+	}
+	b.WriteByte('\n')
+	b.WriteString(c.Bot)
+	return b.String()
+}
+
 // WrapFitted surrounds a pre-fitted inner block (already iw × ih) with the
 // cached frame chrome without measuring ANSI widths again.
 func (c FrameChrome) WrapFitted(fitted Block, iw, ih int) Block {

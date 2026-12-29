@@ -104,18 +104,6 @@ func cell(s string, width int) string {
 	return table.PadRight(s, width-1) + " "
 }
 
-// styledCell is cell for content that carries styling: padding is rendered
-// with base so a selected row's background stays unbroken.
-func styledCell(s string, width int, base lipgloss.Style) string {
-	if width <= 0 {
-		return ""
-	}
-	if ansi.StringWidth(s) > width-1 {
-		s = ansi.Truncate(s, width-1, "…")
-	}
-	return s + base.Render(strings.Repeat(" ", width-ansi.StringWidth(s)))
-}
-
 // renderRunRow draws one run record as a single line. Icons and spinner glyphs
 // are rendered with r.Base rather than taken pre-styled from the theme, because
 // a pre-styled icon ends with a reset that would cut a selected row's
@@ -129,7 +117,7 @@ func renderRunRow(rec store.RunRecord, r table.Row, c columns, spinnerFrame, tri
 	if r.Selected {
 		jobStyle = base.Foreground(t.FgBase).Bold(true)
 	}
-	jobCell := renderJobCell(rec, c.job, base, jobStyle)
+	jobCell := renderJobCell(rec, c.job, r, jobStyle)
 
 	buildText := ""
 	if rec.BuildID != "" {
@@ -151,25 +139,25 @@ func renderRunRow(rec store.RunRecord, r table.Row, c columns, spinnerFrame, tri
 	var b strings.Builder
 	b.WriteString(r.Pointer())
 	b.WriteString(jobCell)
-	b.WriteString(styledCell(subtle.Render(buildText), c.build, base))
-	b.WriteString(styledCell(statusText, c.status, base))
-	b.WriteString(styledCell(subtle.Render(startTime), c.started, base))
-	b.WriteString(styledCell(subtle.Render(duration), c.duration, base))
+	b.WriteString(r.Cell(subtle.Render(buildText), c.build))
+	b.WriteString(r.Cell(statusText, c.status))
+	b.WriteString(r.Cell(subtle.Render(startTime), c.started))
+	b.WriteString(r.Cell(subtle.Render(duration), c.duration))
 	return b.String()
 }
 
 // renderJobCell draws the job name. A run an agent started also carries a tag
 // at the cell's right edge, next to its build number, so tags line up down the
 // list. Only a cell too narrow for both drops the tag.
-func renderJobCell(rec store.RunRecord, width int, base, nameStyle lipgloss.Style) string {
+func renderJobCell(rec store.RunRecord, width int, r table.Row, nameStyle lipgloss.Style) string {
 	nameW := max(0, width-1)
 	taggedW := nameW - len(agentTag) - 1
 	if rec.Actor != store.ActorAgent || taggedW < minTaggedNameWidth {
-		return styledCell(nameStyle.Render(ansi.Truncate(rec.JobName, nameW, "…")), width, base)
+		return r.Cell(nameStyle.Render(ansi.Truncate(rec.JobName, nameW, "…")), width)
 	}
 	name := nameStyle.Render(ansi.Truncate(rec.JobName, taggedW, "…"))
-	tag := base.Foreground(styles.GetTheme().Info).Render(agentTag)
-	return styledCell(name, taggedW+1, base) + styledCell(tag, len(agentTag)+1, base)
+	tag := r.Base.Foreground(styles.GetTheme().Info).Render(agentTag)
+	return r.Cell(name, taggedW+1) + r.Cell(tag, len(agentTag)+1)
 }
 
 func renderStatusCell(rec store.RunRecord, base lipgloss.Style, showLabel bool, spinnerFrame, triggeringID string) string {

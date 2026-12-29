@@ -2,6 +2,7 @@ package block
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/atm1020/jenktui/src/ui/styles"
@@ -188,5 +189,20 @@ func TestRenderFrameAndChromeKeepReadableTitleWhenFocusDimmed(t *testing.T) {
 	}
 	if got := BuildFrameChrome(opts); got != wantChrome {
 		t.Fatalf("dimmed active BuildFrameChrome differs from inactive chrome:\ngot:  %+v\nwant: %+v", got, wantChrome)
+	}
+}
+
+func TestChromeJoinMatchesRenderFrame(t *testing.T) {
+	bold := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#ff8800"))
+	lines := []string{bold.Render("styled") + "    ", "界面 wide ", "          "}
+	for name, opts := range map[string]FrameOpts{
+		"plain":   {Width: 12, Height: 5},
+		"titled":  {Title: "items", Note: "n", Right: "3 items", BottomRight: "1/3", Width: 12, Height: 5},
+		"focused": {Title: "items", Width: 12, Height: 5, Active: true},
+	} {
+		want := RenderFrame(opts, strings.Join(lines, "\n"))
+		if got := BuildFrameChrome(opts).Join(lines); got != want {
+			t.Fatalf("%s:\n got %q\nwant %q", name, got, want)
+		}
 	}
 }
