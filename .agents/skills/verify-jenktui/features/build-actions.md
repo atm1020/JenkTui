@@ -127,6 +127,18 @@ Steps:
     lists `Replayed #N`, and
     `$J db RUN "select build_id,status from runs where job_name like '%artifact-generator%'"`
     reaches `SUCCESS`.
+- **Replay display (view only, no build).** After a rendering change, open a
+  script with `r` and do not press `r` again.
+  - `j`, `Space`, `k`, `PageUp`: the source and the bottom-right
+    `first-last/M · pct%` readout move together.
+  - With `JT_EDITOR` adding a tab-indented line and a CJK line, each wider than
+    the frame, press `e`, then `l` until both ends show and `h` back. Tabs draw
+    as four spaces, no line wraps, and the right border stays aligned.
+  - `C-t`: the frame border dims behind `Select Theme`; apply `Gruvbox` and
+    check that the source colors and border change. Reopen, press `k`, then
+    `C-c`: the frame returns unchanged.
+  - Resize with `tmux -L jtv-RUN resize-window -x 80 -y 24` (and back),
+    waiting for the new `first-last/M` readout each time.
 - **Replay edit (`JT_EDITOR`).**
   - Create a disposable executable script in `${TMPDIR:-/tmp}` (e.g.
     `EDIT_SCRIPT=$(mktemp "${TMPDIR:-/tmp}/jt-replay-edit.XXXXXX.sh")`) that

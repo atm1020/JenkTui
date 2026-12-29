@@ -69,6 +69,17 @@ type ScriptFetchedMsg struct {
 	ErrorTitle string
 }
 
+// chromeKey is everything the loaded script's border chrome is drawn from,
+// apart from the scroll readout in its bottom border. The theme pointer
+// changes on a theme switch and while a dialog dims the focus accent.
+type chromeKey struct {
+	theme     *styles.Theme
+	note      string
+	lineCount int
+	edited    bool
+	width     int
+}
+
 type Model struct {
 	ctx     *context.ProgramContext
 	wWidth  int
@@ -82,6 +93,18 @@ type Model struct {
 	content         string
 	edited          bool
 	lineCount       int
+
+	// lines are the highlighted script lines. fitted holds those already cut
+	// to fittedX and padded to fittedWidth, filled as they scroll into view
+	// ("" until then), so it never outgrows the script.
+	lines       []string
+	fitted      []string
+	fittedWidth int
+	fittedX     int
+
+	chrome        block.FrameChrome
+	chromeKey     chromeKey
+	chromeReadout string
 
 	loading      bool
 	loadFailed   bool
@@ -135,7 +158,9 @@ func formatScriptLines(content string) []string {
 	normalized := strings.ReplaceAll(content, "\r\n", "\n")
 	highlighted := highlight.SyntaxHighlight(normalized, scriptFileName)
 
-	lines := strings.Split(highlighted, "\n")
+	// Expand tabs as lipgloss would draw them, so that widths, truncation and
+	// horizontal scrolling count the cells the terminal shows.
+	lines := strings.Split(strings.ReplaceAll(highlighted, "\t", "    "), "\n")
 	t := styles.GetTheme()
 	numStyle := t.S().LineNumber
 	sep := t.S().Gutter.Separator.Render("│")
@@ -178,20 +203,19 @@ func (m *Model) Update(msg tea.Msg) (util.JenkTuiModel, tea.Cmd) {
 }
 
 func (m *Model) View() string {
-	opts := m.frameOpts()
 	iw, ih := m.innerSize()
-	t := styles.GetTheme()
 
 	switch {
 	case m.loading:
-		return block.RenderFrame(opts, m.renderLoadingBody(iw, ih))
+		return block.RenderFrame(m.frameOpts(), m.renderLoadingBody(iw, ih))
 	case m.loadFailed:
-		return block.RenderFrame(opts, m.renderLoadErrorBody(iw, ih))
+		return block.RenderFrame(m.frameOpts(), m.renderLoadErrorBody(iw, ih))
 	case m.lineCount == 0:
+		t := styles.GetTheme()
 		msg := t.S().Base.Foreground(t.Grey).Italic(true).Render(ansi.Truncate("Replay script is empty", iw, "…"))
-		return block.RenderFrame(opts, lipgloss.Place(iw, ih, lipgloss.Center, lipgloss.Center, msg))
+		return block.RenderFrame(m.frameOpts(), lipgloss.Place(iw, ih, lipgloss.Center, lipgloss.Center, msg))
 	default:
-		return block.RenderFrame(opts, m.viewport.View())
+		return m.frameChrome().Join(m.visibleRows(iw, ih))
 	}
 }
 
@@ -276,6 +300,69 @@ func (m *Model) frameOpts() block.FrameOpts {
 	}
 }
 
+// frameChrome returns the loaded script's border chrome, redrawing only the
+// parts whose inputs changed since the last frame.
+func (m *Model) frameChrome() block.FrameChrome {
+	opts := m.frameOpts()
+	key := chromeKey{
+		theme:     styles.GetTheme(),
+		note:      opts.Note,
+		lineCount: m.lineCount,
+		edited:    m.edited,
+		width:     opts.Width,
+	}
+	switch {
+	case key != m.chromeKey:
+		m.chrome, m.chromeKey = block.BuildFrameChrome(opts), key
+	case opts.BottomRight != m.chromeReadout:
+		m.chrome.Bot = block.BuildFrameBottom(opts)
+	}
+	m.chromeReadout = opts.BottomRight
+	return m.chrome
+}
+
+// visibleRows returns the ih rows at the current scroll position, each exactly
+// iw cells wide.
+func (m *Model) visibleRows(iw, ih int) []string {
+	x := m.viewport.XOffset()
+	if m.fitted == nil || iw != m.fittedWidth || x != m.fittedX {
+		m.fitted, m.fittedWidth, m.fittedX = make([]string, len(m.lines)), iw, x
+	}
+	rows := make([]string, ih)
+	top := m.viewport.YOffset()
+	var blank string
+	for i := range rows {
+		n := top + i
+		if n >= len(m.lines) {
+			if blank == "" {
+				blank = strings.Repeat(" ", iw)
+			}
+			rows[i] = blank
+			continue
+		}
+		if m.fitted[n] == "" {
+			m.fitted[n] = fitLine(m.lines[n], x, iw)
+		}
+		rows[i] = m.fitted[n]
+	}
+	return rows
+}
+
+// fitLine returns the width cells of line that start at column x, padded with
+// spaces.
+func fitLine(line string, x, width int) string {
+	if x > 0 {
+		line = ansi.Cut(line, x, x+width)
+	}
+	w := ansi.StringWidth(line)
+	if w > width {
+		// A wide rune straddling an edge can leave the cut a cell too wide.
+		line = ansi.Truncate(line, width, "")
+		w = ansi.StringWidth(line)
+	}
+	return line + strings.Repeat(" ", width-w)
+}
+
 func (m *Model) headerRight() string {
 	t := styles.GetTheme()
 	subtle := t.S().Base.Foreground(t.SubtleText)
@@ -302,7 +389,8 @@ func (m *Model) scrollReadout() string {
 		return ""
 	}
 	first := min(m.lineCount, m.viewport.YOffset()+1)
-	visible := m.viewport.VisibleLineCount()
+	// Not viewport.VisibleLineCount, which cuts and measures every visible line.
+	visible := min(m.viewport.Height(), m.lineCount-m.viewport.YOffset())
 	if visible <= 0 {
 		_, visible = m.innerSize()
 	}
@@ -396,9 +484,9 @@ func (m *Model) setScriptContent(content string, preserveScroll bool) {
 		xOff = m.viewport.XOffset()
 	}
 
-	lines := formatScriptLines(content)
-	m.lineCount = len(lines)
-	m.viewport.SetContentLines(lines)
+	m.lines, m.fitted = formatScriptLines(content), nil
+	m.lineCount = len(m.lines)
+	m.viewport.SetContentLines(m.lines)
 	m.viewport.SetYOffset(yOff)
 	m.viewport.SetXOffset(xOff)
 }

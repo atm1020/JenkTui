@@ -146,6 +146,16 @@ ranges-separate), `cpu_model_view_ms` 1020 → 820 ms (−19.6%, ranges-separate
 `terminal_bytes_per_second` 10.3 KB → 13.0 KB (+26.9%, ranges-separate, live
 bottom-right scroll readout + side borders).
 
+Reference (2026-12-29, pre-fitted viewport lines + cached frame chrome, `ea10607`
+(code from `09b6eb5`) vs `3c12124`, Go 1.26.7, 5 rounds, `atm120-scriptview`): `bench_ns_per_op`
+2.17 ms → 34.4 µs (−98.4%, ranges-separate), `bench_bytes_per_op`
+723 KiB → 45.4 KiB (−93.7%, ranges-separate), `bench_allocs_per_op`
+30668 → 43 (−99.9%, ranges-separate), `cpu_model_view_ms` 550 → 20 ms
+(−96.4%, ranges-separate), `cpu_sampled_ms` 990 → 400 ms (ranges-separate),
+`cpu_renderer_ms` 370 → 350 ms (ranges-overlap), `terminal_bytes_per_second`
+13.1 KB → 13.1 KB (negligible). The renderer is now the limiter. In the page,
+the bottom border redraw on each vertical scroll is the largest cost.
+
 `--page logviewer` measures `logviewer-highlight-v1`: a 160×50 log viewer with
 an active `error` search, appending one chunk (`PageSize`, 100 lines) of
 matching lines every 50 ms and drawing the frame. `AppendLines` highlights

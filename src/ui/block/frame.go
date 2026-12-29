@@ -6,6 +6,7 @@ import (
 
 	"github.com/atm1020/jenktui/src/ui/styles"
 
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -31,16 +32,7 @@ func RenderFrame(opts FrameOpts, body string) string {
 	width := max(4, opts.Width)
 	innerW := width - 2
 
-	active := opts.Active && !t.FocusDimmed
-	borderColor := t.Border
-	if active {
-		borderColor = t.StageFocusedBorder
-	}
-	if opts.BorderColor != nil {
-		borderColor = opts.BorderColor
-	}
-
-	borderStyle := t.S().Base.Foreground(borderColor)
+	active, borderColor, borderStyle := frameBorder(t, opts)
 	titleStyle := t.S().Base.Bold(true).Foreground(t.FgBase)
 	if active {
 		titleStyle = titleStyle.Foreground(borderColor)
@@ -198,15 +190,7 @@ type FrameChrome struct {
 func BuildFrameChrome(opts FrameOpts) FrameChrome {
 	t := styles.GetTheme()
 	iw := max(2, opts.Width-2)
-	active := opts.Active && !t.FocusDimmed
-	borderColor := t.Border
-	if active {
-		borderColor = t.StageFocusedBorder
-	}
-	if opts.BorderColor != nil {
-		borderColor = opts.BorderColor
-	}
-	borderStyle := t.S().Base.Foreground(borderColor)
+	active, borderColor, borderStyle := frameBorder(t, opts)
 	titleStyle := t.S().Base.Bold(true).Foreground(t.FgBase)
 	if active {
 		titleStyle = titleStyle.Foreground(borderColor)
@@ -218,6 +202,25 @@ func BuildFrameChrome(opts FrameOpts) FrameChrome {
 		Left:  borderStyle.Render("│"),
 		Right: borderStyle.Render("│"),
 	}
+}
+
+// BuildFrameBottom is the bottom border of BuildFrameChrome(opts), for
+// callers whose bottom readout changes while the rest of the chrome stands.
+func BuildFrameBottom(opts FrameOpts) string {
+	_, _, borderStyle := frameBorder(styles.GetTheme(), opts)
+	return RenderFrameBottomBorder(max(2, opts.Width-2), opts.BottomRight, borderStyle)
+}
+
+func frameBorder(t *styles.Theme, opts FrameOpts) (active bool, borderColor color.Color, borderStyle lipgloss.Style) {
+	active = opts.Active && !t.FocusDimmed
+	borderColor = t.Border
+	if active {
+		borderColor = t.StageFocusedBorder
+	}
+	if opts.BorderColor != nil {
+		borderColor = opts.BorderColor
+	}
+	return active, borderColor, t.S().Base.Foreground(borderColor)
 }
 
 // Join frames lines, each already exactly the chrome's inner width, without
