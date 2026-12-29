@@ -57,21 +57,36 @@ func layoutColumns(innerW int) columns {
 	}
 	// Pointer on the left, one blank cell on the right.
 	available := innerW - table.PointerWidth - 1
-	drops := []func(){
-		func() { c.status = statusCompactWidth; c.build = buildCompactWidth },
-		func() { c.duration = 0 },
-		func() { c.started = 0 },
-		func() { c.status, c.statusLabel = statusIconWidth, false; c.build = buildNarrowWidth },
-		func() { c.build = 0 },
-	}
-	for _, drop := range drops {
-		if available-c.fixed() >= minJobWidth {
-			break
+	for step := 0; step < 5 && available-c.fixed() < minJobWidth; step++ {
+		switch step {
+		case 0:
+			c.status, c.build = statusCompactWidth, buildCompactWidth
+		case 1:
+			c.duration = 0
+		case 2:
+			c.started = 0
+		case 3:
+			c.status, c.statusLabel = statusIconWidth, false
+			c.build = buildNarrowWidth
+		case 4:
+			c.build = 0
 		}
-		drop()
 	}
 	c.job = max(1, available-c.fixed())
 	return c
+}
+
+// memoColumns returns layoutColumns remembering the last width, which every
+// visible row and the header share.
+func memoColumns() func(int) columns {
+	var c columns
+	width := -1
+	return func(innerW int) columns {
+		if innerW != width {
+			c, width = layoutColumns(innerW), innerW
+		}
+		return c
+	}
 }
 
 func (c columns) fixed() int {

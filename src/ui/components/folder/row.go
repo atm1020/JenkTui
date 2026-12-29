@@ -74,22 +74,37 @@ func layoutColumns(innerW int) columns {
 	}
 	// Pointer on the left, one blank cell on the right.
 	available := innerW - table.PointerWidth - 1
-	drops := []func(){
-		func() { c.duration = 0 },
-		func() { c.failure = 0 },
-		func() { c.typ, c.typeLabel = typeIconWidth, false },
-		func() { c.success = 0 },
-		func() { c.weather = 0 },
-		func() { c.status, c.statusLabel = statusIconWidth, false },
-	}
-	for _, drop := range drops {
-		if available-c.fixed() >= minNameWidth {
-			break
+	for step := 0; step < 6 && available-c.fixed() < minNameWidth; step++ {
+		switch step {
+		case 0:
+			c.duration = 0
+		case 1:
+			c.failure = 0
+		case 2:
+			c.typ, c.typeLabel = typeIconWidth, false
+		case 3:
+			c.success = 0
+		case 4:
+			c.weather = 0
+		case 5:
+			c.status, c.statusLabel = statusIconWidth, false
 		}
-		drop()
 	}
 	c.name = max(1, available-c.fixed())
 	return c
+}
+
+// memoColumns returns layoutColumns remembering the last width, which every
+// visible row and the header share.
+func memoColumns() func(int) columns {
+	var c columns
+	width := -1
+	return func(innerW int) columns {
+		if innerW != width {
+			c, width = layoutColumns(innerW), innerW
+		}
+		return c
+	}
 }
 
 func (c columns) fixed() int {

@@ -57,6 +57,9 @@ type Model struct {
 	loaded        bool
 	spinnerModel  spinner.Model
 	hasInProgress bool
+	// spinnerFrame is the frame the listing is being drawn with, "" while
+	// nothing moves.
+	spinnerFrame string
 	// triggeringID is the row whose job is being resolved for a trigger. Its
 	// status cell animates until the parameters arrive and the dialog opens.
 	triggeringID  string
@@ -118,22 +121,35 @@ func defaultRunQuery() store.RunQuery {
 }
 
 func (m *Model) runSpec() table.Spec[store.RunRecord] {
+	layout := memoColumns()
 	return table.Spec[store.RunRecord]{
 		ID: func(r store.RunRecord) string { return r.ID },
 		// Filtering is SQLite-backed through the inline Name/Build/Status
 		// editor, so the table's own in-memory "/" filter stays disabled.
 		Match:  nil,
-		Header: func(innerW int) string { return layoutColumns(innerW).header() },
+		Header: func(innerW int) string { return layout(innerW).header() },
 		Row: func(rec store.RunRecord, r table.Row) string {
-			frame := ""
-			if m.shouldAnimate() {
-				frame = m.spinnerModel.View()
-			}
-			return renderRunRow(rec, r, layoutColumns(r.Width), frame, m.triggeringID)
+			return renderRunRow(rec, r, layout(r.Width), m.spinnerFrame, m.triggeringID)
 		},
 		RowSeparator: true,
+		Memoize:      true,
+		RowVariant:   m.rowVariant,
 		EmptyText:    "No runs yet",
 	}
+}
+
+// rowVariant is what moves in rec's row: the spinner frame on a live run, the
+// frame and the badge on the row being triggered, nothing otherwise.
+func (m *Model) rowVariant(rec store.RunRecord) string {
+	switch {
+	case m.spinnerFrame == "":
+		return ""
+	case m.triggeringID != "" && rec.ID == m.triggeringID:
+		return "triggering " + m.spinnerFrame
+	case rec.Status.ShouldAnimate(rec.EndTime):
+		return m.spinnerFrame
+	}
+	return ""
 }
 
 func (m *Model) Init() tea.Cmd {
@@ -222,6 +238,10 @@ func (m *Model) PollRunsChanged() tea.Cmd {
 
 func (m *Model) renderListing() string {
 	t := styles.GetTheme()
+	m.spinnerFrame = ""
+	if m.shouldAnimate() {
+		m.spinnerFrame = m.spinnerModel.View()
+	}
 	opts := block.FrameOpts{
 		Title:  "runs",
 		Right:  m.countText(),

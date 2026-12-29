@@ -44,6 +44,8 @@ type Model struct {
 	table     *table.Model[child]
 	ctx       *context.ProgramContext
 	favorites map[string]bool
+	// childSummary is breakdown() of the current children.
+	childSummary string
 
 	// loading is true from the moment the page opens until its child
 	// request resolves. Row actions are withheld while it is set; global
@@ -81,14 +83,16 @@ func NewModel(ctx *context.ProgramContext, wWidth, wHeight int, target jobref.Ta
 
 // childSpec tells the table how to identify, filter, and draw a child row.
 func childSpec() table.Spec[child] {
+	layout := memoColumns()
 	return table.Spec[child]{
 		ID: func(c child) string { return c.URL },
 		Match: func(c child, query string) bool {
 			return table.FuzzyMatch(c.Name, query)
 		},
-		Header:       func(innerW int) string { return layoutColumns(innerW).header() },
-		Row:          func(c child, r table.Row) string { return c.render(r, layoutColumns(r.Width)) },
+		Header:       func(innerW int) string { return layout(innerW).header() },
+		Row:          func(c child, r table.Row) string { return c.render(r, layout(r.Width)) },
 		RowSeparator: true,
+		Memoize:      true,
 		EmptyText:    "No items",
 		NoMatchText:  "No matching items",
 		Placeholder:  "name…",
@@ -180,9 +184,9 @@ func (m Model) renderSummary() string {
 		name = t.S().StyledIcons.BookMark + name
 	}
 	line := containerIcon(t, m.target.Kind) + name
-	if breakdown := m.breakdown(); breakdown != "" && !m.loading && !m.loadFailed {
+	if m.childSummary != "" && !m.loading && !m.loadFailed {
 		sep := t.S().Base.Foreground(t.SecondaryBorder).Render("  ·  ")
-		line += sep + t.S().Base.Foreground(t.SubtleText).Render(breakdown)
+		line += sep + t.S().Base.Foreground(t.SubtleText).Render(m.childSummary)
 	}
 
 	title := "folder"
@@ -479,6 +483,7 @@ func (m *Model) setChildren(children []gojenkins.DetailedInnerJob) {
 		})
 	}
 	m.table.SetItems(rows)
+	m.childSummary = m.breakdown()
 	if selected == "" || !m.table.Select(selected) {
 		m.table.SelectIndex(0)
 	}
