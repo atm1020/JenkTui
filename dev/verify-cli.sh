@@ -567,7 +567,6 @@ wait_for_jenkins_build "nodb-config" "/job/QA/job/smoke-tests" "$nodb_cfg_queue"
   echo "runs_db_created=false"
   echo "data_dir_created=false"
 } >"${EVID_DIR}/nodb-check.txt"
-rm -rf "$NODB_HOME"
 
 wait_for_build_result() {
   local label="$1"
@@ -629,6 +628,68 @@ run_cli_capture "log-no-failed-stage" 1 log --failed-stage QA/smoke-tests "$plai
 assert_jq "log-no-failed-stage" "${EVID_DIR}/log-no-failed-stage.json" \
   '.ok == false and .status == "error" and .error.code == "no_failed_stage"'
 
+# Cross-feature: trigger --wait, abort, and log must all honor no-database mode.
+# Reuses NODB_HOME, whose config.json currently sets no_db=true; each check also
+# proves no runs.db or data directory appeared.
+echo "verify-cli: verifying no-database mode for trigger --wait, abort, and log"
+
+run_nodb_any() {
+  local label="$1"
+  local env_val="$2"
+  local expected_exit="$3"
+  shift 3
+  local stdout_file="${EVID_DIR}/${label}.json"
+  local stderr_file="${EVID_DIR}/${label}.stderr"
+  local exit_file="${EVID_DIR}/${label}.exit"
+  local actual_exit=0
+  env -i HOME="$NODB_HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" JENKTUI_NO_DB="$env_val" \
+    "$CLI_BIN" "$@" >"$stdout_file" 2>"$stderr_file" || actual_exit=$?
+  echo "$actual_exit" >"$exit_file"
+  if [ "$actual_exit" -ne "$expected_exit" ]; then
+    echo "verify-cli: FAIL [$label] expected exit $expected_exit, got $actual_exit" >&2
+    cat "$stdout_file" >&2
+    cat "$stderr_file" >&2
+    exit 1
+  fi
+  if ! jq -e '.' "$stdout_file" >/dev/null 2>&1; then
+    echo "verify-cli: FAIL [$label] stdout is not valid JSON" >&2
+    cat "$stdout_file" >&2
+    exit 1
+  fi
+  assert_no_db "$label"
+  echo "verify-cli: ok   [$label] exit=$actual_exit no runs.db"
+}
+
+# trigger --wait, no-db activated by config.json only.
+run_nodb_any "nodb-wait" "" 0 trigger --wait --timeout "${BUILD_TIMEOUT}s" QA/smoke-tests
+assert_jq "nodb-wait" "${EVID_DIR}/nodb-wait.json" \
+  '.ok == true and .status == "completed" and .result == "SUCCESS" and (.build_number > 0) and (.queue_id > 0) and (has("intent_id") | not)'
+
+# abort, no-db activated by --no-db (trigger the target without a database too).
+nodb_abort_baseline="$("$JT_BIN" jenkins "$RUN_ID" '/job/QA/job/abort-sleep/api/json?tree=nextBuildNumber' | jq -r '.nextBuildNumber')"
+run_nodb_any "nodb-abort-target" "" 0 trigger QA/abort-sleep
+nodb_abort_queue="$(jq -r '.queue_id' "${EVID_DIR}/nodb-abort-target.json")"
+wait_for_jenkins_building "/job/QA/job/abort-sleep" "$nodb_abort_queue" "$nodb_abort_baseline" "${EVID_DIR}/jenkins-nodb-abort-running.json"
+nodb_abort_build="$(jq -r ".builds[] | select(.queueId == ${nodb_abort_queue}) | .number" "${EVID_DIR}/jenkins-nodb-abort-running.json")"
+run_nodb_any "nodb-abort" "" 0 abort --no-db QA/abort-sleep "$nodb_abort_build"
+assert_jq "nodb-abort" "${EVID_DIR}/nodb-abort.json" \
+  ".ok == true and .status == \"aborted\" and .build == \"${nodb_abort_build}\""
+wait_for_jenkins_aborted "/job/QA/job/abort-sleep" "$nodb_abort_build" "${EVID_DIR}/jenkins-nodb-abort-stopped.json"
+
+# log, no-db activated by JENKTUI_NO_DB=1.
+run_nodb_any "nodb-log-search" "1" 0 log --search "FAILURE:" QA/cli-failing-build "$fail_build"
+assert_jq "nodb-log-search" "${EVID_DIR}/nodb-log-search.json" '.ok == true and .mode == "search" and .match_count >= 2'
+run_nodb_any "nodb-log-failed-stage" "1" 0 log --failed-stage QA/cli-failing-build "$fail_build"
+assert_jq "nodb-log-failed-stage" "${EVID_DIR}/nodb-log-failed-stage.json" '.ok == true and .mode == "failed_stage" and .stage.name == "Test"'
+
+{
+  echo "nodb_wait_queue_id=$(jq -r '.queue_id' "${EVID_DIR}/nodb-wait.json")"
+  echo "nodb_abort_queue_id=${nodb_abort_queue} nodb_abort_build=${nodb_abort_build}"
+  echo "runs_db_created=false"
+  echo "data_dir_created=false"
+} >"${EVID_DIR}/nodb-cross-feature-check.txt"
+rm -rf "$NODB_HOME"
+
 {
   echo "run_id=${RUN_ID}"
   echo "commit=$(head -n 1 "${EVID_DIR}/commit.txt")"
@@ -648,7 +709,7 @@ assert_jq "log-no-failed-stage" "${EVID_DIR}/log-no-failed-stage.json" \
 cleanup
 
 # Confirm retained evidence survives cleanup and never contains credentials.
-for req in commit.txt build.txt transcript.log runs.db version.json usage-error.json missing-job.json trigger-plain.json trigger-params.json trigger-wait-pass.json trigger-wait-fail.json abort-usage-error.json trigger-abort-target.json abort-running.json abort-finished.json abort-unknown.json db-trigger-intents.txt db-completion-outbox.txt jenkins-plain.json jenkins-params.json jenkins-wait-pass.json jenkins-wait-fail.json jenkins-abort-running.json jenkins-abort-stopped.json trigger-nodb-flag.json trigger-nodb-env.json trigger-nodb-config.json jenkins-nodb.json nodb-check.txt trigger-failing.json jenkins-failing.json jenkins-failing-result.json jenkins-plain-result.json log-usage-error.json log-search.json log-failed-stage.json log-stage.json log-outside.json log-no-failed-stage.json summary.txt; do
+for req in commit.txt build.txt transcript.log runs.db version.json usage-error.json missing-job.json trigger-plain.json trigger-params.json trigger-wait-pass.json trigger-wait-fail.json abort-usage-error.json trigger-abort-target.json abort-running.json abort-finished.json abort-unknown.json db-trigger-intents.txt db-completion-outbox.txt jenkins-plain.json jenkins-params.json jenkins-wait-pass.json jenkins-wait-fail.json jenkins-abort-running.json jenkins-abort-stopped.json trigger-nodb-flag.json trigger-nodb-env.json trigger-nodb-config.json jenkins-nodb.json nodb-check.txt nodb-cross-feature-check.txt nodb-wait.json nodb-abort-target.json nodb-abort.json nodb-log-search.json nodb-log-failed-stage.json trigger-failing.json jenkins-failing.json jenkins-failing-result.json jenkins-plain-result.json log-usage-error.json log-search.json log-failed-stage.json log-stage.json log-outside.json log-no-failed-stage.json summary.txt; do
   if [ ! -s "${EVID_DIR}/${req}" ]; then
     echo "verify-cli: FAIL missing or empty retained evidence file: ${EVID_DIR}/${req}" >&2
     exit 1

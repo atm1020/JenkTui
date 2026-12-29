@@ -8,6 +8,7 @@
 - `log-failed-stage` — names the failed stage (and all `failed_stages`) and returns its log lines with 1-based line numbers.
 - `log-stage` — fetches log lines for a stage selected by ID or name (case-insensitive fallback).
 - `log-outside` — fetches lines outside any stage grouped into `pre_stage`, `between_stages`, and `post_stage`.
+- `log-no-db` — runs in no-database mode (`--no-db`, `JENKTUI_NO_DB`, `no_db`) like every other command; `log` never opens `runs.db`, so no database or data directory is created in either mode.
 - `log-errors` — missing/conflicting mode flags exit `2` (`usage_error`); no failed stage exits `1` (`no_failed_stage`).
 
 ## How to get to it (user POV)

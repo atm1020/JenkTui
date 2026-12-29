@@ -12,6 +12,7 @@
 - `trigger-missing` fails with exit `1` and `error.code: "job_lookup_failed"` for a nonexistent job.
 - `trigger-usage` fails with exit `2` and `status: "usage_error"` when `<job>` or required flag values are missing or malformed.
 - `trigger-store` persists `trigger_intents` with `server_id='local'`, `actor='agent'`, `state='accepted'`, and matching `queue_id`, while leaving `completion_outbox` empty (`0` rows).
+- `trigger-wait-no-db` runs `trigger --wait` in no-database mode: the wait completes with `status: "completed"` and no `intent_id`, and no `runs.db` or data directory is created.
 - `trigger-no-db` runs without creating or modifying `runs.db` or the data directory via `--no-db` flag (highest priority), `JENKTUI_NO_DB` env var, or `config.json` `"no_db": true`, omitting `intent_id` from stdout JSON while still queuing the Jenkins build.
 - `trigger-fault-codes` defines exit codes `3` (`refused`), `4` (`unknown` timeout, intent left `prepared`), and `5` (`queued_save_failed`, `queue_id` included) in [`docs/cli.md`](../../../../docs/cli.md).
 

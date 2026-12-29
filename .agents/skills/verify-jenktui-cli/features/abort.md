@@ -8,12 +8,14 @@
 - `abort-finished` returns exit `6` with `status: "finished"` and `error.code: "build_finished"` when the target build is already finished or has nothing to stop.
 - `abort-unknown` returns exit `7` with `status: "not_found"` and `error.code: "build_not_found"` when Jenkins returns `404` for the build number.
 - `abort-usage` returns exit `2` with `status: "usage_error"` when `<job>` or `<build>` is missing, malformed, or non-positive.
+- `abort-no-db` honors `--no-db`, `JENKTUI_NO_DB`, and `no_db`: the build is stopped (exit `0`) and no `runs.db` or data directory is created.
 - `abort-fault-codes` returns exit `3` (`abort_refused`), exit `4` (`abort_timeout_unknown`), and exit `1` (`job_lookup_failed` / `build_lookup_failed`).
 
 ## How to get to it (user POV)
 
 - Run `jenktui-cli abort <job> <build>` with a folder path (e.g. `QA/abort-sleep`) or job URL and a positive integer build number.
 - Run `jenktui-cli abort --server <id> --timeout <duration> --json <job> <build>` (flags precede `<job>`).
+- Add `--no-db`, set `JENKTUI_NO_DB=1`, or set `"no_db": true` in `config.json` to run without a database.
 
 ## Driving it with jt
 
