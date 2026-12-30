@@ -71,7 +71,7 @@ Usage:
   jenktui-cli help
 
 Subcommands:
-  trigger    Trigger a Jenkins build labelled as actor "agent"
+  trigger    Trigger a Jenkins build (pass --agent to label as actor "agent")
   abort      Stop a running Jenkins build
   log        Search a build log, fetch a failed/named stage log, or fetch outside-stage lines
   version    Print shared build version information as JSON

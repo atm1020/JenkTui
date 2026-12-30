@@ -36,6 +36,7 @@ type Settings struct {
 	DataDir        string
 	RequestTimeout time.Duration
 	NoDB           bool
+	Actor          core.Actor
 }
 
 type appPreferences struct {
@@ -211,8 +212,12 @@ func resolveRequestTimeout(configured, override time.Duration) time.Duration {
 // mode no store is opened or created, and DataDir (empty in that mode) is never
 // used, so a command cannot create runs.db by accident.
 func openSession(settings Settings) (*core.Session, error) {
-	if settings.NoDB {
-		return core.OpenWithoutStore(settings.Server, core.ActorAgent)
+	actor := settings.Actor
+	if actor == "" {
+		actor = core.ActorHuman
 	}
-	return core.Open(settings.Server, settings.DataDir, core.ActorAgent)
+	if settings.NoDB {
+		return core.OpenWithoutStore(settings.Server, actor)
+	}
+	return core.Open(settings.Server, settings.DataDir, actor)
 }

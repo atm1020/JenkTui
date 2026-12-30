@@ -44,8 +44,9 @@ open a database in either mode.
 
 ### `jenktui-cli trigger [flags] <job>`
 
-Starts a Jenkins build with actor label `agent`. `<job>` may be a folder path
-such as `DevTeam/Frontend/mobile-app` or a full/relative Jenkins job URL.
+Starts a Jenkins build (actor `human` by default; pass `--agent` to label as
+actor `agent`). `<job>` may be a folder path such as
+`DevTeam/Frontend/mobile-app` or a full/relative Jenkins job URL.
 
 Flags (must precede `<job>`):
 
@@ -55,14 +56,17 @@ Flags (must precede `<job>`):
 | `--param KEY=VALUE`, `-p KEY=VALUE` | Build parameter (repeatable) |
 | `--timeout <duration>` | Request timeout (defaults to `jenkins_request_timeout_seconds` or `15s`), or wait timeout when `--wait` is set (e.g. `15s`, `2m`) |
 | `--wait` | Poll Jenkins until the triggered build finishes; never aborts the build on timeout or interrupt |
+| `--agent` | Label the triggered run with actor `agent` (defaults to `human`) |
 | `--no-db` | Run without opening or writing `runs.db` (use `--no-db=false` to force DB on; overrides `JENKTUI_NO_DB` and `config.json` `no_db`) |
 | `--json` | Emit JSON output (enabled by default) |
 
-Runs are saved to `runs.db` as `trigger_intents` with `actor = "agent"` unless
+Runs are saved to `runs.db` as `trigger_intents` with `actor = "human"` (or
+`"agent"` when `--agent` is passed) unless
 no-database mode is active (in which case no database file is created or
 modified and `intent_id` is omitted). An
 open JenkTui TUI watches SQLite change tokens, tracks the queued build to
-completion, and shows it in **My Runs** with the `agent` label. Without
+completion, and shows `--agent` runs with the `󰚩` agent icon in **My Runs**,
+the Job page's `[1] builds` list, and the Build page header. Without
 `--wait`, the CLI does not run a completion poll loop; with `--wait`, it polls
 the queue item and build status read-only until completion, timeout, or
 interrupt (`SIGINT`/`SIGTERM`), and never marks finished builds as seen by the

@@ -43,13 +43,15 @@ func testRunner(triggerFn func(ctx context.Context, settings Settings, job strin
 func TestTriggerContract(t *testing.T) {
 	t.Parallel()
 
-	t.Run("plain trigger succeeds", func(t *testing.T) {
+	t.Run("plain trigger defaults to human actor", func(t *testing.T) {
 		t.Parallel()
 		var gotJob string
 		var gotParams map[string]string
-		r := testRunner(func(_ context.Context, _ Settings, job string, params map[string]string) (core.TriggerOutcome, error) {
+		var gotActor core.Actor
+		r := testRunner(func(_ context.Context, settings Settings, job string, params map[string]string) (core.TriggerOutcome, error) {
 			gotJob = job
 			gotParams = params
+			gotActor = settings.Actor
 			return core.TriggerOutcome{
 				JobName:  "mobile-app",
 				JobURL:   "http://127.0.0.1:8080/job/DevTeam/job/Frontend/job/mobile-app/",
@@ -63,15 +65,40 @@ func TestTriggerContract(t *testing.T) {
 		if code != ExitOK {
 			t.Fatalf("code = %d, want %d; stdout=%s", code, ExitOK, stdout.String())
 		}
-		if gotJob != "DevTeam/Frontend/mobile-app" || len(gotParams) != 0 {
-			t.Fatalf("job=%q params=%v", gotJob, gotParams)
+		if gotJob != "DevTeam/Frontend/mobile-app" || len(gotParams) != 0 || gotActor != core.ActorHuman {
+			t.Fatalf("job=%q params=%v actor=%q", gotJob, gotParams, gotActor)
 		}
 
 		var out TriggerOutput
 		if err := json.Unmarshal(stdout.Bytes(), &out); err != nil {
 			t.Fatalf("invalid JSON %q: %v", stdout.String(), err)
 		}
-		if !out.OK || out.Status != "triggered" || out.QueueID != 17 || out.IntentID != "intent-1" || out.Actor != "agent" {
+		if !out.OK || out.Status != "triggered" || out.QueueID != 17 || out.IntentID != "intent-1" || out.Actor != "human" {
+			t.Fatalf("unexpected output: %+v", out)
+		}
+	})
+
+	t.Run("--agent labels trigger as agent actor", func(t *testing.T) {
+		t.Parallel()
+		var gotActor core.Actor
+		r := testRunner(func(_ context.Context, settings Settings, _ string, _ map[string]string) (core.TriggerOutcome, error) {
+			gotActor = settings.Actor
+			return core.TriggerOutcome{JobName: "mobile-app", IntentID: "intent-a", QueueID: 18}, nil
+		})
+
+		var stdout, stderr bytes.Buffer
+		code := r.Run(context.Background(), []string{"trigger", "--agent", "DevTeam/Frontend/mobile-app"}, &stdout, &stderr)
+		if code != ExitOK {
+			t.Fatalf("code = %d, want %d; stdout=%s", code, ExitOK, stdout.String())
+		}
+		if gotActor != core.ActorAgent {
+			t.Fatalf("settings.Actor = %q, want %q", gotActor, core.ActorAgent)
+		}
+		var out TriggerOutput
+		if err := json.Unmarshal(stdout.Bytes(), &out); err != nil {
+			t.Fatalf("invalid JSON %q: %v", stdout.String(), err)
+		}
+		if !out.OK || out.Status != "triggered" || out.Actor != "agent" {
 			t.Fatalf("unexpected output: %+v", out)
 		}
 	})
@@ -293,7 +320,7 @@ func TestTriggerWaitContract(t *testing.T) {
 		})
 
 		var stdout, stderr bytes.Buffer
-		code := r.Run(context.Background(), []string{"trigger", "--wait", "--param", "ENV=ci", "QA/smoke-tests"}, &stdout, &stderr)
+		code := r.Run(context.Background(), []string{"trigger", "--wait", "--agent", "--param", "ENV=ci", "QA/smoke-tests"}, &stdout, &stderr)
 		if code != ExitOK {
 			t.Fatalf("code = %d, want %d; stdout=%s", code, ExitOK, stdout.String())
 		}

@@ -82,12 +82,14 @@ func (r Runner) runTrigger(ctx context.Context, args []string, stdout, stderr io
 		serverID   string
 		timeoutRaw string
 		waitFlag   bool
+		agentFlag  bool
 		params     paramFlag
 	)
 	fs.StringVar(&serverID, "server", "", "server ID from server.json")
 	fs.StringVar(&timeoutRaw, "timeout", "", "request timeout duration, or wait timeout when --wait is set (e.g. 15s)")
 	fs.Bool("json", true, "emit JSON output (always enabled)")
 	fs.BoolVar(&waitFlag, "wait", false, "wait for the triggered build to finish without aborting it on timeout/interrupt")
+	fs.BoolVar(&agentFlag, "agent", false, "label the triggered build as actor \"agent\" (defaults to \"human\")")
 	noDBOverride := noDBFlag(fs)
 	fs.Var(&params, "param", "build parameter in KEY=VALUE form (repeatable)")
 	fs.Var(&params, "p", "shorthand for --param")
@@ -118,6 +120,10 @@ func (r Runner) runTrigger(ctx context.Context, args []string, stdout, stderr io
 	if err != nil {
 		return writeGeneralError(stdout, "config_error", err.Error())
 	}
+	settings.Actor = core.ActorHuman
+	if agentFlag {
+		settings.Actor = core.ActorAgent
+	}
 	triggerTimeout := resolveRequestTimeout(settings.RequestTimeout, 0)
 
 	if !waitFlag {
@@ -125,7 +131,7 @@ func (r Runner) runTrigger(ctx context.Context, args []string, stdout, stderr io
 		defer cancel()
 
 		outcome, err := r.TriggerJob(reqCtx, settings, job, map[string]string(params))
-		return writeTriggerResult(stdout, settings.Server.ID, job, outcome, err)
+		return writeTriggerResult(stdout, settings.Server.ID, job, settings.Actor, outcome, err)
 	}
 
 	waitTimeout := defaultWaitTimeout
@@ -136,15 +142,15 @@ func (r Runner) runTrigger(ctx context.Context, args []string, stdout, stderr io
 	defer cancel()
 
 	outcome, wait, err := r.TriggerAndWait(waitCtx, triggerTimeout, settings, job, map[string]string(params))
-	return writeWaitResult(stdout, settings.Server.ID, job, outcome, wait, err)
+	return writeWaitResult(stdout, settings.Server.ID, job, settings.Actor, outcome, wait, err)
 }
 
-func writeWaitResult(stdout io.Writer, serverID, jobArg string, outcome core.TriggerOutcome, wait core.WaitOutcome, err error) int {
+func writeWaitResult(stdout io.Writer, serverID, jobArg string, actor core.Actor, outcome core.TriggerOutcome, wait core.WaitOutcome, err error) int {
 	// If trigger itself failed (no queue ID, or receipt save failed), reuse the
 	// standard trigger error mapping so exits 1, 3, 4, and 5 stay unchanged.
 	var stepErr *core.StepError
 	if err != nil && (errors.As(err, &stepErr) || outcome.QueueID <= 0) {
-		return writeTriggerResult(stdout, serverID, jobArg, outcome, err)
+		return writeTriggerResult(stdout, serverID, jobArg, actor, outcome, err)
 	}
 
 	out := TriggerOutput{
@@ -155,7 +161,7 @@ func writeWaitResult(stdout io.Writer, serverID, jobArg string, outcome core.Tri
 		QueueID:     cmp.Or(wait.QueueID, outcome.QueueID),
 		BuildNumber: wait.BuildNumber,
 		BuildURL:    wait.BuildURL,
-		Actor:       string(core.ActorAgent),
+		Actor:       string(actor),
 	}
 
 	if err != nil {
@@ -204,14 +210,14 @@ func writeWaitResult(stdout io.Writer, serverID, jobArg string, outcome core.Tri
 	}
 }
 
-func writeTriggerResult(stdout io.Writer, serverID, jobArg string, outcome core.TriggerOutcome, err error) int {
+func writeTriggerResult(stdout io.Writer, serverID, jobArg string, actor core.Actor, outcome core.TriggerOutcome, err error) int {
 	out := TriggerOutput{
 		ServerID: serverID,
 		Job:      cmp.Or(outcome.JobName, jobArg),
 		JobURL:   outcome.JobURL,
 		IntentID: outcome.IntentID,
 		QueueID:  outcome.QueueID,
-		Actor:    string(core.ActorAgent),
+		Actor:    string(actor),
 	}
 
 	if err == nil {

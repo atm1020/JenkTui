@@ -312,22 +312,22 @@ assert_jq "missing-job" "${EVID_DIR}/missing-job.json" '.ok == false and .status
 plain_baseline="$("$JT_BIN" jenkins "$RUN_ID" '/job/QA/job/smoke-tests/api/json?tree=nextBuildNumber' | jq -r '.nextBuildNumber')"
 run_cli_capture "trigger-plain" 0 trigger QA/smoke-tests
 assert_jq "trigger-plain" "${EVID_DIR}/trigger-plain.json" \
-  '.ok == true and .status == "triggered" and .server_id == "local" and .actor == "agent" and (.queue_id > 0) and (.intent_id | length > 0) and (.job_url | length > 0)'
+  '.ok == true and .status == "triggered" and .server_id == "local" and .actor == "human" and (.queue_id > 0) and (.intent_id | length > 0) and (.job_url | length > 0)'
 
 params_baseline="$("$JT_BIN" jenkins "$RUN_ID" '/job/QA/job/integration-suite/api/json?tree=nextBuildNumber' | jq -r '.nextBuildNumber')"
-run_cli_capture "trigger-params" 0 trigger --param BROWSER=firefox --param HEADLESS=true QA/integration-suite
+run_cli_capture "trigger-params" 0 trigger --agent --param BROWSER=firefox --param HEADLESS=true QA/integration-suite
 assert_jq "trigger-params" "${EVID_DIR}/trigger-params.json" \
   '.ok == true and .status == "triggered" and .server_id == "local" and .actor == "agent" and (.queue_id > 0) and (.intent_id | length > 0) and (.job_url | length > 0)'
 
 wait_pass_baseline="$("$JT_BIN" jenkins "$RUN_ID" '/job/QA/job/smoke-tests/api/json?tree=nextBuildNumber' | jq -r '.nextBuildNumber')"
-run_cli_capture "trigger-wait-pass" 0 trigger --wait --timeout "${BUILD_TIMEOUT}s" QA/smoke-tests
+run_cli_capture "trigger-wait-pass" 0 trigger --wait --agent --timeout "${BUILD_TIMEOUT}s" QA/smoke-tests
 assert_jq "trigger-wait-pass" "${EVID_DIR}/trigger-wait-pass.json" \
   ".ok == true and .status == \"completed\" and .server_id == \"local\" and .actor == \"agent\" and (.queue_id > 0) and (.build_number >= ${wait_pass_baseline}) and .result == \"SUCCESS\" and (.intent_id | length > 0) and (.job_url | length > 0) and (.build_url | length > 0)"
 
 wait_fail_baseline="$("$JT_BIN" jenkins "$RUN_ID" '/job/DevTeam/job/Backend/job/flaky-tests/api/json?tree=nextBuildNumber' | jq -r '.nextBuildNumber')"
 run_cli_capture "trigger-wait-fail" 8 trigger --wait --timeout "${BUILD_TIMEOUT}s" DevTeam/Backend/flaky-tests
 assert_jq "trigger-wait-fail" "${EVID_DIR}/trigger-wait-fail.json" \
-  ".ok == false and .status == \"failed\" and .server_id == \"local\" and .actor == \"agent\" and (.queue_id > 0) and (.build_number >= ${wait_fail_baseline}) and .result == \"FAILURE\" and (.intent_id | length > 0) and (.job_url | length > 0) and (.build_url | length > 0) and .error.code == \"build_failed\""
+  ".ok == false and .status == \"failed\" and .server_id == \"local\" and .actor == \"human\" and (.queue_id > 0) and (.build_number >= ${wait_fail_baseline}) and .result == \"FAILURE\" and (.intent_id | length > 0) and (.job_url | length > 0) and (.build_url | length > 0) and .error.code == \"build_failed\""
 
 run_cli_capture "abort-usage-error" 2 abort QA/abort-sleep
 assert_jq "abort-usage-error" "${EVID_DIR}/abort-usage-error.json" \
@@ -336,7 +336,7 @@ assert_jq "abort-usage-error" "${EVID_DIR}/abort-usage-error.json" \
 abort_baseline="$("$JT_BIN" jenkins "$RUN_ID" '/job/QA/job/abort-sleep/api/json?tree=nextBuildNumber' | jq -r '.nextBuildNumber')"
 run_cli_capture "trigger-abort-target" 0 trigger QA/abort-sleep
 assert_jq "trigger-abort-target" "${EVID_DIR}/trigger-abort-target.json" \
-  '.ok == true and .status == "triggered" and .server_id == "local" and .actor == "agent" and (.queue_id > 0) and (.intent_id | length > 0) and (.job_url | length > 0)'
+  '.ok == true and .status == "triggered" and .server_id == "local" and .actor == "human" and (.queue_id > 0) and (.intent_id | length > 0) and (.job_url | length > 0)'
 
 plain_intent="$(jq -r '.intent_id' "${EVID_DIR}/trigger-plain.json")"
 plain_server="$(jq -r '.server_id' "${EVID_DIR}/trigger-plain.json")"
@@ -375,7 +375,7 @@ assert_intent_row "trigger-abort-target" "${EVID_DIR}/db-trigger-intents.txt" "$
 assert_intent_row "trigger-wait-pass" "${EVID_DIR}/db-trigger-intents.txt" "$wait_pass_intent" "$wait_pass_server" "$wait_pass_queue" "accepted" "$wait_pass_actor"
 assert_intent_row "trigger-wait-fail" "${EVID_DIR}/db-trigger-intents.txt" "$wait_fail_intent" "$wait_fail_server" "$wait_fail_queue" "accepted" "$wait_fail_actor"
 assert_outbox_zero "${EVID_DIR}/db-completion-outbox.txt"
-echo "verify-cli: ok   [runs.db] exact rows matched for all 5 intents (accepted/agent); completion_outbox=0"
+echo "verify-cli: ok   [runs.db] exact rows matched for all 5 intents (accepted, human/agent); completion_outbox=0"
 
 wait_for_jenkins_build() {
   local label="$1"
@@ -549,7 +549,7 @@ run_nodb_capture() {
   shift 2
   run_nodb_any "$label" "$env_val" 0 "$@"
   assert_jq "$label" "${EVID_DIR}/${label}.json" \
-    '.ok == true and .status == "triggered" and .server_id == "local" and .actor == "agent" and (.queue_id > 0) and (has("intent_id") | not)'
+    '.ok == true and .status == "triggered" and .server_id == "local" and .actor == "human" and (.queue_id > 0) and (has("intent_id") | not)'
 }
 
 nodb_baseline="$("$JT_BIN" jenkins "$RUN_ID" '/job/QA/job/smoke-tests/api/json?tree=nextBuildNumber' | jq -r '.nextBuildNumber')"
@@ -608,7 +608,7 @@ echo "verify-cli: triggering and verifying failing build log commands"
 fail_baseline="$("$JT_BIN" jenkins "$RUN_ID" '/job/QA/job/cli-failing-build/api/json?tree=nextBuildNumber' | jq -r '.nextBuildNumber')"
 run_cli_capture "trigger-failing" 0 trigger QA/cli-failing-build
 assert_jq "trigger-failing" "${EVID_DIR}/trigger-failing.json" \
-  '.ok == true and .status == "triggered" and .server_id == "local" and .actor == "agent" and (.queue_id > 0) and (.intent_id | length > 0)'
+  '.ok == true and .status == "triggered" and .server_id == "local" and .actor == "human" and (.queue_id > 0) and (.intent_id | length > 0)'
 fail_queue="$(jq -r '.queue_id' "${EVID_DIR}/trigger-failing.json")"
 fail_intent="$(jq -r '.intent_id' "${EVID_DIR}/trigger-failing.json")"
 wait_for_jenkins_build "failing" "/job/QA/job/cli-failing-build" "$fail_queue" "$fail_baseline" "${EVID_DIR}/jenkins-failing.json"
