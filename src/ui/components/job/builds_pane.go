@@ -36,6 +36,7 @@ type buildsPane struct {
 	allRuns         []*gojenkins.PipelineRun
 	runIndex        map[string]int
 	filtered        []*gojenkins.PipelineRun
+	agentRunIDs     map[string]struct{}
 	selectedIdx     int
 	selectedID      string
 	isFocused       bool
@@ -447,27 +448,51 @@ type buildsColumns struct {
 	showTime bool
 }
 
+func (b *buildsPane) setAgentRunIDs(ids map[string]struct{}) bool {
+	if len(b.agentRunIDs) == len(ids) {
+		same := true
+		for id := range ids {
+			if _, ok := b.agentRunIDs[id]; !ok {
+				same = false
+				break
+			}
+		}
+		if same {
+			return false
+		}
+	}
+	b.agentRunIDs = ids
+	return true
+}
+
+func (b *buildsPane) isAgentRun(run *gojenkins.PipelineRun) bool {
+	if run == nil || len(b.agentRunIDs) == 0 {
+		return false
+	}
+	_, ok := b.agentRunIDs[run.ID]
+	return ok
+}
+
 func (b *buildsPane) columns(innerW int) buildsColumns {
 	// Prefix: pointer(2) + icon(1) + " "(1) = 4 cells.
 	const prefixW = 4
 	idW := 5
-	anyArtifacts := false
 	for _, run := range b.filtered {
 		if run == nil {
 			continue
 		}
 		w := len(run.ID) + 1 // "#" + ID
+		if b.isAgentRun(run) {
+			w += 2 // " " + AgentIcon
+		}
+		if runHasArtifacts(run) {
+			w += 2 // " " + AttachmentIcon
+		}
 		if w > idW {
 			idW = w
 		}
-		if runHasArtifacts(run) {
-			anyArtifacts = true
-		}
 	}
-	if anyArtifacts {
-		idW += 2
-	}
-	idW = min(idW, 11)
+	idW = min(idW, 13)
 
 	durW := buildsDurColW
 	if innerW < 22 {
@@ -631,18 +656,24 @@ func (b *buildsPane) renderRow(run *gojenkins.PipelineRun, isSelected bool, spin
 		idStyle = idStyle.Foreground(t.SubtleText)
 	}
 
-	attachText := ""
-	attachW := 0
+	var badges strings.Builder
+	badgesW := 0
+	if b.isAgentRun(run) {
+		badge := rowBase.Foreground(t.Info).Render(" " + styles.AgentIcon)
+		badges.WriteString(badge)
+		badgesW += ansi.StringWidth(badge)
+	}
 	if runHasArtifacts(run) {
-		attachText = rowBase.Foreground(t.Info).Render(" " + styles.AttachmentIcon)
-		attachW = ansi.StringWidth(attachText)
+		badge := rowBase.Foreground(t.Info).Render(" " + styles.AttachmentIcon)
+		badges.WriteString(badge)
+		badgesW += ansi.StringWidth(badge)
 	}
 
-	maxIDW := max(1, cols.idW-attachW)
+	maxIDW := max(1, cols.idW-badgesW)
 	idText = ansi.Truncate(idText, maxIDW, "…")
-	idUsed := ansi.StringWidth(idText) + attachW
+	idUsed := ansi.StringWidth(idText) + badgesW
 	idPad := rowBase.Render(strings.Repeat(" ", max(0, cols.idW-idUsed)))
-	idCell := idStyle.Render(idText) + attachText + idPad
+	idCell := idStyle.Render(idText) + badges.String() + idPad
 
 	dotsCell := ""
 	dotsUsed := 0

@@ -25,11 +25,13 @@ const (
 )
 
 // RunQuery describes a filtered, ordered view of the runs table. An empty
-// JobName, BuildID, or Status means "no filter" for that field.
+// JobName, BuildID, Status, or Actor means "no filter" for that field.
+// ActorHuman matches any non-agent run.
 type RunQuery struct {
 	JobName   string
 	BuildID   string
 	Status    buildstatus.PipelineStatus
+	Actor     Actor
 	SortBy    RunSortField
 	Direction SortDirection
 }

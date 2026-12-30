@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -338,10 +339,8 @@ func (s *Store) GetAll() ([]RunRecord, error) {
 
 // QueryRuns returns run records matching query, scoped to the store's
 // server and ordered from an allow-listed sort field and direction. JobName
-// and BuildID are always-present case-insensitive substring conditions (an
-// empty value becomes the match-all pattern "%%"); Status is an exact,
-// case-insensitive match appended only when non-empty, since "All" must mean
-// "no condition" rather than "status equals empty string".
+// and BuildID match substrings; Status matches exactly (case-insensitively).
+// ActorHuman excludes only agent runs. Empty filters add no condition.
 func (s *Store) QueryRuns(q RunQuery) ([]RunRecord, error) {
 	if err := s.errIfBroken(); err != nil {
 		return nil, err
@@ -369,6 +368,16 @@ func (s *Store) QueryRuns(q RunQuery) ([]RunRecord, error) {
 	if status := strings.ToUpper(strings.TrimSpace(string(q.Status))); status != "" {
 		query += ` AND status = ?`
 		args = append(args, status)
+	}
+
+	switch q.Actor {
+	case "":
+	case ActorHuman:
+		query += ` AND actor <> ?`
+		args = append(args, ActorAgent)
+	default:
+		query += ` AND actor = ?`
+		args = append(args, q.Actor)
 	}
 
 	query += ` ORDER BY ` + orderByClause(q.SortBy, q.Direction)
@@ -436,6 +445,75 @@ func (s *Store) GetRunsByJobURL(jobURL string) (map[string]*RunRecord, error) {
 		}
 	}
 	return result, nil
+}
+
+// AgentBuildIDsForJob returns the set of build IDs for jobURL whose persisted
+// actor is ActorAgent, scoped to the store's server. Both trailing-slash forms
+// of jobURL are matched because Jenkins URLs appear with and without one.
+func (s *Store) AgentBuildIDsForJob(jobURL string) (map[string]struct{}, error) {
+	if err := s.errIfBroken(); err != nil {
+		return nil, err
+	}
+	trimmed := strings.TrimRight(strings.TrimSpace(jobURL), "/")
+	if trimmed == "" {
+		return nil, nil
+	}
+	q := `SELECT build_id FROM runs WHERE actor = ? AND build_id != '' AND job_url IN (?, ?)`
+	args := []any{ActorAgent, trimmed, trimmed + "/"}
+	if w := s.serverWhere(); w != "" {
+		q += ` AND ` + w[len(" WHERE "):]
+		args = append(args, s.serverArgs()...)
+	}
+	rows, err := s.db.QueryContext(context.Background(), q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	var ids map[string]struct{}
+	for rows.Next() {
+		var buildID string
+		if err := rows.Scan(&buildID); err != nil {
+			return nil, err
+		}
+		if ids == nil {
+			ids = make(map[string]struct{})
+		}
+		ids[buildID] = struct{}{}
+	}
+	return ids, rows.Err()
+}
+
+// RunActor returns the persisted actor for a single (jobURL, buildID) run on
+// the store's server, defaulting to ActorHuman when no matching row exists.
+func (s *Store) RunActor(jobURL, buildID string) (Actor, error) {
+	if err := s.errIfBroken(); err != nil {
+		return ActorHuman, err
+	}
+	trimmed := strings.TrimRight(strings.TrimSpace(jobURL), "/")
+	buildID = strings.TrimSpace(buildID)
+	if trimmed == "" || buildID == "" {
+		return ActorHuman, nil
+	}
+	q := `SELECT actor FROM runs WHERE build_id = ? AND job_url IN (?, ?)`
+	args := []any{buildID, trimmed, trimmed + "/"}
+	if w := s.serverWhere(); w != "" {
+		q += ` AND ` + w[len(" WHERE "):]
+		args = append(args, s.serverArgs()...)
+	}
+	q += ` ORDER BY CASE WHEN actor = 'agent' THEN 0 ELSE 1 END LIMIT 1`
+	var actor Actor
+	err := s.db.QueryRowContext(context.Background(), q, args...).Scan(&actor)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ActorHuman, nil
+	}
+	if err != nil {
+		return ActorHuman, err
+	}
+	if actor == "" {
+		return ActorHuman, nil
+	}
+	return actor, nil
 }
 
 // withServerFavorite fills an empty record ServerID from the store's scope.

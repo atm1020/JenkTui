@@ -40,12 +40,25 @@ func (m *Model) fetchBuild() tea.Cmd {
 	m.fetchGeneration++
 	generation := m.fetchGeneration
 	run, jobURL, jenkins, initialStageID := m.pipelineRun, m.jobURL, m.ctx.Jenkins, m.initialStageID
+	runStore := m.ctx.RunStore
 	cache := m.ctx.GraphCapabilityCache()
 	serverKey := m.ctx.GraphServerKey()
 
 	return func() tea.Msg {
 		defer cancel()
 		msg := loadBuild(requestCtx, jenkins, cache, serverKey, jobURL, run, initialStageID)
+		if msg.Error == nil && runStore != nil {
+			actorURL := jobURL
+			if msg.PipelineRun.Job != nil && msg.PipelineRun.Job.GetDetails() != nil && msg.PipelineRun.Job.GetDetails().URL != "" {
+				actorURL = msg.PipelineRun.Job.GetDetails().URL
+			}
+			if jenkins != nil {
+				actorURL = jobref.ToAbsolute(jenkins.Server, actorURL)
+			}
+			if actor, err := runStore.RunActor(actorURL, msg.PipelineRun.ID); err == nil {
+				msg.Actor = actor
+			}
+		}
 		msg.model = m
 		msg.Generation = generation
 		return msg

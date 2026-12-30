@@ -2,6 +2,7 @@ package build
 
 import (
 	"github.com/atm1020/jenktui/src/stagegraph"
+	"github.com/atm1020/jenktui/src/store"
 
 	"github.com/atm1020/gojenkins"
 )
@@ -28,8 +29,17 @@ type BuildFetchedMsg struct {
 	Build            gojenkins.Build
 	StartedBy        string
 	StartedByDetails string
+	Actor            store.Actor
 	Error            error
 	ErrorTitle       string
+}
+
+// BuildActorLoadedMsg delivers an asynchronous runs.db actor lookup for the
+// active build so the build info header reflects agent runs without Jenkins calls.
+type BuildActorLoadedMsg struct {
+	model      *Model
+	Generation int
+	Actor      store.Actor
 }
 
 // GraphTreeFetchedMsg delivers an asynchronous pipeline-graph-view refresh for

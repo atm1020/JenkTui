@@ -45,11 +45,13 @@ replay, or delete them.
 - `myruns-persist`: the run is a row in `runs.db` table `runs`
   (`server_id='local'`), and its trigger intent is resolved in
   `trigger_intents`.
-- `myruns-actor`: a run started by an agent shows the tag `agent` at the right
-  end of its JOB cell, beside the build number (`… agent #42`). Runs the user
-  started, and rows from databases older than the label, show nothing extra.
-  The tag stays on narrow terminals; the job name truncates first. It is column
-  `actor` (`human`/`agent`) in `runs` and `trigger_intents`.
+- `myruns-actor`: a run started by an agent shows the icon `󰚩` at the right
+  end of its JOB cell, beside the build number (`… 󰚩 #42`), next to `#42 󰚩` in
+  the Job page's `[1] builds` pane, and beside `Started by:` in the Build
+  page's `build` header. Runs the user started, and rows from databases older
+  than the label, show nothing extra. The icon stays on narrow terminals
+  (`80x24`); the job name truncates first. It is column `actor` (`human`/`agent`)
+  in `runs` and `trigger_intents`.
 - `myruns-other-process`: an open JenkTui notices what another process writes to
   the same `runs.db`. Within one `poll_interval` a new trigger is polled and My
   Runs reloads, without a restart or a key press.
@@ -62,8 +64,11 @@ replay, or delete them.
   `Build #<id> has already finished` on terminal rows; confirms on active rows),
   `o`/`O` open build/job in browser, `d` deletes the row immediately from
   `runs.db` (no confirm dialog or toast), `/` opens the framed inline `filter`
-  panel (`tab next · enter apply · esc cancel`) for Name/Build/Status, `s`
-  cycles the sort field (`Date` → `Duration` → `Status`) and `S` toggles sort
+  panel (`tab next · enter apply · esc cancel`) for Name/Build/Status/Runner.
+  Tab cycles through those fields. On Runner, `j`/`k`/`Up`/`Down` select
+  All, Manual (any non-agent run), or Agent and reload the rows immediately.
+  Enter keeps the selection and shows `Runner: Manual` or `Runner: Agent` in the
+  summary; Escape restores the previous query. `s` cycles the sort field (`Date` → `Duration` → `Status`) and `S` toggles sort
   direction (`↓` ↔ `↑`, e.g. `Order: Duration ↓` → `Order: Duration ↑`), `t`
   opens the filter panel focused on Status (`j`/`k`/`Up`/`Down` select), and
   `R` resets filter/sort.
@@ -245,7 +250,7 @@ Steps:
   - Leave My Runs open with every row finished, so that no poll is running that
     could find the build by itself. Run `$J snap RUN agent-before`, start the
     program for `webapp-build`, send no keys, then run
-    `$J wait RUN 'webapp-build .*agent +#[0-9]+' 30` and `$J snap RUN agent-after`.
+    `$J wait RUN 'webapp-build .*󰚩 +#[0-9]+' 30` and `$J snap RUN agent-after`.
   - Run `$J db RUN "select build_id,status,actor from runs"`. The new row is
     `agent`, and rows triggered from the TUI are `human`.
 - **Upgrade (after schema changes).**
@@ -256,6 +261,17 @@ Steps:
   - On the job page, run `$J keys RUN C-b && $J wait RUN 'Are you sure' && $J keys RUN n`.
   - Expect `$J crumb RUN 'Build trigger aborted'`; Jenkins
     `lastBuild.number` and the trigger-intent count remain unchanged.
+- **My Runs Runner filter (`myruns-actions`).**
+  - With the human and agent rows already visible, press `/` then Tab three
+    times. In the `filter` pane, verify `Runner: All` is focused and the menu
+    lists All, Manual, and Agent.
+  - Press Down and verify the `runs` pane shows the non-agent build ID but not
+    the agent one, without pressing Enter. Press `j` to switch to Agent and
+    verify the inverse. Move back with `k`, press Enter, and check `Runner: Manual`
+    in the `my runs` summary pane.
+  - Reopen Runner, move down to Agent, and press Escape. Verify the Manual
+    summary and rows are restored. Press `R` and verify both rows are
+    back and the Runner summary is gone.
 - **My Runs sort toggle (`myruns-actions`).**
   - On My Runs with at least one row (`$J wait RUN '#[0-9]+'`), cycle the sort
     field to Duration with `$J keys RUN s && $J wait RUN 'Order: Duration ↓'`

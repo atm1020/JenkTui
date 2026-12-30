@@ -25,6 +25,7 @@ const (
 
 	ConnectedServerIcon = " "
 	UserIcon            = " "
+	AgentIcon           = "󰚩"
 	JenkinsIcon         = "󰜫 "
 	TerminalIcon        = " "
 	QueuedIcon          = " "

@@ -22,7 +22,6 @@ import (
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"charm.land/log/v2"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -45,7 +44,10 @@ const (
 	filterFieldName = iota
 	filterFieldBuild
 	filterFieldStatus
+	filterFieldActor
 )
+
+var actorFilterOptions = [...]store.Actor{"", store.ActorHuman, store.ActorAgent}
 
 type Model struct {
 	ctx           *context.ProgramContext
@@ -67,8 +69,8 @@ type Model struct {
 	loadReqID     int64
 	paramsRequest buildaction.ParamsRequest
 
-	// Inline name/build/status filter editor (opened by Filter, "/"). Sort
-	// and direction act immediately; status uses a dropdown in this editor.
+	// Inline filter editor (opened by Filter, "/"). Status and Runner use
+	// dropdowns; sort and direction are controlled outside the editor.
 	filtering      bool
 	nameInput      textinput.Model
 	buildInput     textinput.Model
@@ -124,7 +126,7 @@ func (m *Model) runSpec() table.Spec[store.RunRecord] {
 	layout := memoColumns()
 	return table.Spec[store.RunRecord]{
 		ID: func(r store.RunRecord) string { return r.ID },
-		// Filtering is SQLite-backed through the inline Name/Build/Status
+		// Filtering is SQLite-backed through the inline Name/Build/Status/Runner
 		// editor, so the table's own in-memory "/" filter stays disabled.
 		Match:  nil,
 		Header: func(innerW int) string { return layout(innerW).header() },
@@ -371,16 +373,13 @@ func (m *Model) paneHeights() (summaryH, filterH, tableH int) {
 }
 
 func (m *Model) desiredFilterHeight(maxH int) int {
-	if m.filterFocus != filterFieldStatus {
+	count, _ := m.filterChoices()
+	// Keep the editor compact if no dropdown is focused or there isn't room
+	// for both the divider and at least one choice.
+	if count == 0 || maxH < minFilterHeight+2 {
 		return minFilterHeight
 	}
-	// Top border + fields row + divider + status options + bottom border.
-	// When maxH < 5 (innerH < 3), there is no room for the divider plus even
-	// one status option, so keep the compact bar and give the row to the table.
-	if maxH < minFilterHeight+2 {
-		return minFilterHeight
-	}
-	desired := minFilterHeight + 1 + len(m.statusOptions)
+	desired := minFilterHeight + 1 + count
 	return min(desired, maxH)
 }
 
@@ -585,13 +584,15 @@ func (m *Model) handleFiltering(msg tea.KeyPressMsg) tea.Cmd {
 	case key.Matches(msg, m.keyMap.NextField):
 		return m.focusNextFilterField()
 	}
-	if m.filterFocus == filterFieldStatus {
-		return m.updateStatusField(msg)
+	switch m.filterFocus {
+	case filterFieldStatus, filterFieldActor:
+		return m.updateFilterChoice(msg)
+	default:
+		return m.updateFilterField(msg)
 	}
-	return m.updateFilterField(msg)
 }
 
-// enterFiltering opens the inline name/build/status editor, seeded from the
+// enterFiltering opens the inline filter editor, seeded from the
 // currently active query. preFilterQuery is snapshotted so Cancel can
 // restore it exactly.
 func (m *Model) enterFiltering() tea.Cmd {
@@ -647,6 +648,8 @@ func (m *Model) focusNextFilterField() tea.Cmd {
 		cmd = m.buildInput.Focus()
 	case filterFieldBuild:
 		m.filterFocus = filterFieldStatus
+	case filterFieldStatus:
+		m.filterFocus = filterFieldActor
 	default:
 		m.filterFocus = filterFieldName
 		cmd = m.nameInput.Focus()
@@ -738,15 +741,35 @@ func statusFilterOptions() []buildstatus.PipelineStatus {
 	return append(options, statuses...)
 }
 
-func (m *Model) updateStatusField(msg tea.KeyPressMsg) tea.Cmd {
-	if key.Matches(msg, m.keyMap.Up) {
-		m.statusCursor = (m.statusCursor - 1 + len(m.statusOptions)) % len(m.statusOptions)
-	} else if key.Matches(msg, m.keyMap.Down) {
-		m.statusCursor = (m.statusCursor + 1) % len(m.statusOptions)
-	} else {
+func (m *Model) filterChoices() (count, cursor int) {
+	switch m.filterFocus {
+	case filterFieldStatus:
+		return len(m.statusOptions), m.statusCursor
+	case filterFieldActor:
+		return len(actorFilterOptions), max(0, slices.Index(actorFilterOptions[:], m.query.Actor))
+	default:
+		return 0, 0
+	}
+}
+
+func (m *Model) updateFilterChoice(msg tea.KeyPressMsg) tea.Cmd {
+	var step int
+	switch {
+	case key.Matches(msg, m.keyMap.Up):
+		step = -1
+	case key.Matches(msg, m.keyMap.Down):
+		step = 1
+	default:
 		return nil
 	}
-	m.query.Status = m.statusOptions[m.statusCursor]
+	count, cursor := m.filterChoices()
+	next := (cursor + step + count) % count
+	if m.filterFocus == filterFieldActor {
+		m.query.Actor = actorFilterOptions[next]
+	} else {
+		m.statusCursor = next
+		m.query.Status = m.statusOptions[next]
+	}
 	return m.reloadQueryPreservingSelection()
 }
 
@@ -868,13 +891,13 @@ func (m *Model) handleRunsQueried(msg RunsQueriedMsg) tea.Cmd {
 	return nil
 }
 
-// hasActiveFilter reports whether the query differs from the no-filter,
-// date-descending default My Runs opens with.
+// hasActiveFilter includes all query fields (including Actor) and any change
+// from the default date-descending order.
 func (m *Model) hasActiveFilter() bool {
 	return m.query != defaultRunQuery()
 }
 
-// renderFilterSummary renders the "Name: x | Status: y | Order: z ↓" summary
+// renderFilterSummary renders the "Name: x | Runner: y | Order: z ↓" summary
 // when a filter or non-default order is active, and "" otherwise.
 func (m *Model) renderFilterSummary(t *styles.Theme, contentWidth int) string {
 	if !m.hasActiveFilter() {
@@ -890,13 +913,16 @@ func (m *Model) renderFilterSummary(t *styles.Theme, contentWidth int) string {
 	if m.query.Status != "" {
 		parts = append(parts, fmt.Sprintf("Status: %s", m.query.Status.Label()))
 	}
+	if m.query.Actor != "" {
+		parts = append(parts, "Runner: "+actorFilterLabel(m.query.Actor))
+	}
 	parts = append(parts, fmt.Sprintf("Order: %s %s", sortFieldLabel(m.query.SortBy), directionArrow(m.query.Direction)))
 
 	summary := util.TurncateString(strings.Join(parts, " | "), contentWidth)
 	return t.S().Base.Foreground(t.SubtleText).Render(summary)
 }
 
-// renderFilterEditor renders the inline name/build/status controls inside the
+// renderFilterEditor renders the inline filter controls inside the
 // framed filter panel while the "/" editor is open.
 func (m *Model) renderFilterEditor(t *styles.Theme, innerW, innerH int) string {
 	base := t.S().Base
@@ -907,48 +933,72 @@ func (m *Model) renderFilterEditor(t *styles.Theme, innerW, innerH int) string {
 		return "  "
 	}
 
-	status := "All"
-	if m.query.Status != "" {
-		status = m.query.Status.Label()
+	field := func(id int, label, value string) string {
+		return focusMark(m.filterFocus == id) + base.Bold(true).Render(label+": ") + value
 	}
-	statusStyle := base
-	if m.filterFocus == filterFieldStatus {
-		statusStyle = statusStyle.Foreground(t.StageFocusedBorder).Bold(true)
+	choice := func(id int, label string) string {
+		if m.filterFocus == id {
+			return base.Foreground(t.StageFocusedBorder).Bold(true).Render(label)
+		}
+		return label
 	}
-
-	row := lipgloss.JoinHorizontal(lipgloss.Left,
-		focusMark(m.filterFocus == filterFieldName), base.Bold(true).Render("Name: "), m.nameInput.View(),
-		"  ", focusMark(m.filterFocus == filterFieldBuild), base.Bold(true).Render("Build: "), m.buildInput.View(),
-		"  ", focusMark(m.filterFocus == filterFieldStatus), base.Bold(true).Render("Status: "), statusStyle.Render(status),
-	)
-	if m.filterFocus != filterFieldStatus || innerH <= 2 {
+	fields := []string{
+		field(filterFieldName, "Name", m.nameInput.View()),
+		field(filterFieldBuild, "Build", m.buildInput.View()),
+		field(filterFieldStatus, "Status", choice(filterFieldStatus, statusFilterLabel(m.query.Status))),
+		field(filterFieldActor, "Runner", choice(filterFieldActor, actorFilterLabel(m.query.Actor))),
+	}
+	// Scroll past preceding fields as needed to keep the focused one visible.
+	first := 0
+	for first < m.filterFocus && ansi.StringWidth(strings.Join(fields[first:m.filterFocus+1], "  ")) > innerW {
+		first++
+	}
+	row := strings.Join(fields[first:], "  ")
+	count, cursor := m.filterChoices()
+	if count == 0 || innerH <= 2 {
 		return row
 	}
 
 	div := base.Foreground(t.FaintBorder).Render(strings.Repeat("─", innerW))
 	maxOpts := innerH - 2
-	start := 0
-	if len(m.statusOptions) > maxOpts {
-		start = max(0, min(m.statusCursor-maxOpts/2, len(m.statusOptions)-maxOpts))
-	}
-	end := min(len(m.statusOptions), start+maxOpts)
+	start := max(0, min(cursor-maxOpts/2, count-maxOpts))
+	end := min(count, start+maxOpts)
 
 	lines := make([]string, 0, 2+(end-start))
 	lines = append(lines, row, div)
 	for i := start; i < end; i++ {
-		option := m.statusOptions[i]
-		label := "All"
-		if option != "" {
-			label = option.Label()
+		var label string
+		if m.filterFocus == filterFieldActor {
+			label = actorFilterLabel(actorFilterOptions[i])
+		} else {
+			label = statusFilterLabel(m.statusOptions[i])
 		}
-		marker := focusMark(i == m.statusCursor)
+		marker := focusMark(i == cursor)
 		style := base
-		if i == m.statusCursor {
+		if i == cursor {
 			style = style.Foreground(t.FgBase).Bold(true)
 		}
 		lines = append(lines, marker+style.Render(label))
 	}
 	return strings.Join(lines, "\n")
+}
+
+func statusFilterLabel(status buildstatus.PipelineStatus) string {
+	if status == "" {
+		return "All"
+	}
+	return status.Label()
+}
+
+func actorFilterLabel(actor store.Actor) string {
+	switch actor {
+	case store.ActorAgent:
+		return "Agent"
+	case store.ActorHuman:
+		return "Manual"
+	default:
+		return "All"
+	}
 }
 
 func sortFieldLabel(f store.RunSortField) string {

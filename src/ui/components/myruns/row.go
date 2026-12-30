@@ -26,10 +26,10 @@ const (
 	startedWidth       = 18 // "2006-01-02 15:04"
 	durationWidth      = 13 // "1473min 43s"
 	minJobWidth        = 16
-
-	agentTag           = "agent"
-	minTaggedNameWidth = 6 // job name cells kept next to agentTag
+	minTaggedNameWidth = 6 // job name cells kept next to the agent icon
 )
+
+var agentIconWidth = ansi.StringWidth(styles.AgentIcon)
 
 // columns is the row layout for one inner width. A zero width hides the
 // column.
@@ -161,18 +161,18 @@ func renderRunRow(rec store.RunRecord, r table.Row, c columns, spinnerFrame, tri
 	return b.String()
 }
 
-// renderJobCell draws the job name. A run an agent started also carries a tag
-// at the cell's right edge, next to its build number, so tags line up down the
-// list. Only a cell too narrow for both drops the tag.
+// renderJobCell draws the job name. A run an agent started also carries
+// styles.AgentIcon at the cell's right edge, next to its build number, so
+// icons line up down the list. Only a cell too narrow for both drops it.
 func renderJobCell(rec store.RunRecord, width int, r table.Row, nameStyle lipgloss.Style) string {
 	nameW := max(0, width-1)
-	taggedW := nameW - len(agentTag) - 1
+	taggedW := nameW - agentIconWidth - 1
 	if rec.Actor != store.ActorAgent || taggedW < minTaggedNameWidth {
 		return r.Cell(nameStyle.Render(ansi.Truncate(rec.JobName, nameW, "…")), width)
 	}
 	name := nameStyle.Render(ansi.Truncate(rec.JobName, taggedW, "…"))
-	tag := r.Base.Foreground(styles.GetTheme().Info).Render(agentTag)
-	return r.Cell(name, taggedW+1) + r.Cell(tag, len(agentTag)+1)
+	icon := r.Base.Foreground(styles.GetTheme().Info).Render(styles.AgentIcon)
+	return r.Cell(name, taggedW+1) + r.Cell(icon, agentIconWidth+1)
 }
 
 func renderStatusCell(rec store.RunRecord, base lipgloss.Style, showLabel bool, spinnerFrame, triggeringID string) string {

@@ -141,3 +141,55 @@ func TestOverlappingBuildsKeepTheirOwnLabels(t *testing.T) {
 		wantActors(t, s, map[string]Actor{"42": ActorHuman, "43": ActorAgent})
 	})
 }
+
+func TestAgentBuildIDsForJobAndRunActor(t *testing.T) {
+	dir := t.TempDir()
+	sA := NewForServer(dir, "srv-a")
+	t.Cleanup(func() { _ = sA.Close() })
+	sB := NewForServer(dir, "srv-b")
+	t.Cleanup(func() { _ = sB.Close() })
+
+	for _, rec := range []RunRecord{
+		{ID: demoURL + "#10", JobURL: demoURL, BuildID: "10", Status: "SUCCESS", Actor: ActorAgent},
+		{ID: demoURL + "#11", JobURL: demoURL, BuildID: "11", Status: "IN_PROGRESS", Actor: ActorAgent},
+		{ID: demoURL + "#12", JobURL: demoURL, BuildID: "12", Status: "SUCCESS", Actor: ActorHuman},
+		{ID: "http://jenkins/job/other/#99", JobURL: "http://jenkins/job/other/", BuildID: "99", Status: "SUCCESS", Actor: ActorAgent},
+	} {
+		if err := sA.AddRun(rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := sB.AddRun(RunRecord{ID: demoURL + "#50", JobURL: demoURL, BuildID: "50", Status: "SUCCESS", Actor: ActorAgent}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Both trailing-slash and slashless forms match and respect server scoping.
+	for _, queryURL := range []string{demoURL, "http://jenkins/job/demo"} {
+		got, err := sA.AgentBuildIDsForJob(queryURL)
+		if err != nil {
+			t.Fatalf("AgentBuildIDsForJob(%q): %v", queryURL, err)
+		}
+		if len(got) != 2 {
+			t.Fatalf("AgentBuildIDsForJob(%q) = %v, want builds 10 and 11", queryURL, got)
+		}
+		if _, ok := got["10"]; !ok {
+			t.Fatalf("missing terminal agent build 10 in %v", got)
+		}
+		if _, ok := got["11"]; !ok {
+			t.Fatalf("missing active agent build 11 in %v", got)
+		}
+	}
+
+	if actor, err := sA.RunActor("http://jenkins/job/demo", "10"); err != nil || actor != ActorAgent {
+		t.Fatalf("RunActor(10) = %q, %v; want agent", actor, err)
+	}
+	if actor, err := sA.RunActor(demoURL, "12"); err != nil || actor != ActorHuman {
+		t.Fatalf("RunActor(12) = %q, %v; want human", actor, err)
+	}
+	if actor, err := sA.RunActor(demoURL, "50"); err != nil || actor != ActorHuman {
+		t.Fatalf("RunActor(50 on srv-a) = %q, %v; want human (isolated from srv-b)", actor, err)
+	}
+	if actor, err := sA.RunActor(demoURL, "999"); err != nil || actor != ActorHuman {
+		t.Fatalf("RunActor(unknown) = %q, %v; want human", actor, err)
+	}
+}

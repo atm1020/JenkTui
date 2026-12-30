@@ -117,7 +117,7 @@ func TestView_FillsTheWindowExactly(t *testing.T) {
 			m.table.SelectIndex(2)
 			assertExactDimensions(t, m.View(), size[0], size[1], "default")
 
-			// With inline filter open on Name, Build, and Status dropdown.
+			// With inline filter open on each field.
 			_, _ = m.Update(tea.KeyPressMsg{Code: '/', Text: "/"})
 			assertExactDimensions(t, m.View(), size[0], size[1], "filtering-name")
 
@@ -126,6 +126,9 @@ func TestView_FillsTheWindowExactly(t *testing.T) {
 
 			_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 			assertExactDimensions(t, m.View(), size[0], size[1], "filtering-status")
+
+			_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+			assertExactDimensions(t, m.View(), size[0], size[1], "filtering-runner")
 
 			// Exit filtering with an active filter applied (non-empty and empty).
 			m.query.JobName = "ops"
@@ -183,9 +186,9 @@ func TestView_SmallPanePrioritizesActiveContent(t *testing.T) {
 
 	// At 40x7 while filtering, summary drops so both filter and table stay visible.
 	m.setSize(40, 7)
-	_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab}) // back to Name
+	_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab}) // Runner
 	both := ansi.Strip(m.View())
-	if !strings.Contains(both, "filter") || !strings.Contains(both, "runs") {
+	if !strings.Contains(both, "Runner: All") || !strings.Contains(both, "runs") {
 		t.Errorf("40x7 filter view should show both filter and runs:\n%s", both)
 	}
 }
@@ -360,8 +363,8 @@ func modelForFiltering(t *testing.T, runStore *store.Store) *Model {
 	t.Helper()
 	cfg := config.GetDefaultConfig()
 	cfg.KeyMapConfig.MyRuns = context.MyRunsKeyMapConfig{
-		Down:        context.KeyBinding{"down"},
-		Up:          context.KeyBinding{"up"},
+		Down:        context.KeyBinding{"down", "j"},
+		Up:          context.KeyBinding{"up", "k"},
 		Filter:      context.KeyBinding{"/"},
 		NextField:   context.KeyBinding{"tab"},
 		Cancel:      context.KeyBinding{"esc"},
@@ -477,7 +480,7 @@ func TestEsc_CancelRevertsToPreEditQuery(t *testing.T) {
 	}
 }
 
-func TestNextField_TogglesFocusBetweenNameAndBuild(t *testing.T) {
+func TestNextField_CyclesThroughAllFilterFields(t *testing.T) {
 	m := modelForFiltering(t, store.New(t.TempDir()))
 	m.Update(tea.KeyPressMsg{Code: '/', Text: "/"})
 	if m.filterFocus != filterFieldName {
@@ -495,8 +498,13 @@ func TestNextField_TogglesFocusBetweenNameAndBuild(t *testing.T) {
 	}
 
 	m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if m.filterFocus != filterFieldActor || m.nameInput.Focused() || m.buildInput.Focused() {
+		t.Errorf("after third tab: focus = %d, want Runner with both text inputs blurred", m.filterFocus)
+	}
+
+	m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	if m.filterFocus != filterFieldName || !m.nameInput.Focused() {
-		t.Errorf("after third tab: focus = %d, nameInput.Focused() = %v, want filterFieldName focused", m.filterFocus, m.nameInput.Focused())
+		t.Errorf("after fourth tab: focus = %d, nameInput.Focused() = %v, want filterFieldName focused", m.filterFocus, m.nameInput.Focused())
 	}
 }
 
@@ -624,6 +632,80 @@ func TestFilterEditor_StatusDropdownAppliesSelection(t *testing.T) {
 	}
 }
 
+func TestFilterEditor_RunnerDropdownAppliesAndRestoresSelection(t *testing.T) {
+	runStore := store.New(t.TempDir())
+	t.Cleanup(func() { _ = runStore.Close() })
+	must(t, runStore.AddRun(store.RunRecord{ID: "agent#1", BuildID: "1", Status: "SUCCESS", Actor: store.ActorAgent}))
+	must(t, runStore.AddRun(store.RunRecord{ID: "human#2", BuildID: "2", Status: "SUCCESS", Actor: store.ActorHuman}))
+	m := modelForFiltering(t, runStore)
+	drainCmds(t, m, m.Init())
+
+	press := func(k tea.KeyPressMsg) {
+		_, cmd := m.Update(k)
+		drainCmds(t, m, cmd)
+	}
+	openRunner := func() {
+		press(tea.KeyPressMsg{Code: '/', Text: "/"})
+		for range 3 {
+			press(tea.KeyPressMsg{Code: tea.KeyTab})
+		}
+	}
+	assertRows := func(want ...string) {
+		t.Helper()
+		got := make([]string, 0, len(m.runs))
+		for _, run := range m.runs {
+			got = append(got, run.ID)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("query %+v shows %v, want %v", m.query, got, want)
+		}
+	}
+
+	openRunner()
+	view := ansi.Strip(m.View())
+	for _, want := range []string{"▸ Runner: All", "▸ All", "Manual", "Agent"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("Runner editor missing %q", want)
+		}
+	}
+	press(tea.KeyPressMsg{Code: tea.KeyDown})
+	assertRows("human#2")
+	press(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	assertRows("agent#1")
+	press(tea.KeyPressMsg{Code: tea.KeyDown})
+	assertRows("agent#1", "human#2")
+	if m.hasActiveFilter() {
+		t.Error("Runner: All should not count as an active filter")
+	}
+	press(tea.KeyPressMsg{Code: tea.KeyUp})
+	assertRows("agent#1")
+	press(tea.KeyPressMsg{Code: 'k', Text: "k"})
+	assertRows("human#2")
+	press(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if view := ansi.Strip(m.View()); m.filtering || !strings.Contains(view, "Runner: Manual") || !strings.Contains(view, "R resets") {
+		t.Errorf("applying Manual should close the editor and display the active filter:\n%s", view)
+	}
+	before := m.query
+
+	openRunner()
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "▸ Manual") {
+		t.Error("reopened Runner dropdown should select the active Manual filter")
+	}
+	press(tea.KeyPressMsg{Code: tea.KeyDown})
+	assertRows("agent#1")
+	press(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.filtering || m.query != before || m.query != m.preFilterQuery {
+		t.Errorf("Escape should close the editor and restore %+v; got %+v", before, m.query)
+	}
+	assertRows("human#2")
+
+	press(tea.KeyPressMsg{Code: 'R', Text: "R"})
+	assertRows("agent#1", "human#2")
+	if view := ansi.Strip(m.View()); m.query.Actor != "" || strings.Contains(view, "Runner:") || strings.Contains(view, "R resets") {
+		t.Errorf("reset should restore All and remove the active filter summary:\n%s", view)
+	}
+}
+
 func TestStatusShortcut_FocusesStatusInSharedEditor(t *testing.T) {
 	m := modelForFiltering(t, store.New(t.TempDir()))
 	_, cmd := m.Update(tea.KeyPressMsg{Code: 't', Text: "t"})
@@ -685,10 +767,10 @@ func TestFilterSummary_EmptyWhenDefaultQuery(t *testing.T) {
 
 func TestFilterSummary_ShowsActiveFilterAndOrder(t *testing.T) {
 	m := newTestModel(t, store.New(t.TempDir()))
-	m.query = store.RunQuery{Status: "FAILED", SortBy: store.RunSortDuration, Direction: store.SortDescending}
+	m.query = store.RunQuery{Status: "FAILED", Actor: store.ActorAgent, SortBy: store.RunSortDuration, Direction: store.SortDescending}
 
 	got := m.renderFilterSummary(styles.GetTheme(), 80)
-	for _, want := range []string{"Status: Failed", "Order: Duration"} {
+	for _, want := range []string{"Status: Failed", "Runner: Agent", "Order: Duration"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("summary = %q, want it to contain %q", got, want)
 		}
@@ -722,6 +804,26 @@ func TestPollRunsChangedReloadsActiveFilter(t *testing.T) {
 
 	if len(m.runs) != 0 {
 		t.Errorf("m.runs = %+v, want empty after committed run left the filter", m.runs)
+	}
+}
+
+func TestPollRunsChangedPreservesActorFilter(t *testing.T) {
+	runStore := store.New(t.TempDir())
+	t.Cleanup(func() { _ = runStore.Close() })
+	must(t, runStore.AddRun(store.RunRecord{ID: "agent#1", BuildID: "1", Status: "SUCCESS", Actor: store.ActorAgent}))
+	m := newTestModel(t, runStore)
+	m.query.Actor = store.ActorAgent
+	drainCmds(t, m, m.Init())
+	must(t, runStore.AddRun(store.RunRecord{ID: "human#2", BuildID: "2", Status: "SUCCESS"}))
+	must(t, runStore.AddRun(store.RunRecord{ID: "agent#3", BuildID: "3", Status: "SUCCESS", Actor: store.ActorAgent, StartTime: 3000}))
+
+	drainCmds(t, m, m.PollRunsChanged())
+
+	if m.query.Actor != store.ActorAgent || len(m.runs) != 2 || m.runs[0].ID != "agent#3" || m.runs[1].ID != "agent#1" {
+		t.Errorf("poll reload for %+v returned %+v, want both agents and no human runs", m.query, m.runs)
+	}
+	if rec, ok := m.table.Selected(); !ok || rec.ID != "agent#1" {
+		t.Errorf("selected run after poll reload = %+v, want agent#1", rec)
 	}
 }
 

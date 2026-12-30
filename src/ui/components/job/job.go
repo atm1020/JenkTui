@@ -184,8 +184,10 @@ func (m *Model) Init() tea.Cmd {
 	// Acquire before choosing the fetch path: replay can supply runs now,
 	// while a missing/failed watch requires the standalone runs fetch.
 	watchCmd := m.watchJobWindow()
+	fetchCmd := m.fetchJob()
 	return tea.Batch(
-		m.fetchJob(),
+		fetchCmd,
+		m.fetchAgentRunIDs(),
 		watchCmd,
 		m.ensureAnimation(),
 	)
@@ -257,6 +259,8 @@ func (m *Model) handleMsg(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case JobLoadedMsg:
 		return m.handleJobLoadedMsg(msg)
+	case AgentRunsLoadedMsg:
+		return m.handleAgentRunsLoaded(msg)
 	case tea.WindowSizeMsg:
 		m.sections.invalidate()
 		return m.onWindowSizeChanged(msg)
@@ -343,7 +347,49 @@ func (m *Model) handleJobLoadedMsg(msg JobLoadedMsg) tea.Cmd {
 	}
 	m.loading = !m.runsLoaded && m.runsError == ""
 	m.isFavorite = msg.IsFavorite
+	if m.buildsPane != nil && msg.AgentRunIDs != nil {
+		m.buildsPane.setAgentRunIDs(msg.AgentRunIDs)
+	}
 	return m.ensureRunParamsCmd()
+}
+
+// PollRunsChanged reloads agent run badges from runs.db when the poller
+// commits new or updated run observations (including second-process agent runs).
+func (m *Model) PollRunsChanged() tea.Cmd {
+	return m.fetchAgentRunIDs()
+}
+
+func (m *Model) fetchAgentRunIDs() tea.Cmd {
+	if m.ctx == nil || m.ctx.RunStore == nil {
+		return nil
+	}
+	jobURL := m.jobURL()
+	if m.ctx.Jenkins != nil {
+		jobURL = jobref.ToAbsolute(m.ctx.Jenkins.Server, jobURL)
+	}
+	if jobURL == "" {
+		return nil
+	}
+	runStore := m.ctx.RunStore
+	generation := m.requestGeneration
+	return func() tea.Msg {
+		ids, err := runStore.AgentBuildIDsForJob(jobURL)
+		if err != nil {
+			log.Warn("Failed to load agent build IDs", "url", jobURL, "error", err)
+			return nil
+		}
+		return AgentRunsLoadedMsg{Generation: generation, RunIDs: ids}
+	}
+}
+
+func (m *Model) handleAgentRunsLoaded(msg AgentRunsLoadedMsg) tea.Cmd {
+	if msg.Generation != m.requestGeneration || m.buildsPane == nil {
+		return nil
+	}
+	if m.buildsPane.setAgentRunIDs(msg.RunIDs) {
+		m.sections.invalidateBuilds()
+	}
+	return nil
 }
 
 func (m *Model) handleUnsupported(message string) tea.Cmd {
@@ -798,10 +844,15 @@ func (m *Model) fetchJob() tea.Cmd {
 			}
 		}
 		isFavorite := false
+		var agentRunIDs map[string]struct{}
 		if runStore != nil {
 			isFavorite, err = runStore.IsFavorite(j.GetDetails().URL)
 			if err != nil {
 				log.Warn("Failed to check favorite status", "url", j.GetDetails().URL, "error", err)
+			}
+			agentRunIDs, err = runStore.AgentBuildIDsForJob(j.GetDetails().URL)
+			if err != nil {
+				log.Warn("Failed to load agent build IDs", "url", j.GetDetails().URL, "error", err)
 			}
 		}
 		return JobLoadedMsg{
@@ -810,6 +861,7 @@ func (m *Model) fetchJob() tea.Cmd {
 			PipelineRuns:       runs,
 			HasInProgressBuild: m.hasInProgressRun(runs),
 			IsFavorite:         isFavorite,
+			AgentRunIDs:        agentRunIDs,
 		}
 	}
 }

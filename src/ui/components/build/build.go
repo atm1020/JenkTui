@@ -16,6 +16,7 @@ import (
 	"github.com/atm1020/jenktui/src/jobref"
 	"github.com/atm1020/jenktui/src/poll"
 	"github.com/atm1020/jenktui/src/stagegraph"
+	"github.com/atm1020/jenktui/src/store"
 	"github.com/atm1020/jenktui/src/ui/animation"
 	"github.com/atm1020/jenktui/src/ui/buildaction"
 	"github.com/atm1020/jenktui/src/ui/components/dialogs/artifactselector"
@@ -61,6 +62,7 @@ type Model struct {
 	build            *gojenkins.Build
 	startedBy        string
 	startedByDetails string
+	actor            store.Actor
 	spinnerModel     spinner.Model
 	// clock is the page's one animation timer: the loading and header
 	// spinners, the stage pulse, the stage-details step spinner, and the
@@ -211,10 +213,15 @@ func (m *Model) Init() tea.Cmd {
 	}
 	if m.loading {
 		cmds = append(cmds, m.fetchBuild())
-	} else if !m.isTerminal() {
-		cmds = append(cmds, m.watchExactRun())
-		if cmd := m.resumeLiveLog(); cmd != nil {
+	} else {
+		if cmd := m.fetchActor(); cmd != nil {
 			cmds = append(cmds, cmd)
+		}
+		if !m.isTerminal() {
+			cmds = append(cmds, m.watchExactRun())
+			if cmd := m.resumeLiveLog(); cmd != nil {
+				cmds = append(cmds, cmd)
+			}
 		}
 	}
 	if m.startInFullLog && m.logPane != nil && m.logPane.viewer == nil && !m.logPane.loading {
@@ -312,9 +319,53 @@ func (m *Model) IsCapturingInput() bool {
 	return m.logPane != nil && m.logPane.isCapturingInput()
 }
 
+// PollRunsChanged refreshes the build's persisted actor from runs.db when the
+// poller commits run changes.
+func (m *Model) PollRunsChanged() tea.Cmd {
+	return m.fetchActor()
+}
+
+func (m *Model) fetchActor() tea.Cmd {
+	if m.ctx == nil || m.ctx.RunStore == nil || m.pipelineRun.ID == "" {
+		return nil
+	}
+	actorURL := m.jobURL
+	if actorURL == "" && m.pipelineRun.Job != nil && m.pipelineRun.Job.GetDetails() != nil {
+		actorURL = m.pipelineRun.Job.GetDetails().URL
+	}
+	if m.ctx.Jenkins != nil {
+		actorURL = jobref.ToAbsolute(m.ctx.Jenkins.Server, actorURL)
+	}
+	if actorURL == "" {
+		return nil
+	}
+	runStore := m.ctx.RunStore
+	buildID := m.pipelineRun.ID
+	generation := m.fetchGeneration
+	return func() tea.Msg {
+		actor, err := runStore.RunActor(actorURL, buildID)
+		if err != nil {
+			log.Warn("Failed to load build actor", "url", actorURL, "buildID", buildID, "error", err)
+			return nil
+		}
+		return BuildActorLoadedMsg{model: m, Generation: generation, Actor: actor}
+	}
+}
+
+func (m *Model) handleBuildActorLoaded(msg BuildActorLoadedMsg) tea.Cmd {
+	if msg.model != m || msg.Generation != m.fetchGeneration {
+		return nil
+	}
+	if msg.Actor != m.actor {
+		m.actor = msg.Actor
+		m.sections.invalidate()
+	}
+	return nil
+}
+
 func (m *Model) handleMsg(msg tea.Msg) tea.Cmd {
 	switch msg.(type) {
-	case animation.FrameMsg, LiveLogTickMsg, FullLogDownloadedMsg, FullLogReindexedMsg:
+	case animation.FrameMsg, LiveLogTickMsg, FullLogDownloadedMsg, FullLogReindexedMsg, BuildActorLoadedMsg:
 		// Frame ticks, live-log timer ticks, and no-op incremental chunks avoid
 		// invalidating cached sections until visible content actually changes.
 	default:
@@ -327,6 +378,8 @@ func (m *Model) handleMsg(msg tea.Msg) tea.Cmd {
 		return m.handleWindowSizeMsg(msg)
 	case BuildFetchedMsg:
 		return m.handleBuildFetchMsg(msg)
+	case BuildActorLoadedMsg:
+		return m.handleBuildActorLoaded(msg)
 	case GraphTreeFetchedMsg:
 		return m.handleGraphTreeFetched(msg)
 	case animation.FrameMsg:
@@ -485,6 +538,14 @@ func (m *Model) renderBuildInfo(spinnerView string) string {
 	startedByVal := emptyVal
 	if m.startedBy != "" {
 		startedByVal = valStyle.Render(m.startedBy)
+	}
+	if m.actor == store.ActorAgent {
+		agentIcon := t.S().Base.Foreground(t.Info).Render(styles.AgentIcon)
+		if m.startedBy != "" {
+			startedByVal += " " + agentIcon
+		} else {
+			startedByVal = agentIcon
+		}
 	}
 	nodeVal := emptyVal
 	if len(nodes) > 0 {
@@ -1531,6 +1592,7 @@ func (m *Model) handleBuildFetchMsg(msg BuildFetchedMsg) tea.Cmd {
 	m.pluginTree = msg.PluginTree
 	m.startedBy = msg.StartedBy
 	m.startedByDetails = msg.StartedByDetails
+	m.actor = msg.Actor
 	m.build = &msg.Build
 
 	m.loading = false

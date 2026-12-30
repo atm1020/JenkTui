@@ -9,7 +9,10 @@ import (
 	"github.com/atm1020/jenktui/dev/driver"
 )
 
-const scenarioMyRunsActors = "my-runs-actors-second-process"
+const (
+	scenarioMyRunsActors = "my-runs-actors-second-process"
+	myRunsAgentIcon      = "󰚩"
+)
 
 func registerMyRunsActorScenarios(reg *Registry) error {
 	return reg.Register(Scenario{
@@ -50,6 +53,7 @@ func runMyRunsActorsSecondProcess(ctx context.Context, sc *ScenarioContext) erro
 	if err := mustWait(ctx, sess, "verifying human row shows no agent tag",
 		driver.PaneRegion("runs"),
 		driver.Absent("agent"),
+		driver.Absent(myRunsAgentIcon),
 	); err != nil {
 		return err
 	}
@@ -89,24 +93,97 @@ func runMyRunsActorsSecondProcess(ctx context.Context, sc *ScenarioContext) erro
 		return err
 	}
 
-	// Narrowest supported terminal size (80x24): job name truncates first while the agent badge stays visible.
+	// Narrowest supported terminal size (80x24): job name truncates first while the agent icon stays visible.
 	if err := sc.ResizePane(ctx, minTerminalWidth, minTerminalHeight); err != nil {
 		return err
 	}
-	narrowAgentRe := regexp.MustCompile(`…\s+agent\b`)
-	if err := mustWait(ctx, sess, "verifying agent badge survives narrow truncation",
+	narrowAgentRe := regexp.MustCompile(`…\s+` + regexp.QuoteMeta(myRunsAgentIcon) + `\s+#\d+\b`)
+	if err := mustWait(ctx, sess, "verifying agent icon survives narrow truncation",
 		driver.PaneRegion("runs"),
-		driver.Present("agent"),
+		driver.Present(myRunsAgentIcon),
 		driver.PresentRegex(narrowAgentRe),
 	); err != nil {
 		return err
 	}
-	return snap(ctx, sess, "my-runs-actor-narrow")
+	if err := snap(ctx, sess, "my-runs-actor-narrow"); err != nil {
+		return err
+	}
+
+	// Restore wide size, verify Runner filter (Manual / Agent / Reset), then open the agent build and its Job page.
+	if err := sc.ResizePane(ctx, 160, 50); err != nil {
+		return err
+	}
+	if err := sess.SendKeys(ctx, "/", "Tab", "Tab", "Tab", "Down"); err != nil {
+		return fmt.Errorf("filtering My Runs to Manual runner: %w", err)
+	}
+	if err := mustWait(ctx, sess, "verifying Runner: Manual hides agent row",
+		driver.PaneRegion("runs"),
+		driver.Present(favoritesJobName),
+		driver.Absent(webappJobName),
+	); err != nil {
+		return err
+	}
+	if err := sess.SendKeys(ctx, "Down", "Enter"); err != nil {
+		return fmt.Errorf("filtering My Runs to Agent runner: %w", err)
+	}
+	if err := mustWait(ctx, sess, "verifying Runner: Agent summary and row",
+		driver.PaneRegion("my runs"),
+		driver.Present("Runner: Agent"),
+	); err != nil {
+		return err
+	}
+	if err := mustWait(ctx, sess, "verifying Runner: Agent shows only agent row",
+		driver.PaneRegion("runs"),
+		driver.Present(webappJobName),
+		driver.Present(myRunsAgentIcon),
+		driver.Absent(favoritesJobName),
+	); err != nil {
+		return err
+	}
+	if err := snap(ctx, sess, "my-runs-runner-filter-agent"); err != nil {
+		return err
+	}
+	if err := sess.SendKeys(ctx, "R"); err != nil {
+		return fmt.Errorf("resetting My Runs Runner filter: %w", err)
+	}
+	if err := mustWait(ctx, sess, "verifying R restores both runs",
+		driver.PaneRegion("runs"),
+		driver.Present(webappJobName),
+		driver.Present(favoritesJobName),
+	); err != nil {
+		return err
+	}
+	if err := sess.SendKeys(ctx, "g", "Enter"); err != nil {
+		return fmt.Errorf("opening agent build from My Runs: %w", err)
+	}
+	buildAgentRe := regexp.MustCompile(`Started by:.*` + regexp.QuoteMeta(myRunsAgentIcon))
+	if err := mustWait(ctx, sess, "verifying Build page shows agent icon next to Started by",
+		driver.PaneRegion("build"),
+		driver.Present(fmt.Sprintf("Build #%d", webappBefore.NextBuildNumber)),
+		driver.PresentRegex(buildAgentRe),
+	); err != nil {
+		return err
+	}
+	if err := snap(ctx, sess, "build-page-agent-icon"); err != nil {
+		return err
+	}
+
+	if err := sess.SendKeys(ctx, "C-j"); err != nil {
+		return fmt.Errorf("opening Job page from agent build: %w", err)
+	}
+	jobAgentRe := regexp.MustCompile(fmt.Sprintf(`#%d\s+%s`, webappBefore.NextBuildNumber, regexp.QuoteMeta(myRunsAgentIcon)))
+	if err := mustWait(ctx, sess, "verifying Job page builds pane shows agent icon",
+		driver.PaneRegion("[1] builds"),
+		driver.PresentRegex(jobAgentRe),
+	); err != nil {
+		return err
+	}
+	return snap(ctx, sess, "job-page-agent-icon")
 }
 
 func myRunsAgentRowPattern(shortJob string, number int64, status string) *regexp.Regexp {
-	return regexp.MustCompile(fmt.Sprintf(`%s\s+agent\s+#%d\s+\S+\s+%s\b`,
-		regexp.QuoteMeta(shortJob), number, regexp.QuoteMeta(status)))
+	return regexp.MustCompile(fmt.Sprintf(`%s\s+%s\s+#%d\s+\S+\s+%s\b`,
+		regexp.QuoteMeta(shortJob), regexp.QuoteMeta(myRunsAgentIcon), number, regexp.QuoteMeta(status)))
 }
 
 func verifyActorPersistenceAndJenkins(ctx context.Context, sess DriverSession, humanNum, agentNum, agentQueueID int64) error {

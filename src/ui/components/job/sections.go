@@ -40,6 +40,7 @@ type buildRowKey struct {
 	run      *gojenkins.PipelineRun
 	selected bool
 	focused  bool
+	agent    bool
 	theme    *styles.Theme
 	width    int
 	cols     buildsColumns
@@ -396,6 +397,7 @@ func (b *buildsPane) visibleContentBlock(
 			run:      run,
 			selected: idx == b.selectedIdx,
 			focused:  b.isFocused,
+			agent:    b.isAgentRun(run),
 			theme:    key.theme,
 			width:    iw,
 			cols:     cols,

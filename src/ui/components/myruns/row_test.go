@@ -163,19 +163,20 @@ func TestAgentTag(t *testing.T) {
 		rec := store.RunRecord{ID: "a#7", JobName: "folder > a-rather-long-job-name", BuildID: "7", Status: "SUCCESS", EndTime: 1, Actor: actor}
 		return ansi.Strip(renderRunRow(rec, table.Row{Width: innerW, Base: base}, layoutColumns(innerW), "", ""))
 	}
+	wantIcon := " " + styles.AgentIcon + " #7 "
 	for _, innerW := range []int{40, 62, 78, 118, 158} {
 		agent, human := render(store.ActorAgent, innerW), render(store.ActorHuman, innerW)
-		if !strings.Contains(agent, " agent #7 ") || !strings.Contains(agent, "folder") {
-			t.Errorf("innerW=%d: agent row = %q, want the job name and the tag beside the build", innerW, agent)
+		if !strings.Contains(agent, wantIcon) || !strings.Contains(agent, "folder") || strings.Contains(agent, "agent") {
+			t.Errorf("innerW=%d: agent row = %q, want the job name and %q beside the build without text", innerW, agent, wantIcon)
 		}
-		if human != render("", innerW) || strings.Contains(human, "human") || strings.Contains(human, "agent") {
-			t.Errorf("innerW=%d: human row = %q, want no label", innerW, human)
+		if human != render("", innerW) || strings.Contains(human, "human") || strings.Contains(human, "agent") || strings.Contains(human, styles.AgentIcon) {
+			t.Errorf("innerW=%d: human row = %q, want no label or agent icon", innerW, human)
 		}
 		if ansi.StringWidth(agent) != ansi.StringWidth(human) {
-			t.Errorf("innerW=%d: the tag moved the columns", innerW)
+			t.Errorf("innerW=%d: the icon moved the columns", innerW)
 		}
 	}
-	if tiny := render(store.ActorAgent, 14); !strings.Contains(tiny, "folder") || strings.Contains(tiny, "agent") {
+	if tiny := render(store.ActorAgent, 14); !strings.Contains(tiny, "folder") || strings.Contains(tiny, "agent") || strings.Contains(tiny, styles.AgentIcon) {
 		t.Errorf("tiny row = %q, want the job name to win", tiny)
 	}
 }

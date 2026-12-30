@@ -55,6 +55,7 @@ func runStoreUpgradeV1(ctx context.Context, sc *ScenarioContext) error {
 		driver.Present("legacy-alpha"),
 		driver.Present("legacy-beta"),
 		driver.Absent("agent"),
+		driver.Absent(myRunsAgentIcon),
 	); err != nil {
 		return err
 	}

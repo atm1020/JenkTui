@@ -1,6 +1,7 @@
 package store
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/atm1020/jenktui/src/buildstatus"
@@ -112,6 +113,41 @@ func TestQueryRuns_CombinedNameBuildStatus(t *testing.T) {
 	}
 	if len(runs) != 1 || runs[0].ID != "a#1" {
 		t.Errorf("runs = %+v, want only a#1", runs)
+	}
+}
+
+func TestQueryRuns_ActorFilter(t *testing.T) {
+	s := newTestStore(t)
+	agent := queryRun("a", "deploy-prod", "42", "FAILED")
+	agent.Actor = ActorAgent
+	human := queryRun("b", "deploy-test", "42", "FAILED")
+	human.Actor = ActorHuman
+	wrongName := queryRun("c", "build-app", "42", "FAILED")
+	wrongBuild := queryRun("d", "deploy-prod", "73", "FAILED")
+	wrongStatus := queryRun("e", "deploy-prod", "142", "SUCCESS")
+	wrongName.Actor, wrongBuild.Actor, wrongStatus.Actor = ActorAgent, ActorAgent, ActorAgent
+	for _, run := range []RunRecord{agent, human, wrongName, wrongBuild, wrongStatus, queryRun("f", "build-app", "43", "SUCCESS")} {
+		must(t, s.AddRun(run))
+	}
+
+	for _, tt := range []struct {
+		name string
+		q    RunQuery
+		want []string
+	}{
+		{"All", RunQuery{}, []string{"a", "b", "c", "d", "e", "f"}},
+		{"Agent", RunQuery{Actor: ActorAgent}, []string{"a", "c", "d", "e"}},
+		{"Human including default actor", RunQuery{Actor: ActorHuman}, []string{"b", "f"}},
+		{"Agent with name, build and status", RunQuery{Actor: ActorAgent, JobName: "deploy", BuildID: "#42", Status: "FAILED"}, []string{"a"}},
+		{"Human with name, build and status", RunQuery{Actor: ActorHuman, JobName: "deploy", BuildID: "#42", Status: "FAILED"}, []string{"b"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			runs, err := s.QueryRuns(tt.q)
+			must(t, err)
+			if got := ids(runs); !slices.Equal(got, tt.want) {
+				t.Errorf("QueryRuns(%+v) returned IDs %v, want %v", tt.q, got, tt.want)
+			}
+		})
 	}
 }
 

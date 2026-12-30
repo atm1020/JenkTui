@@ -12,10 +12,19 @@ type JobLoadedMsg struct {
 	PipelineRuns       []gojenkins.PipelineRun
 	HasInProgressBuild bool
 	IsFavorite         bool
+	AgentRunIDs        map[string]struct{}
 	RedirectTarget     *jobref.Target
 	UnsupportedMessage string
 	Error              error
 	ErrorTitle         string
+}
+
+// AgentRunsLoadedMsg delivers the set of agent-started build IDs read from
+// runs.db for the current job so [1] builds can badge them without extra
+// Jenkins requests.
+type AgentRunsLoadedMsg struct {
+	Generation int
+	RunIDs     map[string]struct{}
 }
 
 type OpenScriptViewMsg struct {
