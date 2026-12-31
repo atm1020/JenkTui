@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -813,5 +814,171 @@ func TestSuiteControlledFailureRetainsEvidenceAndVerdict(t *testing.T) {
 	}
 	if disk.Environment == nil || disk.Environment.ContainerName == "" || disk.Environment.JenkinsVersion == "" {
 		t.Fatalf("expected resolved environment identity in summary.json, got %+v", disk.Environment)
+	}
+}
+
+func TestSmokeBackendReadsStartupFactsFromProvenance(t *testing.T) {
+	t.Parallel()
+
+	jenkins := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/generateNewToken") {
+			_, _ = io.WriteString(w, `{"status":"ok","data":{"tokenValue":"per-run-token"}}`)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer jenkins.Close()
+
+	dir := t.TempDir()
+	// Stands in for dev/smoke: writes provenance to the -provenance-out path.
+	script := filepath.Join(dir, "smoke-cli")
+	body := `#!/bin/sh
+while [ "$1" != -provenance-out ]; do shift; done
+cat >"$2" <<'JSON'
+{"jenkins_url":"` + jenkins.URL + `","jenkins_version":"2.541.2","startup_mode":"cold-seeded","fixture_image_hash":"cca2cac5e9bff739","fallback_reason":"no image"}
+JSON
+`
+	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	info, err := (&SmokeCLIBackend{smokeBin: script}).Start(context.Background(), EnvStartOptions{
+		RepoRoot: dir, StateDir: dir, ProvenanceOut: filepath.Join(dir, "provenance.json"),
+		SeedProfile: SeedProfileSmoke, Port: 18080, Stdout: io.Discard, Stderr: io.Discard,
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	want := StartupFacts{StartupMode: "cold-seeded", FixtureImageHash: "cca2cac5e9bff739", FallbackReason: "no image"}
+	if info.StartupFacts != want {
+		t.Fatalf("startup facts = %+v, want %+v", info.StartupFacts, want)
+	}
+}
+
+func TestSuiteRecordsStartupFacts(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		facts   StartupFacts
+		wantLog string
+		want    StartupFacts
+	}{
+		{name: "unknown mode"},
+		{
+			name:    "pre-seeded",
+			facts:   StartupFacts{StartupMode: "pre-seeded", FixtureImageHash: "cca2cac5e9bff739"},
+			wantLog: ", mode=pre-seeded, fixture image hash=cca2cac5e9bff739\n",
+			want:    StartupFacts{StartupMode: "pre-seeded", FixtureImageHash: "cca2cac5e9bff739"},
+		},
+		{
+			name: "fallback with secrets",
+			facts: StartupFacts{
+				StartupMode:    "cold-seeded",
+				FallbackReason: "seed failed:\n\tsuper-secret-token password=hunter2 http://admin:hunter3@127.0.0.1/job",
+			},
+			wantLog: ", mode=cold-seeded, fallback reason: seed failed: [REDACTED] password=[REDACTED] http://[REDACTED]@127.0.0.1/job\n",
+			want: StartupFacts{
+				StartupMode:    "cold-seeded",
+				FallbackReason: "seed failed: [REDACTED] password=[REDACTED] http://[REDACTED]@127.0.0.1/job",
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			env := &fakeEnvBackend{startFn: func(context.Context, EnvStartOptions) (EnvInfo, error) {
+				return EnvInfo{Token: "super-secret-token", StartupFacts: tc.facts}, nil
+			}}
+			reg := testRegistry(t, Scenario{ID: "alpha", Suite: "smoke", SeedProfile: SeedProfileSmoke, Run: noopRun})
+			var log bytes.Buffer
+			report, err := NewSuiteRunner(reg, SuiteConfig{
+				RepoRoot: t.TempDir(), StateRoot: t.TempDir(), EvidenceRoot: t.TempDir(),
+				Selection: Selection{ScenarioIDs: []string{"alpha"}},
+				Env:       env,
+				Stdout:    &log,
+				Builder:   func(_ context.Context, _, out string) (string, error) { return out, nil },
+			}).Run(context.Background())
+			if err != nil {
+				t.Fatalf("Run: %v\n%s", err, log.String())
+			}
+			if tc.wantLog == "" && strings.Contains(log.String(), "mode=") || !strings.Contains(log.String(), tc.wantLog) {
+				t.Errorf("log, want %q:\n%s", tc.wantLog, log.String())
+			}
+			raw, err := os.ReadFile(filepath.Join(report.EvidenceDir, "summary.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == (StartupFacts{}) && bytes.Contains(raw, []byte("startup_mode")) {
+				t.Errorf("summary.json names an unknown mode:\n%s", raw)
+			}
+			var parsed SuiteReport
+			if err := json.Unmarshal(raw, &parsed); err != nil {
+				t.Fatal(err)
+			}
+			if parsed.Environment == nil || parsed.Environment.StartupFacts != tc.want {
+				t.Errorf("summary.json environment = %+v, want %+v", parsed.Environment, tc.want)
+			}
+		})
+	}
+}
+
+// From a failing dev/smoke process to everything the suite keeps: its stderr is
+// for the console only.
+func TestSuiteKeepsHelperStderrOutOfTheReport(t *testing.T) {
+	t.Parallel()
+
+	const sentinel = "made-up-sentinel-4711"
+	dir, failures := t.TempDir(), t.TempDir()
+	script := filepath.Join(dir, "smoke-cli")
+	body := "#!/bin/sh\n[ \"$1\" = up ] || exit 0\necho " + sentinel + " >&2\nexit 7\n"
+	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	reg := testRegistry(t, Scenario{ID: "alpha", Suite: "smoke", SeedProfile: SeedProfileSmoke, Run: noopRun})
+	var log, console bytes.Buffer
+	report, err := NewSuiteRunner(reg, SuiteConfig{
+		RepoRoot: dir, StateRoot: t.TempDir(), EvidenceRoot: t.TempDir(), FailureOutput: failures,
+		Selection: Selection{ScenarioIDs: []string{"alpha"}},
+		Env:       &SmokeCLIBackend{smokeBin: script},
+		Stdout:    &log,
+		Stderr:    &console,
+		Builder:   func(_ context.Context, _, out string) (string, error) { return out, nil },
+	}).Run(context.Background())
+	if err == nil {
+		t.Fatalf("Run succeeded:\n%s", log.String())
+	}
+	if want := "dev/smoke up failed: exit status 7 (details are in the console output)"; !strings.Contains(report.Error, want) {
+		t.Errorf("report error = %q, want %q", report.Error, want)
+	}
+	if !strings.Contains(console.String(), sentinel) {
+		t.Errorf("console lost the detail:\n%s", console.String())
+	}
+	if strings.Contains(err.Error()+report.Error+log.String(), sentinel) {
+		t.Errorf("stderr left the console:\n%v\n%s\n%s", err, report.Error, log.String())
+	}
+	kept := 0
+	for _, root := range []string{report.EvidenceDir, failures} {
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			kept++
+			if bytes.Contains(raw, []byte(sentinel)) {
+				t.Errorf("%s holds the helper's stderr", path)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if kept == 0 {
+		t.Error("no summary or bundle file was written")
 	}
 }

@@ -17,14 +17,17 @@ type suiteSummary struct {
 	Canceled    bool   `json:"canceled"`
 	Error       string `json:"error"`
 	Environment *struct {
-		InstanceID     string `json:"instance_id"`
-		ContainerName  string `json:"container_name"`
-		VolumeName     string `json:"volume_name"`
-		Image          string `json:"image"`
-		JenkinsURL     string `json:"jenkins_url"`
-		JenkinsVersion string `json:"jenkins_version"`
-		FixtureVersion string `json:"fixture_version"`
-		SeedProfile    string `json:"seed_profile"`
+		InstanceID       string `json:"instance_id"`
+		ContainerName    string `json:"container_name"`
+		VolumeName       string `json:"volume_name"`
+		Image            string `json:"image"`
+		JenkinsURL       string `json:"jenkins_url"`
+		JenkinsVersion   string `json:"jenkins_version"`
+		FixtureVersion   string `json:"fixture_version"`
+		SeedProfile      string `json:"seed_profile"`
+		StartupMode      string `json:"startup_mode"`
+		FixtureImageHash string `json:"fixture_image_hash"`
+		FallbackReason   string `json:"fallback_reason"`
 	} `json:"environment"`
 	Counts struct {
 		Selected        int `json:"selected"`
@@ -88,6 +91,16 @@ func formatSummaryReport(path string, w io.Writer) error {
 	if e := s.Environment; e != nil {
 		fmt.Fprintf(&b, "- Environment: jenkins=%s, seed=%s, fixture=%s, image=%s, container=`%s`, volume=`%s`, url=`%s`\n",
 			e.JenkinsVersion, e.SeedProfile, e.FixtureVersion, e.Image, e.ContainerName, e.VolumeName, e.JenkinsURL)
+		if e.StartupMode != "" {
+			fmt.Fprintf(&b, "- Jenkins startup: mode=%s", e.StartupMode)
+			if e.FixtureImageHash != "" {
+				fmt.Fprintf(&b, ", fixture image hash=`%s`", e.FixtureImageHash)
+			}
+			if e.FallbackReason != "" {
+				fmt.Fprintf(&b, ", fallback reason: %s", strings.Join(strings.Fields(e.FallbackReason), " "))
+			}
+			b.WriteString("\n")
+		}
 	} else {
 		b.WriteString("- Environment: not started\n")
 	}

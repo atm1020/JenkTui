@@ -322,6 +322,10 @@ func TestCollectFailureBundleSanitizesManifestAndSummary(t *testing.T) {
 			ContainerName: "ctr-" + sentinel,
 			Token:         sentinel,
 			SeedProfile:   SeedProfileSmoke,
+			StartupFacts: StartupFacts{
+				StartupMode:    "cold-seeded",
+				FallbackReason: "docker: " + sentinel + "\nat " + fakeHome + " https://user:pw-in-url@registry.test/v2",
+			},
 		},
 		EnvImage:      "img-" + sentinel,
 		OriginalError: errors.New("unknown failure"),
@@ -347,6 +351,10 @@ func TestCollectFailureBundleSanitizesManifestAndSummary(t *testing.T) {
 		if strings.Contains(string(data), fakeHome) {
 			t.Errorf("raw real home path leaked into %s:\n%s", rel, string(data))
 		}
+	}
+	reason := manifest.Environment.FallbackReason
+	if strings.Contains(reason, "\n") || strings.Contains(reason, "pw-in-url") || !strings.HasPrefix(reason, "docker: ") {
+		t.Errorf("fallback reason not sanitized to one line: %q", reason)
 	}
 	if strings.Contains(manifest.Scenario.Description, sentinel) {
 		t.Errorf("returned manifest.Scenario.Description contains sentinel: %q", manifest.Scenario.Description)

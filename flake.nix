@@ -22,6 +22,7 @@
             golangci-lint
             gofumpt
             go-task
+            jq
             delve
             tmux
             vhs

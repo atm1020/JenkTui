@@ -521,6 +521,11 @@ tasks:
     cmds:
       - go run ./dev/smoke up {{.CLI_ARGS}}
 
+  jenkins:smoke:image:
+    desc: Build the local seeded smoke Jenkins image tagged by the source hash (use -- -force to rebuild)
+    cmds:
+      - go run ./dev/smoke build-image {{.CLI_ARGS}}
+
   jenkins:smoke:verify:
     desc: Verify readiness and clean smoke fixture state on an owned disposable Jenkins LTS instance (fails once QA/smoke-tests or quick-health-check has builds until reset)
     cmds:

@@ -217,6 +217,7 @@ func CollectFailureBundle(ctx context.Context, req BundleCollectRequest) (Failur
 			Image:          firstNonEmpty(req.EnvImage, req.Env.Image),
 			OS:             runtime.GOOS,
 			Arch:           runtime.GOARCH,
+			StartupFacts:   req.Env.StartupFacts,
 		},
 		Terminal: term,
 		Timing: BundleTimingInfo{
@@ -502,6 +503,7 @@ func sanitizeManifest(san *Sanitizer, m FailureBundleManifest) FailureBundleMani
 	m.Environment.Image, _ = san.SanitizeText(m.Environment.Image)
 	m.Environment.OS, _ = san.SanitizeText(m.Environment.OS)
 	m.Environment.Arch, _ = san.SanitizeText(m.Environment.Arch)
+	m.Environment.StartupFacts = m.Environment.sanitized(san)
 
 	m.Terminal.Term, _ = san.SanitizeText(m.Terminal.Term)
 	m.Terminal.ColorTerm, _ = san.SanitizeText(m.Terminal.ColorTerm)

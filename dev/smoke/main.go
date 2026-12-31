@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -10,11 +11,13 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -23,17 +26,23 @@ const (
 	defaultSmokePort  = 18080
 	defaultSmokeImage = "docker-jenkins-lts:latest"
 
-	smokePrefix      = "jenktui-smoke-"
-	labelManagedKey  = "jenktui.managed"
-	labelManagedVal  = "true"
-	labelPurposeKey  = "jenktui.purpose"
-	labelPurposeVal  = "smoke"
-	labelSmokeIDKey  = "jenktui.smoke.id"
-	labelProjectKey  = "jenktui.smoke.project"
+	smokePrefix     = "jenktui-smoke-"
+	labelManagedKey = "jenktui.managed"
+	labelManagedVal = "true"
+	labelPurposeKey = "jenktui.purpose"
+	labelPurposeVal = "smoke"
+	labelSmokeIDKey = "jenktui.smoke.id"
+	labelProjectKey = "jenktui.smoke.project"
+	// labelFixtureKey holds the hash a seeded image was built from.
+	labelFixtureKey  = "jenktui.smoke.fixture"
 	noopSeedRelPath  = "dev/docker/smoke-noop-seed.groovy"
 	pluginsRelPath   = "dev/docker/plugins.txt"
 	refPluginsPath   = "/usr/share/jenkins/ref/plugins.txt"
 	refSeedMountPath = "/usr/share/jenkins/ref/init.groovy.d/seed.groovy"
+
+	// seededStartLimit bounds the start of a seeded image, so that a Jenkins
+	// that hangs leaves time for the cold start.
+	seededStartLimit = 2 * time.Minute
 )
 
 var (
@@ -68,6 +77,8 @@ func (execRunner) Run(ctx context.Context, dir string, name string, args ...stri
 	var outBuf, errBuf bytes.Buffer
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &errBuf
+	// A killed command can leave a child that holds the output open.
+	cmd.WaitDelay = 3 * time.Second
 	err := cmd.Run()
 	return outBuf.String(), errBuf.String(), err
 }
@@ -79,6 +90,7 @@ type smokeResources struct {
 	Volume    string
 	Port      int
 	URL       string
+	Attempt   string // random per up, labels what it creates
 }
 
 func resolveResources(id string, port int) (smokeResources, error) {
@@ -183,6 +195,10 @@ type combinedProvenance struct {
 	Folders         []string             `json:"folders"`
 	MobileApp       seedMobileAppState   `json:"mobile_app"`
 	SmokeTests      seedSmokeTestsStatus `json:"smoke_tests"`
+	// How the container was started. A later up or verify reports the same.
+	StartupMode      string `json:"startup_mode"`
+	FixtureImageHash string `json:"fixture_image_hash,omitempty"`
+	FallbackReason   string `json:"fallback_reason,omitempty"`
 }
 
 type upOptions struct {
@@ -193,9 +209,11 @@ type upOptions struct {
 	pollInterval  time.Duration
 	fresh         bool
 	verifyOnly    bool
+	disposable    bool // the caller removes the resources, so print no hint
 	provenanceOut string
 	jsonOut       bool
 	repoRoot      string
+	seedBinary    string // compiled dev/seed, empty to go run it
 	stdout        io.Writer
 	stderr        io.Writer
 }
@@ -214,12 +232,66 @@ func runCLI(ctx context.Context, args []string, runner cmdRunner, stdout, stderr
 	subArgs := args[1:]
 
 	switch sub {
+	case "tag":
+		if len(subArgs) > 0 {
+			fmt.Fprintf(stderr, "unexpected arguments: %v\n", subArgs)
+			return 2
+		}
+		repoRoot, err := findRepoRoot()
+		if err != nil {
+			fmt.Fprintf(stderr, "Failed to locate repository root: %v\n", err)
+			return 1
+		}
+		tag, err := seededImageTag(ctx, repoRoot)
+		if err != nil {
+			fmt.Fprintf(stderr, "smoke tag failed: %v\n", err)
+			return 1
+		}
+		fmt.Fprintln(stdout, tag)
+		return 0
+
+	case "build-image":
+		fs := flag.NewFlagSet(sub, flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		portFlag := fs.Int("port", 0, "Loopback host port for the build container (0 picks a free one)")
+		forceFlag := fs.Bool("force", false, "Rebuild even if the seeded image tag already exists")
+		timeoutFlag := fs.Duration("timeout", 10*time.Minute, "Bounded timeout for Jenkins readiness and seeding")
+		pollFlag := fs.Duration("poll-interval", 2*time.Second, "Poll interval for readiness and build completion")
+		if err := fs.Parse(subArgs); err != nil {
+			return 2
+		}
+		if fs.NArg() > 0 {
+			fmt.Fprintf(stderr, "unexpected arguments: %v\n", fs.Args())
+			return 2
+		}
+		repoRoot, err := findRepoRoot()
+		if err != nil {
+			fmt.Fprintf(stderr, "Failed to locate repository root: %v\n", err)
+			return 1
+		}
+		ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := buildSeededImage(ctx, runner, buildOptions{
+			port:         *portFlag,
+			force:        *forceFlag,
+			dockerHost:   os.Getenv("DOCKER_HOST"),
+			timeout:      *timeoutFlag,
+			pollInterval: *pollFlag,
+			repoRoot:     repoRoot,
+			stdout:       stdout,
+			stderr:       stderr,
+		}); err != nil {
+			fmt.Fprintf(stderr, "smoke build-image failed: %v\n", err)
+			return 1
+		}
+		return 0
+
 	case "up", "verify":
 		fs := flag.NewFlagSet(sub, flag.ContinueOnError)
 		fs.SetOutput(stderr)
 		idFlag := fs.String("id", envOr("JENKTUI_SMOKE_ID", defaultSmokeID), "Disposable smoke instance ID (creates jenktui-smoke-<id>)")
 		portFlag := fs.Int("port", envOrInt("JENKTUI_SMOKE_PORT", defaultSmokePort), "Loopback host port to bind 127.0.0.1:<port>:8080")
-		imageFlag := fs.String("image", envOr("JENKTUI_SMOKE_IMAGE", defaultSmokeImage), "Existing local Jenkins LTS Docker image to reuse")
+		imageFlag := fs.String("image", envOr("JENKTUI_SMOKE_IMAGE", ""), "Local Jenkins LTS image to start and seed (default: the matching seeded image, else "+defaultSmokeImage+")")
 		timeoutFlag := fs.Duration("timeout", 5*time.Minute, "Bounded timeout for authenticated readiness and fixture verification")
 		pollFlag := fs.Duration("poll-interval", 2*time.Second, "Poll interval for readiness and build verification")
 		freshFlag := fs.Bool("fresh", false, "Remove owned disposable smoke container and volume first (up only)")
@@ -335,6 +407,9 @@ Commands:
   verify  Verify readiness and fixture state on an existing owned smoke instance
   down    Stop and remove only the owned disposable smoke container and volume
   status  Show status of the owned disposable smoke container and volume
+  tag     Print the seeded image tag for the current sources (needs no Docker)
+  build-image
+          Build the local seeded image with that tag
 `)
 }
 
@@ -356,77 +431,168 @@ func runUpOrVerify(ctx context.Context, runner cmdRunner, opts upOptions) (combi
 		logOut = opts.stderr
 	}
 
-	imageInfo, err := inspectLocalImage(ctx, runner, opts.image)
-	if err != nil {
-		return combinedProvenance{}, err
+	if opts.image != "" {
+		if _, err := inspectLocalImage(ctx, runner, opts.image); err != nil {
+			return combinedProvenance{}, err
+		}
 	}
 
-	reused := false
-	createdOrStarted := false
+	plan := startPlan{image: opts.image}
 	if !opts.verifyOnly {
 		if opts.fresh {
 			if err := teardownOwnedResources(ctx, runner, res, logOut); err != nil {
 				return combinedProvenance{}, err
 			}
 		}
-
-		var startErr error
-		reused, createdOrStarted, startErr = ensureOwnedContainer(ctx, runner, res, opts.image, opts.repoRoot, logOut)
-		if startErr != nil {
-			if createdOrStarted {
-				printFailedUpHint(opts.stderr, res.ID)
-			}
-			return combinedProvenance{}, startErr
-		}
-	} else {
-		info, exists, err := inspectContainer(ctx, runner, res.Container)
+		_, exists, err := inspectContainer(ctx, runner, res.Container)
 		if err != nil {
 			return combinedProvenance{}, err
 		}
-		if !exists {
-			return combinedProvenance{}, fmt.Errorf("owned smoke container %q does not exist", res.Container)
+		// Set after -fresh, which also removes what earlier runs created.
+		res.Attempt = rand.Text()
+		if opts.image == "" && !exists {
+			plan, err = planNewContainer(ctx, runner, res, opts.repoRoot, logOut, opts.stderr)
+			if err != nil {
+				return combinedProvenance{}, err
+			}
 		}
-		if err := verifyOwnershipLabels("container", res.Container, res.ID, info.Config.Labels); err != nil {
-			return combinedProvenance{}, err
-		}
-		if err := verifyBoundPort(res, info); err != nil {
-			return combinedProvenance{}, err
-		}
-		if !info.State.Running {
-			return combinedProvenance{}, fmt.Errorf("owned smoke container %q is not running (status=%s)", res.Container, info.State.Status)
-		}
-		reused = true
 	}
 
-	failWithHint := func(err error) (combinedProvenance, error) {
-		if !opts.verifyOnly && createdOrStarted {
+	attemptCtx, cancel := ctx, context.CancelFunc(func() {})
+	if plan.preSeeded {
+		if opts.seedBinary == "" {
+			// go run does not pass a kill on to the seed, so the deadline needs
+			// the seed compiled.
+			dir, err := os.MkdirTemp("", "jenktui-smoke-seed-*")
+			if err != nil {
+				return combinedProvenance{}, err
+			}
+			defer os.RemoveAll(dir)
+			opts.seedBinary = filepath.Join(dir, "seed")
+			if _, stderr, err := runner.Run(ctx, opts.repoRoot,
+				"go", "build", "-mod=readonly", "-o", opts.seedBinary, "./dev/seed"); err != nil {
+				fmt.Fprint(opts.stderr, stderr)
+				return combinedProvenance{}, fmt.Errorf("compiling dev/seed: %w", err)
+			}
+		}
+		attemptCtx, cancel = context.WithTimeout(ctx, min(seededStartLimit, opts.timeout))
+	}
+	combined, createdOrStarted, err := startAndCheck(attemptCtx, runner, opts, res, plan, logOut)
+	timedOut := errors.Is(attemptCtx.Err(), context.DeadlineExceeded)
+	cancel()
+	// A matching image that does not work gets one cold start on new resources.
+	// A start that timed out may have created something without reporting it.
+	if err != nil && plan.preSeeded && (createdOrStarted || timedOut) && ctx.Err() == nil {
+		fmt.Fprintln(opts.stderr, err)
+		failed := "failed to start or to pass its check"
+		if timedOut {
+			failed = "did not start and pass its check in time"
+		}
+		plan = coldStart(plan.hash, "image %s %s", plan.image, failed)
+		plan.announceCold(logOut)
+		if removeErr := teardownOwnedResources(ctx, runner, res, logOut); removeErr != nil {
+			err = errors.Join(err, removeErr)
+		} else if _, baseErr := inspectLocalImage(ctx, runner, plan.image); baseErr != nil {
+			return combinedProvenance{}, errors.Join(err, baseErr)
+		} else {
+			combined, createdOrStarted, err = startAndCheck(ctx, runner, opts, res, plan, logOut)
+		}
+	}
+	if err == nil && opts.provenanceOut != "" {
+		if err = writeJSONFile(opts.provenanceOut, combined); err != nil {
+			err = fmt.Errorf("writing provenance to %s: %w", opts.provenanceOut, err)
+		}
+	}
+	if err != nil {
+		if createdOrStarted && !opts.disposable {
 			printFailedUpHint(opts.stderr, res.ID)
 		}
 		return combinedProvenance{}, err
 	}
+	return combined, nil
+}
+
+// startAndCheck brings the container up (or, for verify, finds it), runs the
+// seed or its baseline check and describes the result. It also reports whether
+// it created or started anything.
+func startAndCheck(
+	ctx context.Context,
+	runner cmdRunner,
+	opts upOptions,
+	res smokeResources,
+	plan startPlan,
+	logOut io.Writer,
+) (combinedProvenance, bool, error) {
+	reused := false
+	createdOrStarted := false
+	fail := func(err error) (combinedProvenance, bool, error) {
+		return combinedProvenance{}, createdOrStarted, err
+	}
+	if !opts.verifyOnly {
+		var err error
+		reused, createdOrStarted, err = ensureOwnedContainer(ctx, runner, res, plan, opts.repoRoot, logOut)
+		if err != nil {
+			return fail(err)
+		}
+	}
+	info, exists, err := inspectContainer(ctx, runner, res.Container)
+	if err != nil {
+		return fail(err)
+	}
+	if !exists {
+		return fail(fmt.Errorf("owned smoke container %q does not exist", res.Container))
+	}
+	if opts.verifyOnly {
+		if err := verifyOwnershipLabels("container", res.Container, res.ID, info.Config.Labels); err != nil {
+			return fail(err)
+		}
+		if err := verifyBoundPort(res, info); err != nil {
+			return fail(err)
+		}
+		if !info.State.Running {
+			return fail(fmt.Errorf("owned smoke container %q is not running (status=%s)", res.Container, info.State.Status))
+		}
+		reused = true
+	}
+	// The image the container really runs, which may not be the one asked for.
+	imageInfo, err := inspectLocalImage(ctx, runner, info.Image)
+	if err != nil {
+		return fail(err)
+	}
+	imageInfo.Ref = containerImageRef(info)
+	if plan.imageID != "" && info.Image != plan.imageID {
+		return fail(fmt.Errorf("container %q runs image %s, not the checked %s", res.Container, info.Image, plan.imageID))
+	}
 
 	seedProvPath, cleanupProv, err := tempProvenancePath()
 	if err != nil {
-		return failWithHint(err)
+		return fail(err)
 	}
 	defer cleanupProv()
 
-	seedArgs := []string{
-		"run", "./dev/seed",
+	seedName, seedArgs := "go", []string{"run", "./dev/seed"}
+	if opts.seedBinary != "" {
+		seedName, seedArgs = opts.seedBinary, nil
+	}
+	seedArgs = append(seedArgs,
 		"-url", res.URL,
 		"-user", "admin",
 		"-pass", "admin",
 		"-timeout", opts.timeout.String(),
 		"-poll-interval", opts.pollInterval.String(),
 		"-provenance-out", seedProvPath,
-	}
-	if opts.verifyOnly {
+	)
+	if opts.verifyOnly || plan.preSeeded {
 		seedArgs = append(seedArgs, "-verify-only")
+	}
+	if opts.disposable {
+		// The image must not depend on the developer's JENKINS_CA_CERT.
+		seedArgs = append(seedArgs, "-ca", "")
 	}
 	seedArgs = append(seedArgs, "smoke")
 
 	fmt.Fprintf(logOut, "Running dev/seed smoke against %s...\n", res.URL)
-	seedStdout, seedStderr, err := runner.Run(ctx, opts.repoRoot, "go", seedArgs...)
+	seedStdout, seedStderr, err := runner.Run(ctx, opts.repoRoot, seedName, seedArgs...)
 	if seedStdout != "" {
 		fmt.Fprint(logOut, seedStdout)
 	}
@@ -434,16 +600,16 @@ func runUpOrVerify(ctx context.Context, runner cmdRunner, opts upOptions) (combi
 		fmt.Fprint(opts.stderr, seedStderr)
 	}
 	if err != nil {
-		return failWithHint(fmt.Errorf("dev/seed smoke failed: %w", err))
+		return fail(fmt.Errorf("dev/seed smoke failed: %w", err))
 	}
 
 	rawSeedProv, err := os.ReadFile(seedProvPath)
 	if err != nil {
-		return failWithHint(fmt.Errorf("reading dev/seed provenance: %w", err))
+		return fail(fmt.Errorf("reading dev/seed provenance: %w", err))
 	}
 	var seedProv seedProvenance
 	if err := json.Unmarshal(rawSeedProv, &seedProv); err != nil {
-		return failWithHint(fmt.Errorf("parsing dev/seed provenance: %w", err))
+		return fail(fmt.Errorf("parsing dev/seed provenance: %w", err))
 	}
 
 	combined := combinedProvenance{
@@ -462,14 +628,9 @@ func runUpOrVerify(ctx context.Context, runner cmdRunner, opts upOptions) (combi
 		MobileApp:       seedProv.MobileApp,
 		SmokeTests:      seedProv.SmokeTests,
 	}
+	combined.StartupMode, combined.FixtureImageHash, combined.FallbackReason = startupFacts(info.Config.Labels)
 
-	if opts.provenanceOut != "" {
-		if err := writeJSONFile(opts.provenanceOut, combined); err != nil {
-			return failWithHint(fmt.Errorf("writing provenance to %s: %w", opts.provenanceOut, err))
-		}
-	}
-
-	return combined, nil
+	return combined, createdOrStarted, nil
 }
 
 func printFailedUpHint(w io.Writer, id string) {
@@ -515,6 +676,7 @@ type portBinding struct {
 
 type containerInspect struct {
 	Name   string `json:"Name"`
+	Image  string `json:"Image"` // the image ID
 	Config struct {
 		Image  string            `json:"Image"`
 		Labels map[string]string `json:"Labels"`
@@ -523,8 +685,10 @@ type containerInspect struct {
 		PortBindings map[string][]portBinding `json:"PortBindings"`
 	} `json:"HostConfig"`
 	State struct {
-		Running bool   `json:"Running"`
-		Status  string `json:"Status"`
+		Running   bool   `json:"Running"`
+		Status    string `json:"Status"`
+		ExitCode  int    `json:"ExitCode"`
+		OOMKilled bool   `json:"OOMKilled"`
 	} `json:"State"`
 	NetworkSettings struct {
 		Ports map[string][]portBinding `json:"Ports"`
@@ -592,7 +756,7 @@ func ensureOwnedContainer(
 	ctx context.Context,
 	runner cmdRunner,
 	res smokeResources,
-	imageRef string,
+	plan startPlan,
 	repoRoot string,
 	out io.Writer,
 ) (bool, bool, error) {
@@ -601,6 +765,10 @@ func ensureOwnedContainer(
 		return false, false, err
 	}
 	if exists {
+		// planStart and coldStart are only used when there was no container.
+		if plan.preSeeded || plan.fallback != "" {
+			return false, false, createdByAnotherUp("container", res.Container)
+		}
 		if err := verifyOwnershipLabels("container", res.Container, res.ID, info.Config.Labels); err != nil {
 			return false, false, err
 		}
@@ -628,17 +796,23 @@ func ensureOwnedContainer(
 		if err := verifyOwnershipLabels("volume", res.Volume, res.ID, volInfo.Labels); err != nil {
 			return false, false, err
 		}
+		if plan.preSeeded {
+			return false, false, createdByAnotherUp("volume", res.Volume)
+		}
 	} else {
 		fmt.Fprintf(out, "Creating disposable smoke volume %s...\n", res.Volume)
-		_, stderr, err := runner.Run(ctx, "", "docker", "volume", "create",
-			"--label", fmt.Sprintf("%s=%s", labelManagedKey, labelManagedVal),
-			"--label", fmt.Sprintf("%s=%s", labelPurposeKey, labelPurposeVal),
-			"--label", fmt.Sprintf("%s=%s", labelSmokeIDKey, res.ID),
-			"--label", fmt.Sprintf("%s=%s", labelProjectKey, res.Project),
-			res.Volume,
-		)
-		if err != nil {
-			return false, false, fmt.Errorf("creating volume %q: %w (%s)", res.Volume, err, strings.TrimSpace(stderr))
+		if err := createVolume(ctx, runner, res); err != nil {
+			return false, false, err
+		}
+		// Creating a volume that exists succeeds, so read back whose it is.
+		if plan.preSeeded {
+			made, _, err := inspectVolume(ctx, runner, res.Volume)
+			if err != nil {
+				return false, false, err
+			}
+			if made.Labels[labelAttemptKey] != res.Attempt {
+				return false, false, createdByAnotherUp("volume", res.Volume)
+			}
 		}
 		createdOrStarted = true
 	}
@@ -648,29 +822,68 @@ func ensureOwnedContainer(
 		return false, createdOrStarted, fmt.Errorf("missing smoke no-op seed override %s: %w", noopSeedPath, err)
 	}
 
-	if err := syncPluginsIfNeeded(ctx, runner, res, imageRef, repoRoot, out); err != nil {
-		return false, createdOrStarted, err
+	if !plan.preSeeded {
+		if err := syncPluginsIfNeeded(ctx, runner, res, plan.image, repoRoot, out); err != nil {
+			return false, createdOrStarted, err
+		}
 	}
 
-	fmt.Fprintf(out, "Starting disposable smoke Jenkins container %s on %s using %s...\n", res.Container, res.URL, imageRef)
-	_, stderr, err := runner.Run(ctx, "", "docker", "run", "-d",
+	fmt.Fprintf(out, "Starting disposable smoke Jenkins container %s on %s using %s...\n", res.Container, res.URL, plan.image)
+	args := []string{
+		"run", "-d",
 		"--name", res.Container,
 		"--label", fmt.Sprintf("%s=%s", labelManagedKey, labelManagedVal),
 		"--label", fmt.Sprintf("%s=%s", labelPurposeKey, labelPurposeVal),
 		"--label", fmt.Sprintf("%s=%s", labelSmokeIDKey, res.ID),
 		"--label", fmt.Sprintf("%s=%s", labelProjectKey, res.Project),
+		// Set explicitly so none are inherited from the image.
+		"--label", labelStartupKey + "=" + plan.mode(),
+		"--label", labelFixtureKey + "=" + plan.hash,
+		"--label", labelFallbackKey + "=" + plan.fallback,
+		"--label", labelImageKey + "=" + plan.image,
+		"--label", labelAttemptKey + "=" + res.Attempt,
 		"-p", fmt.Sprintf("127.0.0.1:%d:8080", res.Port),
 		"-v", fmt.Sprintf("%s:/var/jenkins_home", res.Volume),
 		"-v", fmt.Sprintf("%s:%s:ro", noopSeedPath, refSeedMountPath),
 		"-e", "JAVA_OPTS=-Djenkins.install.runSetupWizard=false",
 		"-e", "JENKINS_ADMIN_ID=admin",
 		"-e", "JENKINS_ADMIN_PASSWORD=admin",
-		imageRef,
-	)
+	}
+	// The tag of a checked image can move or vanish, so run what was checked.
+	if plan.preSeeded {
+		args = append(args, "--pull=never", plan.imageID)
+	} else {
+		args = append(args, plan.image)
+	}
+	_, stderr, err := runner.Run(ctx, "", "docker", args...)
 	if err != nil {
+		other, exists, inspectErr := inspectContainer(ctx, runner, res.Container)
+		if inspectErr == nil && exists && other.Config.Labels[labelAttemptKey] != res.Attempt {
+			return false, false, errors.Join(createdByAnotherUp("container", res.Container), err)
+		}
 		return false, createdOrStarted, fmt.Errorf("starting disposable Jenkins container %q: %w (%s)", res.Container, err, strings.TrimSpace(stderr))
 	}
 	return false, true, nil
+}
+
+func createdByAnotherUp(kind, name string) error {
+	return fmt.Errorf("%s %q was created by another up with the same id; leaving it", kind, name)
+}
+
+func createVolume(ctx context.Context, runner cmdRunner, res smokeResources, extraArgs ...string) error {
+	args := []string{
+		"volume", "create",
+		"--label", fmt.Sprintf("%s=%s", labelManagedKey, labelManagedVal),
+		"--label", fmt.Sprintf("%s=%s", labelPurposeKey, labelPurposeVal),
+		"--label", fmt.Sprintf("%s=%s", labelSmokeIDKey, res.ID),
+		"--label", fmt.Sprintf("%s=%s", labelProjectKey, res.Project),
+		"--label", labelAttemptKey + "=" + res.Attempt,
+	}
+	args = append(append(args, extraArgs...), res.Volume)
+	if _, stderr, err := runner.Run(ctx, "", "docker", args...); err != nil {
+		return fmt.Errorf("creating volume %q: %w (%s)", res.Volume, err, strings.TrimSpace(stderr))
+	}
+	return nil
 }
 
 func syncPluginsIfNeeded(
@@ -797,12 +1010,20 @@ func teardownOwnedResources(ctx context.Context, runner cmdRunner, res smokeReso
 		return err
 	}
 
+	// A fallback has res.Attempt set, and then only removes what carries it.
+	verify := func(kind, name string, labels map[string]string) error {
+		if res.Attempt != "" && labels[labelAttemptKey] != res.Attempt {
+			return createdByAnotherUp(kind, name)
+		}
+		return verifyOwnershipLabels(kind, name, res.ID, labels)
+	}
+
 	cInfo, cExists, err := inspectContainer(ctx, runner, res.Container)
 	if err != nil {
 		return err
 	}
 	if cExists {
-		if err := verifyOwnershipLabels("container", res.Container, res.ID, cInfo.Config.Labels); err != nil {
+		if err := verify("container", res.Container, cInfo.Config.Labels); err != nil {
 			return err
 		}
 		fmt.Fprintf(out, "Removing owned smoke container %s...\n", res.Container)
@@ -818,7 +1039,7 @@ func teardownOwnedResources(ctx context.Context, runner cmdRunner, res smokeReso
 		return err
 	}
 	if vExists {
-		if err := verifyOwnershipLabels("volume", res.Volume, res.ID, vInfo.Labels); err != nil {
+		if err := verify("volume", res.Volume, vInfo.Labels); err != nil {
 			return err
 		}
 		fmt.Fprintf(out, "Removing owned smoke volume %s...\n", res.Volume)
@@ -844,7 +1065,7 @@ func printStatus(ctx context.Context, runner cmdRunner, res smokeResources, out 
 	fmt.Fprintf(out, "Instance ID: %s (project %s)\n", res.ID, res.Project)
 	if cExists {
 		fmt.Fprintf(out, "Container:   %s (status=%s, running=%t, image=%s)\n",
-			res.Container, cInfo.State.Status, cInfo.State.Running, cInfo.Config.Image)
+			res.Container, cInfo.State.Status, cInfo.State.Running, containerImageRef(cInfo))
 	} else {
 		fmt.Fprintf(out, "Container:   %s (absent)\n", res.Container)
 	}
@@ -863,6 +1084,7 @@ func printProvenanceSummary(w io.Writer, prov combinedProvenance) {
 	fmt.Fprintf(w, "Jenkins URL:     %s\n", prov.JenkinsURL)
 	fmt.Fprintf(w, "Jenkins Version: %s\n", prov.JenkinsVersion)
 	fmt.Fprintf(w, "Image:           %s (%s)\n", prov.Image.Ref, prov.Image.ID)
+	fmt.Fprintf(w, "Startup:         %s\n", prov.StartupMode)
 	fmt.Fprintf(w, "Fixture Digest:  %s\n", prov.FixtureRevision.Digest)
 	if prov.FixtureRevision.GitCommit != "" {
 		fmt.Fprintf(w, "Git Revision:    %s (dirty=%t)\n", prov.FixtureRevision.GitCommit, prov.FixtureRevision.GitDirty)
@@ -899,6 +1121,7 @@ func printProvenanceSummary(w io.Writer, prov combinedProvenance) {
 func isDockerNotFound(stderr string) bool {
 	lower := strings.ToLower(stderr)
 	return strings.Contains(lower, "no such object") ||
+		strings.Contains(lower, "no such image") ||
 		strings.Contains(lower, "no such container") ||
 		strings.Contains(lower, "no such volume") ||
 		strings.Contains(lower, "not found")

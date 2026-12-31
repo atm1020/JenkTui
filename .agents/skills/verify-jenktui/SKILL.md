@@ -455,7 +455,9 @@ To distinguish registered routes from actual results, pass the run's
 [route report guide](../../../docs/e2e.md#route-inventory-and-run-evidence).
 `summary.json` also records `counts` (`selected`, `executed`, `missing`,
 `passed`, `skipped`, `failed`, `expected_failure`, `unexpected_pass`),
-`missing_ids`, `build_ms`, and `env_setup_ms`; format it for reading with
+`missing_ids`, `build_ms`, and `env_setup_ms`, and under `environment` how
+Jenkins was started (`startup_mode`, `fixture_image_hash`, `fallback_reason`,
+each omitted when unknown); format it for reading with
 `go run ./dev/pre2e -summary <summary.json>`.
 Missing scenario coverage does not remove a route from the manual recipe.
 
