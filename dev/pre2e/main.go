@@ -120,10 +120,12 @@ func changedPaths(raw []byte) ([]string, bool) {
 var renameOrCopy = regexp.MustCompile(`^[RC][0-9]{1,3}$`)
 
 func selectPaths(paths []string) selection {
-	app, framework, unknown := false, false, false
+	app, framework, unknown, manifest := false, false, false, false
 	for _, path := range paths {
 		switch {
 		case safeDoc(path):
+		case path == ".release-please-manifest.json":
+			manifest = true
 		case path == "main.go", strings.HasPrefix(path, "src/"):
 			app = true
 		case path == "go.mod", path == "go.sum", path == "Taskfile.yml", path == ".golangci.yml", path == "flake.nix", path == "flake.lock",
@@ -140,6 +142,8 @@ func selectPaths(paths []string) selection {
 		return selection{"full", true, "E2E tooling, fixture, dependency, or workflow change"}
 	case app:
 		return selection{"smoke", false, "application change"}
+	case manifest:
+		return selection{"skip", false, "only release manifest or allowlisted documentation changed"}
 	default:
 		return selection{"skip", false, "only allowlisted documentation changed"}
 	}

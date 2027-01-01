@@ -187,7 +187,7 @@ The **terminal E2E (advisory)** job reports the selection, reason, and outcome o
 
 | PR change | Dedicated E2E validation | Live selection |
 | --- | --- | --- |
-| Only allowlisted documentation (repository guide Markdown files or Markdown under `docs/`) | No | Intentional skip; no Docker or Jenkins startup |
+| Only allowlisted documentation (repository guide Markdown files or Markdown under `docs/`) and/or the root `.release-please-manifest.json` | No | Intentional skip; no Docker or Jenkins startup |
 | Application (`main.go` or `src/`), optionally with docs | No | Smoke |
 | Scenarios, harness, seed, Docker, live recipes, dependencies, verification/toolchain configuration, or workflows | `go run ./dev/e2e -validate` | Full, including smoke once |
 | Unknown paths or unavailable, empty, or incomplete diff | Same | Full |
