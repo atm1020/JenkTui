@@ -595,6 +595,7 @@ task test:e2e -- -list                                          # list suites an
 task test:e2e -- -coverage                                      # list routes, registrations and gaps (offline)
 task test:e2e                                                   # run default smoke suite sequentially
 task test:e2e -- -suite full                                    # run every registered scenario once
+task test:e2e -- -shard 1/4                                     # run one duration-balanced quarter (see docs/e2e.md)
 task test:e2e -- -scenario home-authenticated                   # run one scenario by stable ID
 task test:e2e -- -scenario trigger-my-runs                      # follow one UI trigger to completion
 task test:e2e -- -scenario home-restart-state,home-authenticated # run scenarios in explicit order

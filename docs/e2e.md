@@ -242,6 +242,46 @@ go run ./dev/e2e -validate
 bash dev/pre2e/run-live.sh smoke dist/regression-smoke   # or: full dist/regression-full
 ```
 
+## Sharding the full suite
+
+The runner can split the full registry into duration-balanced shards. Sharding is opt-in: smoke, the default local full run and `-scenario` selections are unchanged, and no workflow uses shards yet.
+
+```bash
+go run ./dev/e2e -shard-plan 4   # print the assignment as JSON; offline
+go run ./dev/e2e -shard 1/4      # run shard 1 of 4 with its own disposable Jenkins
+```
+
+**`-shard-plan N`** must be the only flag. It starts no build or Docker work and prints:
+
+```json
+{
+  "schema_version": 1,
+  "shard_count": 4,
+  "shards": [
+    {"index": 1, "estimated_ms": 132018, "scenario_ids": ["home-restart-state", "..."]}
+  ]
+}
+```
+
+**`-shard i/N`** runs shard `i` (1-based) of the same plan. It cannot be combined with `-suite`, `-scenario` or `-list`, or with the standalone modes. Run flags such as `-timeout`, `-image`, `-state-root`, `-evidence-root`, `-failure-output` and `-fail-fast` work as usual. Invalid arguments exit 2 before any build or Docker work. `N` must be between 1 and the number of registered scenarios.
+
+**Checking a sharded run.** `summary.json` needs no new field: its `selected_ids` is the shard's assignment. An aggregator takes `-shard-plan N` from the same commit and requires exactly one summary for each shard, with `selected_ids` equal to that shard's `scenario_ids` in the same order. A missing summary is a missing shard. The summary's own counts and `passed` still decide the result.
+
+**Assignment.** Scenarios are placed longest first on the shard with the least estimated time (then the fewest scenarios, then the lowest index), and each shard runs in registration order. Every registered scenario lands in exactly one shard. Weights are in [`dev/e2e/shard.go`](../dev/e2e/shard.go). A scenario without a weight, such as a new one, counts as 15 s; a scenario that its exception skips counts as zero. The same commit always produces the same plan. Adding a scenario or changing a weight can move others between shards, so do not hard-code the assignment.
+
+**Timing basis and choice of shard count.** The weights come from one hosted run, [53141494168](https://github.com/atm1020/JenkTui/actions/runs/53141494168): 37 selected, 35 executed, 535 s of scenario time, in a job of about 605 s. The projections below add the roughly 70 s that job spent outside scenarios (checkout, image, build and environment setup) to the longest shard.
+
+| Shards | Longest shard | Projected job |
+|-------:|--------------:|--------------:|
+| 2 | 270 s | 340 s |
+| 3 | 180 s | 250 s |
+| 4 | 136 s | 206 s |
+| 5 | 110 s | 180 s |
+| 6 | 92 s | 162 s |
+| 8 | 68 s | 138 s |
+
+Use **4 shards**. Beyond that, each extra shard adds a whole Jenkins and about 70 s of setup to save less than 30 s. These are projections, not measured speedups: they ignore runner queueing and variance, and the durations of expected failures will change when they are fixed. Refresh the weights from a newer passing summary when shard times drift apart.
+
 ## Visual snapshot comparison
 
 Visual snapshots supplement — never replace — behavioral terminal assertions. Both Go tests (`dev/driver`) and the CLI (`jt snapshot`) call the same cell-aware engine (`driver.CompareFrames` / `driver.CompareSnapshot`), which checks exact geometry, border glyphs, text, wide-character width/continuation alignment, and SGR foreground/background/emphasis styles.

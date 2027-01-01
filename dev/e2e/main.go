@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -55,6 +56,8 @@ func runCLIWithDeps(ctx context.Context, args []string, reg *Registry, deps cliD
 	var (
 		suiteFlag    = fs.String("suite", "", "Suite to run: smoke (default when -scenario is unset) or full (all scenarios)")
 		scenarioFlag stringSliceFlag
+		shardFlag    = fs.String("shard", "", "Run one duration-balanced shard of the full suite, as index/count (1-based)")
+		planFlag     = fs.Int("shard-plan", 0, "Print the JSON assignment for this many shards without starting Jenkins (standalone)")
 		listFlag     = fs.Bool("list", false, "List registered suites and scenario IDs without starting Jenkins")
 		validateFlag = fs.Bool("validate", false, "Validate scenario registrations offline (standalone)")
 		replayFlag   = fs.String("replay", "", "Replay a supported failure bundle directory against new disposable Jenkins")
@@ -85,6 +88,8 @@ Examples:
   go run ./dev/e2e -coverage -format json -summary dist/e2e/<run-id>/summary.json
   go run ./dev/e2e -replay dist/e2e/<run-id>/scenarios/<scenario-run-id>/failure-bundle
   go run ./dev/e2e -suite full
+  go run ./dev/e2e -shard-plan 4
+  go run ./dev/e2e -shard 1/4
   go run ./dev/e2e -scenario home-authenticated
   go run ./dev/e2e -scenario home-restart-state,home-authenticated
 
@@ -117,8 +122,30 @@ Flags:
 		return 0
 	}
 
-	var replaySet bool
-	fs.Visit(func(f *flag.Flag) { replaySet = replaySet || f.Name == "replay" })
+	var replaySet, shardSet, planSet bool
+	fs.Visit(func(f *flag.Flag) {
+		replaySet = replaySet || f.Name == "replay"
+		shardSet = shardSet || f.Name == "shard"
+		planSet = planSet || f.Name == "shard-plan"
+	})
+	if planSet {
+		if fs.NFlag() != 1 {
+			fmt.Fprintln(stderr, "e2e: -shard-plan must be used alone")
+			return 2
+		}
+		plan, err := planShards(reg, *planFlag, observedWeightsMS)
+		if err != nil {
+			fmt.Fprintf(stderr, "e2e: %v\n", err)
+			return 2
+		}
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(plan); err != nil {
+			fmt.Fprintf(stderr, "e2e: shard plan: %v\n", err)
+			return 1
+		}
+		return 0
+	}
 	if replaySet {
 		if fs.NFlag() != 1 || *replayFlag == "" {
 			fmt.Fprintln(stderr, "e2e: -replay requires a bundle directory and cannot be combined with other options")
@@ -155,6 +182,10 @@ Flags:
 		return 2
 	}
 	if *listFlag {
+		if shardSet {
+			fmt.Fprintln(stderr, "e2e: -shard cannot be combined with -list")
+			return 2
+		}
 		printScenarioList(stdout, reg)
 		return 0
 	}
@@ -163,6 +194,18 @@ Flags:
 		Suite:       *suiteFlag,
 		SuiteSet:    suiteSet,
 		ScenarioIDs: scenarioFlag,
+	}
+	if shardSet {
+		if suiteSet || len(scenarioFlag) > 0 {
+			fmt.Fprintln(stderr, "e2e: -shard cannot be combined with -suite or -scenario")
+			return 2
+		}
+		ids, err := shardScenarioIDs(reg, *shardFlag)
+		if err != nil {
+			fmt.Fprintf(stderr, "e2e: %v\n", err)
+			return 2
+		}
+		sel = Selection{ScenarioIDs: ids}
 	}
 	// Validate selection before locating repo or starting Docker so invalid
 	// selections fail fast offline with exit code 2.
