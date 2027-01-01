@@ -59,7 +59,7 @@ func TestFrameworkPaths(t *testing.T) {
 		"dev/smoke/main.go", "dev/seed/jobs.go", "dev/docker/Dockerfile", "dev/scenariolint/main.go",
 		".agents/skills/verify-jenktui/features/favorites.md", ".agents/skills/jenktui-e2e-tests/SKILL.md",
 		"dev/pre2e/seeded-image.sh",
-		"go.mod", "go.sum", ".github/workflows/pr.yaml", ".github/workflows/e2e-seeded-image.yml", "Taskfile.yml", "flake.lock",
+		"go.mod", "go.sum", ".github/workflows/pr.yaml", ".github/workflows/e2e-seeded-image.yml", ".github/workflows/e2e-main.yml", "Taskfile.yml", "flake.lock",
 	} {
 		if got := selectPaths([]string{path, "main.go"}); got != (selection{"full", true, "E2E tooling, fixture, dependency, or workflow change"}) {
 			t.Errorf("%q: unexpected selection %+v", path, got)
@@ -251,6 +251,9 @@ func TestSeededImagePrepare(t *testing.T) {
 		{name: "mismatched base layers", remote: remoteSeeded + strings.Replace(remoteBase, "sha256:a", "sha256:c", 1), outcome: "built"},
 		{name: "seeded build fails", env: "FAIL_SEEDED=1", outcome: "none"},
 		{name: "plain build fails", env: "FAIL_PLAIN=1", fails: true},
+		{name: "required and present", remote: both, env: "JENKTUI_SEEDED_REQUIRE=true", outcome: "registry"},
+		{name: "required and missing", env: "JENKTUI_SEEDED_REQUIRE=true", outcome: "unavailable", fails: true},
+		{name: "required and rejected", remote: arm(remoteSeeded) + remoteBase, env: "JENKTUI_SEEDED_REQUIRE=true", outcome: "unavailable", fails: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -265,7 +268,11 @@ func TestSeededImagePrepare(t *testing.T) {
 				t.Fatalf("err = %v, calls:\n%s", err, calls)
 			}
 			if tc.fails {
-				if strings.Contains(calls, "build-image") || out != "" {
+				want := ""
+				if tc.outcome != "" {
+					want = "outcome=" + tc.outcome + "\n"
+				}
+				if tc.outcome != "" && strings.Contains(calls, build) || strings.Contains(calls, "build-image") || out != want {
 					t.Errorf("carried on after the failure: %q\n%s", out, calls)
 				}
 				return
@@ -354,6 +361,12 @@ func TestSeededImagePush(t *testing.T) {
 			var env []string
 			if tc.env != "" {
 				env = []string{tc.env}
+			}
+			// verify accepts the same boots as push, which also needs a registry.
+			if tc.env == "" {
+				if _, calls, err := run(nil, "verify", path); (err == nil) != tc.ok {
+					t.Errorf("verify err = %v (want ok=%t), calls:\n%s", err, tc.ok, calls)
+				}
 			}
 			out, calls, err := run(env, "push", path)
 			if (err == nil) != tc.ok {
@@ -518,6 +531,61 @@ func TestWorkflowSeededImageRegistry(t *testing.T) {
 	}
 }
 
+// A push to main runs the publisher and then the regression of the same commit.
+// A failed publisher skips the regression, as it has no condition of its own.
+func TestMainWorkflowOrdersImageBeforeRegression(t *testing.T) {
+	t.Parallel()
+	read := func(file string) string {
+		text, _, _ := workflowSteps(t, file)
+		return text
+	}
+	_, jobs, ok := strings.Cut(read("e2e-main.yml"), "\njobs:\n")
+	if !ok {
+		t.Fatal("e2e-main.yml has no jobs")
+	}
+	const want = `  seeded-image:
+    uses: ./.github/workflows/e2e-seeded-image.yml
+    permissions:
+      contents: read
+      packages: write
+
+  regression:
+    needs: seeded-image
+    uses: ./.github/workflows/e2e-regression.yml
+    with:
+      ref: ${{ github.sha }}
+      suite: full
+      require_seeded_image: true
+    permissions:
+      contents: read
+`
+	if jobs != want {
+		t.Errorf("e2e-main.yml jobs = %q, want %q", jobs, want)
+	}
+	// Neither may also start by itself on a push, which would not wait.
+	for _, file := range []string{"e2e-seeded-image.yml", "e2e-regression.yml"} {
+		if strings.Contains(read(file), "\n  push:") {
+			t.Errorf("%s must not run on push", file)
+		}
+	}
+	if !strings.Contains(read("e2e-seeded-image.yml"), "\n    if: github.ref == 'refs/heads/main'\n") {
+		t.Error("the publish job must be limited to main")
+	}
+
+	_, names, steps := workflowSteps(t, "e2e-regression.yml")
+	const verifyStep = "Require a start from the published image"
+	live := slices.IndexFunc(names, func(n string) bool { return strings.HasPrefix(n, liveStep) })
+	if live < 0 || slices.Index(names, verifyStep) <= live {
+		t.Fatalf("step %q must follow the live suite in %q", verifyStep, names)
+	}
+	if got := stepFields(steps[verifyStep])["if"]; got != "inputs.require_seeded_image == true" {
+		t.Errorf("verify step if = %q", got)
+	}
+	if got := stepFields(steps[prepareStep])["env.JENKTUI_SEEDED_REQUIRE"]; got != "${{ inputs.require_seeded_image == true }}" {
+		t.Errorf("JENKTUI_SEEDED_REQUIRE = %q", got)
+	}
+}
+
 // Only the dedicated publish workflow on main gets packages: write, checks out
 // github.sha (never an arbitrary ref input), verifies the image with smoke, and
 // pushes only when smoke succeeds.
@@ -534,7 +602,7 @@ func TestPublishSeededImageWorkflow(t *testing.T) {
 			t.Errorf("e2e-seeded-image.yml lacks %q", want)
 		}
 	}
-	for _, forbidden := range []string{"pull_request", "workflow_call", "inputs.ref"} {
+	for _, forbidden := range []string{"pull_request", "inputs.ref"} {
 		if strings.Contains(text, forbidden) {
 			t.Errorf("e2e-seeded-image.yml must not contain %q", forbidden)
 		}

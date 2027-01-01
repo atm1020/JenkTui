@@ -1,9 +1,6 @@
 name: e2e-regression
 
 on:
-  push:
-    branches:
-      - main
   workflow_call:
     inputs:
       ref:
@@ -15,6 +12,11 @@ on:
         required: false
         type: string
         default: full
+      require_seeded_image:
+        description: Fail instead of building when the published seeded image cannot be used
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       ref:
@@ -114,6 +116,7 @@ jobs:
         shell: bash
         env:
           JENKTUI_SEEDED_REGISTRY: ghcr.io/${{ github.repository_owner }}/jenktui-smoke-seeded
+          JENKTUI_SEEDED_REQUIRE: ${{ inputs.require_seeded_image == true }}
         run: |
           # A dispatch can check out a ref that has no script.
           if [[ -f dev/pre2e/seeded-image.sh ]]; then
@@ -128,6 +131,11 @@ jobs:
         env:
           SUITE: ${{ steps.select.outputs.suite }}
         run: bash dev/pre2e/run-live.sh "$SUITE" "$RUNNER_TEMP/e2e-regression"
+
+      # Jenkins seeds from scratch when the pulled image does not start.
+      - name: Require a start from the published image
+        if: inputs.require_seeded_image == true
+        run: bash dev/pre2e/seeded-image.sh verify "$RUNNER_TEMP/e2e-regression/summary.json"
 
       - name: Upload sanitized live failure bundles
         if: always() && steps.live.outcome == 'failure'
