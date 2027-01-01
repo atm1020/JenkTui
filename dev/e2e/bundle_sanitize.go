@@ -40,6 +40,7 @@ var (
 	authHeaderRe = regexp.MustCompile(`(?i)\b(authorization|proxy-authorization)\s*[:=]\s*(?:basic|bearer|digest|token)\s+[^\s"',;]+`)
 	cookieRe     = regexp.MustCompile(`(?i)\b(cookie|set-cookie|jsessionid)\s*[:=]\s*[^\r\n;]+`)
 	jsonSecretRe = regexp.MustCompile(`(?i)("(?:api_token|apitoken|token|password|passwd|secret|client_secret|private_key|access_key|authorization|cookie|csrf|crumb)"\s*:\s*)"(?:\\.|[^"\\])*"`)
+	urlUserRe    = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)[^/?#\s"']+@`)
 	kvSecretRe   = regexp.MustCompile(`(?i)\b(api[_-]?token|password|passwd|secret|access[_-]?token|auth[_-]?token|bearer|private[_-]?key|jenkins[_-]?token)\s*([=:])\s*([^\s"',;&]+)`)
 
 	// Sensitive JSON key substrings (lowercase).
@@ -144,6 +145,8 @@ func (s *Sanitizer) SanitizeText(raw string) (string, bool) {
 	out, r = replaceAllMark(out, jsonSecretRe, `$1"[REDACTED]"`)
 	redacted = redacted || r
 	out, r = replaceAllMark(out, kvSecretRe, "$1$2[REDACTED]")
+	redacted = redacted || r
+	out, r = replaceAllMark(out, urlUserRe, "$1[REDACTED]@")
 	redacted = redacted || r
 
 	for _, pair := range []struct{ path, placeholder string }{

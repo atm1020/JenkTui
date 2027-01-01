@@ -97,6 +97,7 @@ type BundleEnvironmentInfo struct {
 	Image          string      `json:"image,omitempty"`
 	OS             string      `json:"os,omitempty"`
 	Arch           string      `json:"arch,omitempty"`
+	StartupFacts
 }
 
 // BundleTerminalInfo captures terminal geometry and settings used for the run.
@@ -406,6 +407,9 @@ func RenderFailureSummary(m FailureBundleManifest) string {
 	}
 	if m.Environment.FixtureVersion != "" {
 		fmt.Fprintf(&b, "- **Fixture version:** `%s`\n", m.Environment.FixtureVersion)
+	}
+	if f := m.Environment.StartupFacts; f.StartupMode != "" {
+		fmt.Fprintf(&b, "- **Jenkins startup:** `%s`\n", strings.TrimPrefix(f.logSuffix(), ", "))
 	}
 	if m.Environment.ContainerName != "" {
 		fmt.Fprintf(&b, "- **Container:** `%s` (volume: `%s`)\n", m.Environment.ContainerName, orDash(m.Environment.VolumeName))

@@ -66,6 +66,32 @@ func TestFormatSummaryReport(t *testing.T) {
 			t.Errorf("summary missing %q:\n%s", want, got)
 		}
 	}
+	if strings.Contains(got, "Jenkins startup") || strings.Contains(got, "cold-seeded") {
+		t.Errorf("summary without startup fields claims a mode:\n%s", got)
+	}
+
+	for _, tc := range []struct{ fields, want string }{
+		{
+			`"startup_mode": "pre-seeded", "fixture_image_hash": "cca2cac5e9bff739",`,
+			"- Jenkins startup: mode=pre-seeded, fixture image hash=`cca2cac5e9bff739`\n",
+		},
+		{
+			`"startup_mode": "cold-seeded", "fallback_reason": "no image:\n\tpull failed",`,
+			"- Jenkins startup: mode=cold-seeded, fallback reason: no image: pull failed\n",
+		},
+	} {
+		with := strings.Replace(raw, `"environment": {`, `"environment": {`+tc.fields, 1)
+		if err := os.WriteFile(path, []byte(with), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out.Reset()
+		if err := formatSummaryReport(path, &out); err != nil {
+			t.Fatalf("formatSummaryReport: %v", err)
+		}
+		if !strings.Contains(out.String(), tc.want) {
+			t.Errorf("summary missing %q:\n%s", tc.want, out.String())
+		}
+	}
 }
 
 func TestVerifyRefScript(t *testing.T) {

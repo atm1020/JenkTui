@@ -1,0 +1,117 @@
+name: e2e-seeded-image
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild and push even if the seeded image tag already exists in GHCR
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: e2e-seeded-image-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish-seeded-image:
+    name: publish seeded Jenkins image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      JENKTUI_SEEDED_REGISTRY: ghcr.io/${{ github.repository_owner }}/jenktui-smoke-seeded
+    steps:
+      - name: Checkout commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Log in to GitHub Container Registry
+        shell: bash
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s\n' "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Check seeded image in registry
+        id: check
+        if: inputs.force != true
+        shell: bash
+        run: bash dev/pre2e/seeded-image.sh exists >> "$GITHUB_OUTPUT"
+
+      - name: Prepare terminal driver (no sudo)
+        if: inputs.force == true || steps.check.outputs.exists != 'true'
+        shell: bash
+        run: |
+          if ! command -v tmux >/dev/null; then
+            mkdir -p "$RUNNER_TEMP/tmux/lists/partial" "$RUNNER_TEMP/tmux/cache"
+            cd "$RUNNER_TEMP/tmux"
+            apt_opts=(-o "Dir::State::lists=$PWD/lists" -o "Dir::Cache=$PWD/cache")
+            apt-get "${apt_opts[@]}" update
+            apt-get "${apt_opts[@]}" download tmux libevent-core-2.1-7t64 libjemalloc2
+            for package in ./*.deb; do dpkg-deb -x "$package" .; done
+            echo "$PWD/usr/bin" >> "$GITHUB_PATH"
+            echo "LD_LIBRARY_PATH=$PWD/usr/lib/x86_64-linux-gnu" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build disposable Jenkins images
+        id: build
+        if: inputs.force == true || steps.check.outputs.exists != 'true'
+        shell: bash
+        env:
+          JENKTUI_SEEDED_PULL: "false"
+        run: bash dev/pre2e/seeded-image.sh prepare >> "$GITHUB_OUTPUT"
+
+      - name: Verify seeded image with smoke suite
+        id: live
+        if: inputs.force == true || steps.check.outputs.exists != 'true'
+        run: bash dev/pre2e/run-live.sh smoke "$RUNNER_TEMP/seeded-verify"
+
+      - name: Upload sanitized failure bundles
+        if: always() && steps.live.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: seeded-image-verify-failure
+          path: ${{ runner.temp }}/seeded-verify/failure-bundles/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Push seeded Jenkins image
+        id: push
+        if: >-
+          (inputs.force == true || steps.check.outputs.exists != 'true') &&
+          steps.live.outcome == 'success'
+        shell: bash
+        run: bash dev/pre2e/seeded-image.sh push "$RUNNER_TEMP/seeded-verify/summary.json" >> "$GITHUB_OUTPUT"
+
+      - name: Report publish result
+        if: always()
+        env:
+          EXISTS: ${{ steps.check.outputs.exists }}
+          BUILD: ${{ steps.build.outputs.outcome }}
+          LIVE: ${{ steps.live.outcome }}
+          PUSHED: ${{ steps.push.outputs.pushed }}
+          STATUS: ${{ job.status }}
+        run: |
+          {
+            printf '### Seeded Jenkins image publish: %s\n\n' "$STATUS"
+            printf -- '- Already in registry: %s\n' "${EXISTS:-skipped}"
+            printf -- '- Build: %s\n' "${BUILD:-skipped}"
+            printf -- '- Smoke verification: %s\n' "${LIVE:-skipped}"
+            printf -- '- Pushed: %s\n' "${PUSHED:-false}"
+          } >> "$GITHUB_STEP_SUMMARY"

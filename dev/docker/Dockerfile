@@ -1,4 +1,8 @@
-FROM jenkins/jenkins:lts
+# Pinned by version and multi-arch index digest so the seeded image hash sees a
+# base change. Update both together.
+FROM jenkins/jenkins:2.568.3-lts@sha256:c1e4c349365f6d16d88595b2c5f7e8ff39b8ae1d061f62420bac193b4b9616d0
+
+LABEL org.opencontainers.image.source="https://github.com/atm1020/JenkTui"
 
 # Switch to jenkins user (already exists in the base image)
 USER jenkins

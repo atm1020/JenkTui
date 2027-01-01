@@ -88,7 +88,7 @@ func TestUpColdStartAndRepeatReuse(t *testing.T) {
 					if !containerCreated {
 						return "", "Error: No such container: " + call.args[3], errors.New("exit 1")
 					}
-					return `[{"Name":"/jenktui-smoke-ci","Config":{"Image":"docker-jenkins-lts:latest","Labels":{"jenktui.managed":"true","jenktui.purpose":"smoke","jenktui.smoke.id":"ci"}},"HostConfig":{"PortBindings":{"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18081"}]}},"State":{"Running":true,"Status":"running"},"NetworkSettings":{"Ports":{"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18081"}]}}}]`, "", nil
+					return `[{"Name":"/jenktui-smoke-ci","Image":"sha256:abc123","Config":{"Image":"docker-jenkins-lts:latest","Labels":{"jenktui.managed":"true","jenktui.purpose":"smoke","jenktui.smoke.id":"ci"}},"HostConfig":{"PortBindings":{"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18081"}]}},"State":{"Running":true,"Status":"running"},"NetworkSettings":{"Ports":{"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18081"}]}}}]`, "", nil
 				case len(call.args) >= 2 && call.args[0] == "volume" && call.args[1] == "inspect":
 					if !volumeCreated {
 						return "", "Error: No such volume: " + call.args[2], errors.New("exit 1")
@@ -462,32 +462,34 @@ func TestFailedUpKeepsResourcesAndPrintsDownHint(t *testing.T) {
 	}
 
 	rmCalled := false
-	runner := &fakeRunner{
-		handler: func(call recordedCall) (string, string, error) {
-			switch call.name {
-			case "docker":
-				switch {
-				case len(call.args) >= 2 && call.args[0] == "image" && call.args[1] == "inspect":
-					return `[{"Id":"sha256:abc123","RepoTags":["docker-jenkins-lts:latest"]}]`, "", nil
-				case len(call.args) >= 3 && call.args[0] == "inspect":
+	runner := &fakeRunner{}
+	runner.handler = func(call recordedCall) (string, string, error) {
+		switch call.name {
+		case "docker":
+			switch {
+			case len(call.args) >= 2 && call.args[0] == "image" && call.args[1] == "inspect":
+				return `[{"Id":"sha256:abc123","RepoTags":["docker-jenkins-lts:latest"]}]`, "", nil
+			case len(call.args) >= 3 && call.args[0] == "inspect":
+				if !slices.ContainsFunc(runner.calls, func(c recordedCall) bool { return slices.Contains(c.args, "-d") }) {
 					return "", "Error: No such container", errors.New("exit 1")
-				case len(call.args) >= 2 && call.args[0] == "volume" && call.args[1] == "inspect":
-					return "", "Error: No such volume", errors.New("exit 1")
-				case len(call.args) >= 2 && call.args[0] == "volume" && call.args[1] == "create":
-					return "jenktui-smoke-fail1-home\n", "", nil
-				case len(call.args) >= 4 && call.args[0] == "run" && slices.Contains(call.args, "cat"):
-					return "cloudbees-folder\n", "", nil
-				case len(call.args) >= 1 && call.args[0] == "run":
-					return "containerid123\n", "", nil
-				case len(call.args) >= 1 && call.args[0] == "rm":
-					rmCalled = true
-					return "", "", nil
 				}
-			case "go":
-				return "", "precondition failed (mobile-app-log): timed out\n", errors.New("exit status 1")
+				return `[{"Image":"sha256:abc"}]`, "", nil
+			case len(call.args) >= 2 && call.args[0] == "volume" && call.args[1] == "inspect":
+				return "", "Error: No such volume", errors.New("exit 1")
+			case len(call.args) >= 2 && call.args[0] == "volume" && call.args[1] == "create":
+				return "jenktui-smoke-fail1-home\n", "", nil
+			case len(call.args) >= 4 && call.args[0] == "run" && slices.Contains(call.args, "cat"):
+				return "cloudbees-folder\n", "", nil
+			case len(call.args) >= 1 && call.args[0] == "run":
+				return "containerid123\n", "", nil
+			case len(call.args) >= 1 && call.args[0] == "rm":
+				rmCalled = true
+				return "", "", nil
 			}
-			return "", fmt.Sprintf("unexpected call: %+v", call), errors.New("unexpected")
-		},
+		case "go":
+			return "", "precondition failed (mobile-app-log): timed out\n", errors.New("exit status 1")
+		}
+		return "", fmt.Sprintf("unexpected call: %+v", call), errors.New("unexpected")
 	}
 
 	var stdout, stderr bytes.Buffer

@@ -81,7 +81,7 @@ strings do not control replay.
 - `scenario`: `id`, `recipe_id`, `suite`, `description`, `seed_profile`
 - `revision`: `git_commit`, `git_describe`, `go_version`, `binary_name`, `binary_sha256`
 - `invocation`: `suite_run_id`, `scenario_run_id`, `index`, `command_args`, `fail_fast`, `timeout_ms`, `poll_interval_ms`
-- `environment`: `jenkins_url`, `jenkins_version`, `seed_profile`, `fixture_version`, `instance_id`, `container_name`, `volume_name`, `image`, `os`, `arch`
+- `environment`: `jenkins_url`, `jenkins_version`, `seed_profile`, `fixture_version`, `instance_id`, `container_name`, `volume_name`, `image`, `os`, `arch`, `startup_mode`, `fixture_image_hash`, `fallback_reason`
 - `terminal`: `cols`, `rows`, `term`, `colorterm`, `second_server`, `has_editor`
 - `timing`: `started_at`, `failed_at`, `bundle_started_at`, `bundle_finished_at`, `duration_ms`, `collection_ms`
 - `last_passing_step` / `failed_step` (`seq`, `kind`, `name`, `at`, `detail`, `expected`, `actual`)
@@ -93,6 +93,10 @@ strings do not control replay.
 (image reference and ID when available) and `fixture_version` (seed digest and
 Git revision, when available) from the run's smoke provenance. These fields are
 omitted if the backend did not report them.
+`startup_mode` (`pre-seeded` or `cold-seeded`), `fixture_image_hash` and
+`fallback_reason` come from the same provenance. The reason is sanitized and
+kept on one line. A bundle without these fields says nothing about how Jenkins
+started, and replay ignores them.
 
 ## Allowlists & Exclusions
 

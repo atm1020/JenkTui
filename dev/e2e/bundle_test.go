@@ -55,6 +55,7 @@ func TestWriteAndReadFailureBundleManifestAndSummary(t *testing.T) {
 			Image:          "jenkins/jenkins:lts",
 			OS:             "linux",
 			Arch:           "amd64",
+			StartupFacts:   StartupFacts{StartupMode: "cold-seeded", FixtureImageHash: "cca2cac5e9bff739", FallbackReason: "image missing"},
 		},
 		Terminal: BundleTerminalInfo{
 			Cols:         160,
@@ -150,10 +151,20 @@ func TestWriteAndReadFailureBundleManifestAndSummary(t *testing.T) {
 		"screens/failure.txt",
 		"logs/debug.log",
 		"jenkins queue unavailable",
+		"- **Jenkins startup:** `mode=cold-seeded, fixture image hash=cca2cac5e9bff739, fallback reason: image missing`\n",
 	} {
 		if !strings.Contains(summary, want) {
 			t.Errorf("summary.md missing %q", want)
 		}
+	}
+	if got.Environment.StartupFacts != in.Environment.StartupFacts {
+		t.Errorf("startup facts=%+v", got.Environment.StartupFacts)
+	}
+
+	// A bundle written before the startup facts existed shows nothing about them.
+	got.Environment.StartupFacts = StartupFacts{}
+	if old := RenderFailureSummary(got); strings.Contains(old, "Jenkins startup") || strings.Contains(old, "cold-seeded") {
+		t.Errorf("old bundle claims a startup mode:\n%s", old)
 	}
 }
 

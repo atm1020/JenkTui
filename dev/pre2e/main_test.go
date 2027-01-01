@@ -1,11 +1,13 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -56,7 +58,8 @@ func TestFrameworkPaths(t *testing.T) {
 		"dev/e2e/navigation_scenario.go", "dev/driver/frame.go", "dev/jt/main.go", "dev/pre2e/main.go",
 		"dev/smoke/main.go", "dev/seed/jobs.go", "dev/docker/Dockerfile", "dev/scenariolint/main.go",
 		".agents/skills/verify-jenktui/features/favorites.md", ".agents/skills/jenktui-e2e-tests/SKILL.md",
-		"go.mod", "go.sum", ".github/workflows/pr.yaml", "Taskfile.yml", "flake.lock",
+		"dev/pre2e/seeded-image.sh",
+		"go.mod", "go.sum", ".github/workflows/pr.yaml", ".github/workflows/e2e-seeded-image.yml", "Taskfile.yml", "flake.lock",
 	} {
 		if got := selectPaths([]string{path, "main.go"}); got != (selection{"full", true, "E2E tooling, fixture, dependency, or workflow change"}) {
 			t.Errorf("%q: unexpected selection %+v", path, got)
@@ -120,5 +123,441 @@ func TestGitDiffFromMergeBase(t *testing.T) {
 	})
 	if got.Suite != "smoke" || got.Validate {
 		t.Errorf("rename on diverged PR selected %+v, want smoke", got)
+	}
+}
+
+// The images of the fake docker, as "name platform label id layers".
+const (
+	testRegistry     = "ghcr.io/atm1020/jenktui-smoke-seeded"
+	seededName       = "jenktui-smoke-seeded:0123abcd"
+	plainName        = "docker-jenkins-lts:latest"
+	remoteSeededName = testRegistry + ":0123abcd-linux-amd64"
+	remoteBaseName   = testRegistry + ":0123abcd-linux-amd64-base"
+	seededFields     = `linux/amd64 0123abcd sha256:5eed ["sha256:a","sha256:b"]`
+	plainFields      = `linux/amd64 - sha256:91a1 ["sha256:a"]`
+	seededImage      = seededName + " " + seededFields + "\n"
+	plainImage       = plainName + " " + plainFields + "\n"
+	remoteSeeded     = remoteSeededName + " " + seededFields + "\n"
+	remoteBase       = remoteBaseName + " " + plainFields + "\n"
+)
+
+func imageFile(dir, store, ref string) string {
+	return filepath.Join(dir, store, strings.ReplaceAll(ref, "/", "_"))
+}
+
+// addImages puts images into store ("images" for local, "remote" for registry).
+func addImages(t *testing.T, dir, store, images string) {
+	t.Helper()
+	for line := range strings.Lines(images) {
+		name, fields, _ := strings.Cut(line, " ")
+		if err := os.WriteFile(imageFile(dir, store, name), []byte(fields), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// seededImageScript runs seeded-image.sh against a fake docker and go.
+func seededImageScript(t *testing.T) (dir string, run func(env []string, args ...string) (stdout, calls string, err error)) {
+	t.Helper()
+	script, err := filepath.Abs("seeded-image.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir = t.TempDir()
+	for _, store := range []string{"images", "remote"} {
+		if err := os.Mkdir(filepath.Join(dir, store), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, body := range map[string]string{
+		"docker": `echo "docker $*" >> calls
+key() { printf '%s' "$1" | tr '/' '_'; }
+case "$1 $2" in
+"version --format") echo linux/amd64 ;;
+"manifest inspect") [ -f "remote/$(key "$3")" ] ;;
+"pull "*)
+	[ -z "$FAIL_PULL" ] && [ -f "remote/$(key "$2")" ] || exit 1
+	cp "remote/$(key "$2")" "images/$(key "$2")" ;;
+"tag "*)
+	[ -f "images/$(key "$2")" ] || exit 1
+	cp "images/$(key "$2")" "images/$(key "$3")" ;;
+"push "*)
+	[ -z "$FAIL_PUSH" ] && [ -f "images/$(key "$2")" ] || exit 1
+	cp "images/$(key "$2")" "remote/$(key "$2")"
+	echo "$2" >> pushed ;;
+"image inspect")
+	format= name=$3
+	[ "$3" != --format ] || { format=$4 name=$5; }
+	read -r platform label id layers 2>/dev/null < "images/$(key "$name")" || exit 1
+	case "$format" in
+	*Architecture*) echo "$platform" ;;
+	*Labels*) echo "$label" ;;
+	*Id*) echo "$id" ;;
+	*Layers*) echo "$layers" ;;
+	esac ;;
+"build -t")
+	echo noise
+	[ -z "$FAIL_PLAIN" ] && echo '` + plainFields + `' > "images/$(key "$3")" ;;
+esac
+`,
+		"go": `echo "go $*" >> calls
+case "$3" in
+tag) [ -z "$FAIL_TAG" ] && echo jenktui-smoke-seeded:0123abcd ;;
+build-image)
+	echo noise
+	[ -z "$FAIL_SEEDED" ] && echo '` + seededFields + `' > images/jenktui-smoke-seeded:0123abcd ;;
+esac
+`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir, func(env []string, args ...string) (string, string, error) {
+		cmd := exec.CommandContext(t.Context(), "bash", append([]string{script}, args...)...)
+		cmd.Dir = dir
+		cmd.Env = append(append(os.Environ(),
+			"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"JENKTUI_SEEDED_REGISTRY="+testRegistry,
+			"JENKTUI_SEEDED_PULL=",
+			"JENKTUI_PLAIN_IMAGE=",
+			// Keep a test run in CI out of the real step summary.
+			"GITHUB_STEP_SUMMARY="+filepath.Join(dir, "step-summary")), env...)
+		out, err := cmd.Output()
+		calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
+		return string(out), string(calls), err
+	}
+}
+
+func TestSeededImagePrepare(t *testing.T) {
+	t.Parallel()
+	const build = "docker build -t " + plainName + " -f dev/docker/Dockerfile dev/docker\n"
+	both := remoteSeeded + remoteBase
+	arm := func(image string) string { return strings.Replace(image, "amd64", "arm64", 1) }
+	for _, tc := range []struct {
+		name, remote, env, outcome string
+		fails                      bool
+	}{
+		{name: "registry hit", remote: both, outcome: "registry"},
+		{name: "uppercase registry lowercased", remote: both, env: "JENKTUI_SEEDED_REGISTRY=ghcr.io/Atm1020/JenkTui-Smoke-Seeded", outcome: "registry"},
+		{name: "not in registry", outcome: "built"},
+		{name: "missing base tag", remote: remoteSeeded, outcome: "built"},
+		{name: "missing seeded tag", remote: remoteBase, outcome: "built"},
+		{name: "pull disabled", remote: both, env: "JENKTUI_SEEDED_PULL=false", outcome: "built"},
+		{name: "registry disabled", remote: both, env: "JENKTUI_SEEDED_REGISTRY=", outcome: "built"},
+		{name: "seeded platform mismatch", remote: arm(remoteSeeded) + remoteBase, outcome: "built"},
+		{name: "base platform mismatch", remote: remoteSeeded + arm(remoteBase), outcome: "built"},
+		{name: "fixture label mismatch", remote: strings.Replace(remoteSeeded, " 0123abcd ", " 4567 ", 1) + remoteBase, outcome: "built"},
+		{name: "mismatched base layers", remote: remoteSeeded + strings.Replace(remoteBase, "sha256:a", "sha256:c", 1), outcome: "built"},
+		{name: "seeded build fails", env: "FAIL_SEEDED=1", outcome: "none"},
+		{name: "plain build fails", env: "FAIL_PLAIN=1", fails: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir, run := seededImageScript(t)
+			addImages(t, dir, "remote", tc.remote)
+			var env []string
+			if tc.env != "" {
+				env = []string{tc.env}
+			}
+			out, calls, err := run(env, "prepare")
+			if (err != nil) != tc.fails {
+				t.Fatalf("err = %v, calls:\n%s", err, calls)
+			}
+			if tc.fails {
+				if strings.Contains(calls, "build-image") || out != "" {
+					t.Errorf("carried on after the failure: %q\n%s", out, calls)
+				}
+				return
+			}
+			if want := "outcome=" + tc.outcome + "\n"; out != want {
+				t.Errorf("stdout = %q, want %q", out, want)
+			}
+			built := tc.outcome != "registry"
+			if strings.Contains(calls, build) != built || strings.Contains(calls, "build-image") != built {
+				t.Errorf("built = %t expected, calls:\n%s", built, calls)
+			}
+			if tc.outcome == "registry" {
+				for _, local := range []string{seededName, plainName} {
+					if _, err := os.Stat(imageFile(dir, "images", local)); err != nil {
+						t.Errorf("local %s not tagged after registry hit: %v", local, err)
+					}
+				}
+			}
+			summary, _ := os.ReadFile(filepath.Join(dir, "step-summary"))
+			if want := "outcome=" + tc.outcome + ", hash=0123abcd, seconds="; !strings.Contains(string(summary), want) {
+				t.Errorf("step summary = %q, want %q in it", summary, want)
+			}
+		})
+	}
+}
+
+func TestSeededImageExists(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, remote, env, want string
+	}{
+		{"both present", remoteSeeded + remoteBase, "", "exists=true\n"},
+		{"seeded missing", remoteBase, "", "exists=false\n"},
+		{"base missing", remoteSeeded, "", "exists=false\n"},
+		{"tag fails", remoteSeeded + remoteBase, "FAIL_TAG=1", "exists=false\n"},
+		{"registry empty", remoteSeeded + remoteBase, "JENKTUI_SEEDED_REGISTRY=", "exists=false\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir, run := seededImageScript(t)
+			addImages(t, dir, "remote", tc.remote)
+			var env []string
+			if tc.env != "" {
+				env = []string{tc.env}
+			}
+			if out, _, err := run(env, "exists"); err != nil || out != tc.want {
+				t.Errorf("out = %q, err = %v, want %q", out, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestSeededImagePush(t *testing.T) {
+	t.Parallel()
+	summary := func(mode, hash, image string) string {
+		return fmt.Sprintf(`{"passed": true, "environment": {"startup_mode": %q, "fixture_image_hash": %q, "image": %q}}`, mode, hash, image)
+	}
+	booted := summary("pre-seeded", "0123abcd", seededName+" (sha256:5eed)")
+	images := seededImage + plainImage
+	for _, tc := range []struct {
+		name, summary, images, env string
+		ok                         bool
+	}{
+		{name: "booted image", summary: booted, ok: true},
+		{name: "cold start", summary: summary("cold-seeded", "0123abcd", seededName+" (sha256:5eed)")},
+		{name: "other fixture hash", summary: summary("pre-seeded", "4567", seededName+" (sha256:5eed)")},
+		{name: "tag moved after the boot", summary: summary("pre-seeded", "0123abcd", seededName+" (sha256:0ld)")},
+		{name: "no image ID", summary: summary("pre-seeded", "0123abcd", seededName)},
+		{name: "rebuilt plain image", summary: booted, images: seededImage + strings.Replace(plainImage, "sha256:a", "sha256:c", 1)},
+		{name: "no seeded image", summary: booted, images: plainImage},
+		{name: "no summary"},
+		{name: "broken summary", summary: "{"},
+		{name: "registry empty", summary: booted, env: "JENKTUI_SEEDED_REGISTRY="},
+		{name: "push fails", summary: booted, env: "FAIL_PUSH=1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir, run := seededImageScript(t)
+			addImages(t, dir, "images", cmp.Or(tc.images, images))
+			path := filepath.Join(dir, "summary.json")
+			if tc.summary != "" {
+				if err := os.WriteFile(path, []byte(tc.summary), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var env []string
+			if tc.env != "" {
+				env = []string{tc.env}
+			}
+			out, calls, err := run(env, "push", path)
+			if (err == nil) != tc.ok {
+				t.Fatalf("err = %v (want ok=%t), out = %q, calls:\n%s", err, tc.ok, out, calls)
+			}
+			if !tc.ok {
+				if _, statErr := os.Stat(filepath.Join(dir, "pushed")); !os.IsNotExist(statErr) {
+					t.Errorf("unexpected push on failure")
+				}
+				return
+			}
+			if out != "pushed=true\n" {
+				t.Errorf("stdout = %q, want pushed=true", out)
+			}
+			pushed, _ := os.ReadFile(filepath.Join(dir, "pushed"))
+			wantPushed := remoteBaseName + "\n" + remoteSeededName + "\n"
+			if string(pushed) != wantPushed {
+				t.Errorf("pushed = %q, want %q", pushed, wantPushed)
+			}
+		})
+	}
+}
+
+// stubScript stands in for seeded-image.sh and reports the arguments it got.
+func stubScript(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, "dev", "pre2e"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "dev", "pre2e", "seeded-image.sh"), []byte("echo \"$*\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// workflowSteps returns the last job's steps of a workflow by step name.
+func workflowSteps(t *testing.T, file string) (text string, names []string, steps map[string]string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs := strings.Split(string(data), "\n    steps:\n")
+	steps = map[string]string{}
+	for _, block := range strings.Split("\n"+jobs[len(jobs)-1], "\n      - name: ")[1:] {
+		name, body, _ := strings.Cut(block, "\n")
+		names = append(names, name)
+		steps[name] = body
+	}
+	return string(data), names, steps
+}
+
+// stepFields reads the fields of a step, with the entries of env and with named
+// like "env.ARCHIVE". A block value becomes one line.
+func stepFields(step string) map[string]string {
+	fields := map[string]string{}
+	var parent, key string
+	for line := range strings.Lines(step) {
+		text := strings.TrimSpace(line)
+		indent := len(line) - len(strings.TrimLeft(line, " "))
+		if text == "" || strings.HasPrefix(text, "#") {
+			continue
+		}
+		if indent < 8 {
+			break
+		}
+		name, value, ok := strings.Cut(text, ":")
+		switch {
+		case indent == 8 && ok:
+			parent, key = name, name
+		case indent == 10 && ok && (parent == "env" || parent == "with"):
+			key = parent + "." + name
+		default:
+			fields[key] = strings.TrimSpace(fields[key] + " " + text)
+			continue
+		}
+		if value = strings.TrimSpace(value); value != "|" && value != ">-" {
+			fields[key] = value
+		}
+	}
+	return fields
+}
+
+// runBlock returns the shell script of a step.
+func runBlock(t *testing.T, step string) string {
+	t.Helper()
+	_, block, ok := strings.Cut(step, "        run: |\n")
+	if !ok {
+		t.Fatalf("no run block in:\n%s", step)
+	}
+	var script strings.Builder
+	for line := range strings.Lines(block) {
+		if line != "\n" && !strings.HasPrefix(line, "          ") {
+			break
+		}
+		script.WriteString(strings.TrimPrefix(line, "          "))
+	}
+	return script.String()
+}
+
+const (
+	prepareStep = "Prepare disposable Jenkins images"
+	liveStep    = "Run selected live suite"
+)
+
+func TestWorkflowSeededImageRegistry(t *testing.T) {
+	t.Parallel()
+	const (
+		registry = "ghcr.io/${{ github.repository_owner }}/jenktui-smoke-seeded"
+		skip     = "steps.selection.outputs.suite != 'skip'"
+	)
+	for file, needSkip := range map[string]bool{
+		"e2e-regression.yml": false,
+		"pr.yaml":            true,
+	} {
+		t.Run(file, func(t *testing.T) {
+			t.Parallel()
+			text, names, steps := workflowSteps(t, file)
+			prepIdx := slices.Index(names, prepareStep)
+			liveIdx := slices.IndexFunc(names, func(n string) bool { return strings.HasPrefix(n, liveStep) })
+			if prepIdx < 0 || liveIdx <= prepIdx {
+				t.Fatalf("step %q must precede %q in %q", prepareStep, liveStep, names)
+			}
+			// Read-only consumer workflows must not request package write or actions/cache.
+			for _, forbidden := range []string{"packages: write", "actions/cache", "continue-on-error:"} {
+				if strings.Contains(text, forbidden) {
+					t.Errorf("%s must not contain %q", file, forbidden)
+				}
+			}
+			fields := stepFields(steps[prepareStep])
+			if fields["env.JENKTUI_SEEDED_REGISTRY"] != registry {
+				t.Errorf("JENKTUI_SEEDED_REGISTRY = %q, want %q", fields["env.JENKTUI_SEEDED_REGISTRY"], registry)
+			}
+			if needSkip && !strings.Contains(fields["if"], skip) {
+				t.Errorf("step %q lacks %q", prepareStep, skip)
+			}
+
+			// A dispatch can check out a ref that has no script.
+			dir, _ := seededImageScript(t)
+			run := func(env ...string) (string, error) {
+				output := filepath.Join(t.TempDir(), "output")
+				cmd := exec.CommandContext(t.Context(), "bash", "-eo", "pipefail", "-c", runBlock(t, steps[prepareStep]))
+				cmd.Dir = dir
+				cmd.Env = append(append(os.Environ(),
+					"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
+					"GITHUB_OUTPUT="+output), env...)
+				err := cmd.Run()
+				got, _ := os.ReadFile(output)
+				return string(got), err
+			}
+			if got, err := run(); err != nil || got != "outcome=none\n" {
+				t.Errorf("prepare without the script = %q, %v", got, err)
+			}
+			if _, err := run("FAIL_PLAIN=1"); err == nil {
+				t.Error("a failed plain build must fail the step")
+			}
+
+			stubScript(t, dir)
+			if got, err := run(); err != nil || got != "prepare\n" {
+				t.Errorf("prepare ran with %q, %v", got, err)
+			}
+		})
+	}
+}
+
+// Only the dedicated publish workflow on main gets packages: write, checks out
+// github.sha (never an arbitrary ref input), verifies the image with smoke, and
+// pushes only when smoke succeeds.
+func TestPublishSeededImageWorkflow(t *testing.T) {
+	t.Parallel()
+	text, names, steps := workflowSteps(t, "e2e-seeded-image.yml")
+	for _, want := range []string{
+		"packages: write",
+		"ref: ${{ github.sha }}",
+		"JENKTUI_SEEDED_REGISTRY: ghcr.io/${{ github.repository_owner }}/jenktui-smoke-seeded",
+		"docker login ghcr.io",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("e2e-seeded-image.yml lacks %q", want)
+		}
+	}
+	for _, forbidden := range []string{"pull_request", "workflow_call", "inputs.ref"} {
+		if strings.Contains(text, forbidden) {
+			t.Errorf("e2e-seeded-image.yml must not contain %q", forbidden)
+		}
+	}
+	ordered := []string{
+		"Log in to GitHub Container Registry",
+		"Check seeded image in registry",
+		"Build disposable Jenkins images",
+		"Verify seeded image with smoke suite",
+		"Push seeded Jenkins image",
+	}
+	at := -1
+	for _, name := range ordered {
+		next := slices.Index(names, name)
+		if next <= at {
+			t.Fatalf("step %q missing or out of order in %q", name, names)
+		}
+		at = next
+	}
+	if got := stepFields(steps["Build disposable Jenkins images"])["env.JENKTUI_SEEDED_PULL"]; got != `"false"` {
+		t.Errorf("JENKTUI_SEEDED_PULL = %q, want \"false\"", got)
+	}
+	if got := stepFields(steps["Push seeded Jenkins image"])["if"]; !strings.Contains(got, "steps.live.outcome == 'success'") {
+		t.Errorf("push step must require smoke verification success, got if=%q", got)
 	}
 }

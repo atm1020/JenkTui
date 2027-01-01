@@ -1,0 +1,4 @@
+# Allow only what Dockerfile and Dockerfile.2479 copy, so tls/ never reaches the daemon.
+*
+!plugins.txt
+!init.groovy.d

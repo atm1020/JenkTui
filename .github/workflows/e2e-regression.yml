@@ -109,8 +109,19 @@ jobs:
             echo "LD_LIBRARY_PATH=$PWD/usr/lib/x86_64-linux-gnu" >> "$GITHUB_ENV"
           fi
 
-      - name: Build disposable Jenkins LTS image
-        run: time docker build -t docker-jenkins-lts:latest -f dev/docker/Dockerfile dev/docker
+      - name: Prepare disposable Jenkins images
+        id: image
+        shell: bash
+        env:
+          JENKTUI_SEEDED_REGISTRY: ghcr.io/${{ github.repository_owner }}/jenktui-smoke-seeded
+        run: |
+          # A dispatch can check out a ref that has no script.
+          if [[ -f dev/pre2e/seeded-image.sh ]]; then
+            bash dev/pre2e/seeded-image.sh prepare >> "$GITHUB_OUTPUT"
+          else
+            time docker build -t docker-jenkins-lts:latest -f dev/docker/Dockerfile dev/docker
+            echo 'outcome=none' >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Run selected live suite once
         id: live
@@ -143,6 +154,7 @@ jobs:
           REQUESTED_REF: ${{ steps.select.outputs.requested_ref }}
           VERIFIED_SHA: ${{ steps.verify-ref.outputs.verified_sha }}
           VALIDATION: ${{ steps.validation.outcome }}
+          IMAGE: ${{ steps.image.outputs.outcome }}
           LIVE: ${{ steps.live.outcome }}
           STATUS: ${{ job.status }}
         run: |
@@ -152,5 +164,6 @@ jobs:
             printf -- '- Requested ref: %s\n' "${REQUESTED_REF:-default (event ref)}"
             printf -- '- Verified checkout SHA: %s\n' "${VERIFIED_SHA:-unverified}"
             printf -- '- Registration validation: %s\n' "${VALIDATION:-not run}"
+            printf -- '- Seeded image: %s\n' "${IMAGE:-not run}"
             printf -- '- Live suite: %s\n' "${LIVE:-not run}"
           } >> "$GITHUB_STEP_SUMMARY"

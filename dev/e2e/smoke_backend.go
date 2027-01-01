@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -49,10 +48,41 @@ type EnvStartOptions struct {
 	Stderr        io.Writer
 }
 
+// StartupFacts says how dev/smoke started Jenkins. The names match its
+// provenance file. All fields are empty in reports written before they existed.
+type StartupFacts struct {
+	StartupMode      string `json:"startup_mode,omitempty"`
+	FixtureImageHash string `json:"fixture_image_hash,omitempty"`
+	FallbackReason   string `json:"fallback_reason,omitempty"`
+}
+
+// logSuffix is empty when the startup mode is unknown.
+func (f StartupFacts) logSuffix() string {
+	if f.StartupMode == "" {
+		return ""
+	}
+	out := ", mode=" + f.StartupMode
+	if f.FixtureImageHash != "" {
+		out += ", fixture image hash=" + f.FixtureImageHash
+	}
+	if f.FallbackReason != "" {
+		out += ", fallback reason: " + f.FallbackReason
+	}
+	return out
+}
+
+// sanitized redacts the fallback reason and collapses it to one line.
+func (f StartupFacts) sanitized(san *Sanitizer) StartupFacts {
+	reason, _ := san.SanitizeText(f.FallbackReason)
+	f.FallbackReason = strings.Join(strings.Fields(reason), " ")
+	return f
+}
+
 // EnvInfo describes a started, seeded, and verified Jenkins environment.
 // Token is intentionally excluded from JSON serialization so provenance and
 // summary files never persist credentials.
 type EnvInfo struct {
+	StartupFacts
 	InstanceID     string      `json:"instance_id"`
 	ContainerName  string      `json:"container_name"`
 	VolumeName     string      `json:"volume_name"`
@@ -77,6 +107,7 @@ type EnvironmentBackend interface {
 // smokeProvenanceFile matches the subset of dev/smoke's combinedProvenance JSON
 // needed by the E2E suite.
 type smokeProvenanceFile struct {
+	StartupFacts
 	InstanceID     string `json:"instance_id"`
 	ContainerName  string `json:"container_name"`
 	VolumeName     string `json:"volume_name"`
@@ -198,6 +229,7 @@ func (b *SmokeCLIBackend) Start(ctx context.Context, opts EnvStartOptions) (EnvI
 		Token:          apiToken,
 		SeedProfile:    opts.SeedProfile,
 		ProvenancePath: provPath,
+		StartupFacts:   prov.StartupFacts,
 	}, nil
 }
 
@@ -377,19 +409,16 @@ func runProcessGroupCmd(ctx context.Context, dir, name string, args []string, st
 	}
 	cmd.WaitDelay = 3 * time.Second
 
-	var errBuf bytes.Buffer
 	cmd.Stdout = stdout
-	cmd.Stderr = io.MultiWriter(stderr, &errBuf)
+	cmd.Stderr = stderr
 
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		tail := strings.TrimSpace(errBuf.String())
-		if tail != "" {
-			return fmt.Errorf("%w: %s", err, tail)
-		}
-		return err
+		// This error reaches the summary and failure bundles, so it carries none
+		// of the output.
+		return fmt.Errorf("%w (details are in the console output)", err)
 	}
 	return nil
 }

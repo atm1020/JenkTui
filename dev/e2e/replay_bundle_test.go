@@ -25,6 +25,12 @@ func TestReplayBundleValidation(t *testing.T) {
 	}{
 		{name: "array"},
 		{name: "v1 string", file: "wrap"},
+		{name: "pre-seeded", alter: func(m *FailureBundleManifest, _ *[]driver.RecordedEvent) {
+			m.Environment.StartupFacts = StartupFacts{StartupMode: "pre-seeded", FixtureImageHash: "cca2cac5e9bff739"}
+		}},
+		{name: "cold fallback", alter: func(m *FailureBundleManifest, _ *[]driver.RecordedEvent) {
+			m.Environment.StartupFacts = StartupFacts{StartupMode: "cold-seeded", FallbackReason: "image missing"}
+		}},
 		{name: "schema", want: "manifest", alter: func(m *FailureBundleManifest, _ *[]driver.RecordedEvent) { m.SchemaVersion = "999" }},
 		{name: "scenario", want: "scenario", alter: func(m *FailureBundleManifest, _ *[]driver.RecordedEvent) { m.Scenario.ID = "unknown" }},
 		{name: "seed", want: "scenario", alter: func(m *FailureBundleManifest, _ *[]driver.RecordedEvent) { m.Environment.SeedProfile = "other" }},

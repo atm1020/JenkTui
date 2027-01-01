@@ -340,7 +340,13 @@ func (r *SuiteRunner) Run(ctx context.Context) (report SuiteReport, retErr error
 	envInfo, err := envBackend.Start(ctx, envOpts)
 	envElapsed := time.Since(envStarted)
 	report.EnvSetupMS = envElapsed.Milliseconds()
-	fmt.Fprintf(out, "e2e: cold Jenkins startup and fixture preparation: %s\n", envElapsed.Round(time.Millisecond))
+	realHome, _ := os.UserHomeDir()
+	envInfo.StartupFacts = envInfo.sanitized(NewSanitizer(Sanitizer{
+		Secrets:  []string{envInfo.Token},
+		RealHome: realHome,
+		RepoRoot: r.cfg.RepoRoot,
+	}))
+	fmt.Fprintf(out, "e2e: Jenkins startup and fixture preparation: %s%s\n", envElapsed.Round(time.Millisecond), envInfo.logSuffix())
 	if err != nil {
 		return finalizeReport(report, ctx, fmt.Errorf("environment startup failed: %w", err))
 	}
