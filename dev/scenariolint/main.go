@@ -34,6 +34,7 @@ var frameworkFiles = map[string]bool{
 	"scenario_exception.go": true, "scenario_exception_test.go": true,
 	"agent_trigger.go": true, "agent_trigger_test.go": true,
 	"shard.go": true, "shard_test.go": true,
+	"shard_verify.go": true, "shard_verify_test.go": true,
 	"legacy_db.go": true, "legacy_db_test.go": true,
 }
 

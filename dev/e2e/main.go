@@ -58,6 +58,11 @@ func runCLIWithDeps(ctx context.Context, args []string, reg *Registry, deps cliD
 		scenarioFlag stringSliceFlag
 		shardFlag    = fs.String("shard", "", "Run one duration-balanced shard of the full suite, as index/count (1-based)")
 		planFlag     = fs.Int("shard-plan", 0, "Print the JSON assignment for this many shards without starting Jenkins (standalone)")
+		verifyFlag   = fs.String("shard-verify", "", "Combine and verify downloaded shard summaries in this directory without starting Jenkins (standalone)")
+		countFlag    = fs.Int("shard-count", 0, "With -shard-verify: planned number of shards")
+		hashFlag     = fs.String("shard-image-hash", "", "With -shard-verify: fixture image hash every shard must have booted from")
+		resultFlag   = fs.String("shard-result", "", "With -shard-verify: result of the shard jobs, as in needs.<job>.result")
+		combinedFlag = fs.String("shard-output", "", "With -shard-verify: path of the combined summary.json to write")
 		listFlag     = fs.Bool("list", false, "List registered suites and scenario IDs without starting Jenkins")
 		validateFlag = fs.Bool("validate", false, "Validate scenario registrations offline (standalone)")
 		replayFlag   = fs.String("replay", "", "Replay a supported failure bundle directory against new disposable Jenkins")
@@ -90,6 +95,7 @@ Examples:
   go run ./dev/e2e -suite full
   go run ./dev/e2e -shard-plan 4
   go run ./dev/e2e -shard 1/4
+  go run ./dev/e2e -shard-verify downloads -shard-count 4 -shard-image-hash <hash> -shard-result success -shard-output summary.json
   go run ./dev/e2e -scenario home-authenticated
   go run ./dev/e2e -scenario home-restart-state,home-authenticated
 
@@ -123,7 +129,12 @@ Flags:
 	}
 
 	var replaySet, shardSet, planSet bool
+	verifyFlags := 0
 	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "shard-verify", "shard-count", "shard-image-hash", "shard-result", "shard-output":
+			verifyFlags++
+		}
 		replaySet = replaySet || f.Name == "replay"
 		shardSet = shardSet || f.Name == "shard"
 		planSet = planSet || f.Name == "shard-plan"
@@ -145,6 +156,13 @@ Flags:
 			return 1
 		}
 		return 0
+	}
+	if verifyFlags > 0 {
+		if verifyFlags != 5 || fs.NFlag() != 5 || *verifyFlag == "" || *hashFlag == "" || *combinedFlag == "" {
+			fmt.Fprintln(stderr, "e2e: -shard-verify requires -shard-count, -shard-image-hash, -shard-result and -shard-output, and no other options")
+			return 2
+		}
+		return runShardVerify(reg, *verifyFlag, *countFlag, *hashFlag, *resultFlag, *combinedFlag, stdout, stderr)
 	}
 	if replaySet {
 		if fs.NFlag() != 1 || *replayFlag == "" {
