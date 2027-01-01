@@ -214,8 +214,7 @@ jobs:
         if: always() && steps.live.outcome == 'failure'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: terminal-e2e-regression-failure-${{ needs.plan.outputs.suite }}${{ matrix.suffix }}
-          overwrite: true
+          name: terminal-e2e-regression-failure-${{ needs.plan.outputs.suite }}${{ matrix.suffix }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/e2e-regression/failure-bundles/
           if-no-files-found: ignore
           retention-days: 14
@@ -224,9 +223,10 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: terminal-e2e-regression-summary-${{ needs.plan.outputs.suite }}${{ matrix.suffix }}
-          overwrite: true
-          path: ${{ runner.temp }}/e2e-regression/summary.json
+          name: terminal-e2e-regression-summary-${{ needs.plan.outputs.suite }}${{ matrix.suffix }}-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/e2e-regression/summary.json
+            ${{ runner.temp }}/e2e-regression/leg.json
           if-no-files-found: ignore
           retention-days: 14
 
@@ -279,7 +279,8 @@ jobs:
         if: needs.plan.outputs.mode == 'sharded'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: terminal-e2e-regression-summary-full-shard-*
+          # Only this attempt counts. Rerunning some jobs leaves shards missing.
+          pattern: terminal-e2e-regression-summary-full-shard-*-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/shards
 
       - name: Check the shard summaries
@@ -289,20 +290,21 @@ jobs:
           SHARD_COUNT: ${{ needs.plan.outputs.shard_count }}
           IMAGE_HASH: ${{ needs.plan.outputs.image_hash }}
           RUN_RESULT: ${{ needs.terminal-e2e-regression.result }}
+          SHA: ${{ needs.plan.outputs.sha }}
         run: |
           # No downloaded summaries is a report of missing shards, not a crash.
           mkdir -p "$RUNNER_TEMP/shards" "$RUNNER_TEMP/verdict"
           go run ./dev/e2e -shard-verify "$RUNNER_TEMP/shards" -shard-count "$SHARD_COUNT" \
             -shard-image-hash "$IMAGE_HASH" -shard-result "$RUN_RESULT" \
+            -shard-run-id "$GITHUB_RUN_ID" -shard-run-attempt "$GITHUB_RUN_ATTEMPT" -shard-sha "$SHA" \
             -shard-output "$RUNNER_TEMP/verdict/summary.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload combined suite summary
         if: always() && needs.plan.outputs.mode == 'sharded'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: terminal-e2e-regression-summary-full
+          name: terminal-e2e-regression-summary-full-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/verdict/summary.json
-          overwrite: true
           if-no-files-found: ignore
           retention-days: 14
 

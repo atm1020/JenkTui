@@ -15,13 +15,29 @@ import (
 const (
 	testImageHash = "0123456789abcdef"
 	leakMarker    = "token=hunter2 at /home/someone/evidence"
+	testImage     = "seeded:" + testImageHash + " (sha256:" + testImageHash + testImageHash + testImageHash + testImageHash + ")"
 )
+
+// testLeg is the leg.json of one shard of the run the tests verify.
+func testLeg(index int) legRecord {
+	return legRecord{RunID: "1234", RunAttempt: "2", SHA: "abc123", Shard: fmt.Sprintf("%d/4", index)}
+}
+
+var testVerifyArgs = []string{
+	"-shard-count", "4", "-shard-image-hash", testImageHash,
+	"-shard-run-id", "1234", "-shard-run-attempt", "2", "-shard-sha", "abc123",
+}
 
 // shardFixture is the summaries a healthy run of four shards uploads, keyed by
 // shard index.
 func shardFixture(t *testing.T, reg *Registry) map[int]*SuiteReport {
 	t.Helper()
-	plan, err := planShards(reg, 4, observedWeightsMS)
+	return shardFixtureOf(t, reg, 4)
+}
+
+func shardFixtureOf(t *testing.T, reg *Registry, count int) map[int]*SuiteReport {
+	t.Helper()
+	plan, err := planShards(reg, count, observedWeightsMS)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,11 +45,13 @@ func shardFixture(t *testing.T, reg *Registry) map[int]*SuiteReport {
 	for _, shard := range plan.Shards {
 		report := &SuiteReport{
 			RunID: fmt.Sprintf("run-%d", shard.Index), Passed: true,
+			BuildMS: 2000, EnvSetupMS: 3000,
 			StartedAt: "2027-01-01T00:00:00Z", FinishedAt: "2027-01-01T00:05:00Z",
 			DurationMS: int64(shard.Index) * 1000, EvidenceDir: leakMarker,
 			Environment: &EnvInfo{
-				Image:        "seeded:" + testImageHash,
-				StartupFacts: StartupFacts{StartupMode: "pre-seeded", FixtureImageHash: testImageHash},
+				Image:          testImage,
+				JenkinsVersion: "2.568.3",
+				StartupFacts:   StartupFacts{StartupMode: "pre-seeded", FixtureImageHash: testImageHash},
 			},
 		}
 		var selected []Scenario
@@ -45,7 +63,7 @@ func shardFixture(t *testing.T, reg *Registry) map[int]*SuiteReport {
 			}
 			switch {
 			case sc.skips():
-				res.Skipped = true
+				res.Skipped, res.DurationMS = true, 0
 			case sc.Exception != nil:
 				res.ExpectedFailure, res.Error = true, leakMarker
 			default:
@@ -55,6 +73,10 @@ func shardFixture(t *testing.T, reg *Registry) map[int]*SuiteReport {
 			report.Scenarios = append(report.Scenarios, res)
 		}
 		report.Counts, report.SelectedIDs, report.MissingIDs = computeSuiteCounts(selected, report.Scenarios)
+		// A shard of only skipped scenarios builds nothing and starts no Jenkins.
+		if !slices.ContainsFunc(selected, func(sc Scenario) bool { return !sc.skips() }) {
+			report.DurationMS, report.BuildMS, report.EnvSetupMS, report.Environment = 0, 0, 0, nil
+		}
 		summaries[shard.Index] = report
 	}
 	return summaries
@@ -69,8 +91,18 @@ func writeShardDirs(t *testing.T, summaries map[int]*SuiteReport) string {
 			t.Fatal(err)
 		}
 		writeSummaryFile(shardDir, *summary)
+		writeLeg(t, shardDir, testLeg(index))
 	}
 	return dir
+}
+
+func writeLeg(t *testing.T, dir string, leg legRecord) {
+	t.Helper()
+	data, err := json.Marshal(leg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "leg.json", string(data))
 }
 
 // findResult returns the first shard and result position matching want.
@@ -96,10 +128,8 @@ func TestShardVerifyCombinesHealthyRun(t *testing.T) {
 	dir := writeShardDirs(t, shardFixture(t, reg))
 	output := filepath.Join(t.TempDir(), "summary.json")
 	var out, errOut bytes.Buffer
-	code := runCLIWithDeps(t.Context(), []string{
-		"-shard-verify", dir, "-shard-count", "4", "-shard-image-hash", testImageHash,
-		"-shard-result", "success", "-shard-output", output,
-	}, reg, cliDeps{}, &out, &errOut)
+	args := append([]string{"-shard-verify", dir, "-shard-result", "success", "-shard-output", output}, testVerifyArgs...)
+	code := runCLIWithDeps(t.Context(), args, reg, cliDeps{}, &out, &errOut)
 	if code != 0 {
 		t.Fatalf("code=%d out=%q err=%q", code, out.String(), errOut.String())
 	}
@@ -177,7 +207,7 @@ func TestShardVerifyRejects(t *testing.T) {
 		},
 		"extra file beside a summary": {
 			files: func(t *testing.T, dir string) { write(t, dir, "summary-full-shard-1-of-4/console.log", "x") },
-			want:  "want exactly one file",
+			want:  "want exactly two files",
 		},
 		"empty shard artifact": {
 			files: func(t *testing.T, dir string) {
@@ -185,7 +215,7 @@ func TestShardVerifyRejects(t *testing.T) {
 					t.Fatal(err)
 				}
 			},
-			want: "want exactly one file",
+			want: "want exactly two files",
 		},
 		"malformed summary": {
 			files: func(t *testing.T, dir string) { write(t, dir, "summary-full-shard-1-of-4/summary.json", "{") },
@@ -264,8 +294,54 @@ func TestShardVerifyRejects(t *testing.T) {
 			want:      "shard 2: did not start pre-seeded",
 		},
 		"different image": {
-			summaries: func(_ *testing.T, s map[int]*SuiteReport) { s[2].Environment.Image = "other" },
-			want:      "shard 2: image differs from shard 1",
+			summaries: func(_ *testing.T, s map[int]*SuiteReport) {
+				s[2].Environment.Image = "other " + testImage[len("seeded:"):]
+			},
+			want: "shard 2: image differs from shard 1",
+		},
+		"image without an ID": {
+			summaries: func(_ *testing.T, s map[int]*SuiteReport) { s[1].Environment.Image = "seeded:tag" },
+			want:      "shard 1: does not identify its image",
+		},
+		"repeated run ID": {
+			summaries: func(_ *testing.T, s map[int]*SuiteReport) { s[2].RunID = s[1].RunID },
+			want:      "shard 2: run ID is missing, malformed or repeated",
+		},
+		"finished before it started": {
+			summaries: func(_ *testing.T, s map[int]*SuiteReport) { s[1].FinishedAt = "2026-01-01T00:00:00Z" },
+			want:      "out of order",
+		},
+		"skip that also passed": {
+			summaries: set(skipping, func(r *ScenarioResult) { r.Passed = true }),
+			want:      "contradictory outcome",
+		},
+		"skip that also expected a failure": {
+			summaries: set(skipping, func(r *ScenarioResult) { r.ExpectedFailure = true }),
+			want:      "contradictory outcome",
+		},
+		"skip with an error": {
+			summaries: set(skipping, func(r *ScenarioResult) { r.Error = "boom" }),
+			want:      "contradictory outcome",
+		},
+		"pass with an error": {
+			summaries: set(passing, func(r *ScenarioResult) { r.Error = "boom" }),
+			want:      "contradictory outcome",
+		},
+		"pass that took no time": {
+			summaries: set(passing, func(r *ScenarioResult) { r.DurationMS = 0 }),
+			want:      "contradictory outcome",
+		},
+		"no leg record": {
+			files: func(t *testing.T, dir string) {
+				if err := os.Remove(filepath.Join(dir, "summary-full-shard-1-of-4", "leg.json")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "want exactly two files",
+		},
+		"empty leg record": {
+			files: func(t *testing.T, dir string) { write(t, dir, "summary-full-shard-1-of-4/leg.json", "{}") },
+			want:  "shard 1: leg.json is not from",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -278,14 +354,119 @@ func TestShardVerifyRejects(t *testing.T) {
 			if tc.files != nil {
 				tc.files(t, dir)
 			}
-			report, err := verifyShards(reg, dir, 4, testImageHash, cmp.Or(tc.result, "success"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			report := verifyTestShards(t, reg, dir, 4, cmp.Or(tc.result, "success"))
 			if report.Passed || !strings.Contains(strings.Join(report.Problems, "\n"), tc.want) {
 				t.Errorf("passed=%v problems=%q, want %q", report.Passed, report.Problems, tc.want)
 			}
 		})
+	}
+}
+
+func verifyTestShards(t *testing.T, reg *Registry, dir string, count int, result string) shardedReport {
+	t.Helper()
+	leg := testLeg(1)
+	report, err := verifyShards(reg, dir, shardExpectation{
+		Count: count, ImageHash: testImageHash, RunID: leg.RunID, RunAttempt: leg.RunAttempt, SHA: leg.SHA,
+	}, result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return report
+}
+
+// Evidence that a passing shard left in an earlier execution must not count.
+func TestShardVerifyRejectsOtherExecutions(t *testing.T) {
+	t.Parallel()
+
+	reg := defaultRegistry()
+	for name, change := range map[string]func(*legRecord){
+		"earlier attempt": func(l *legRecord) { l.RunAttempt = "1" },
+		"other run":       func(l *legRecord) { l.RunID = "999" },
+		"other revision":  func(l *legRecord) { l.SHA = "def456" },
+		"other shard":     func(l *legRecord) { l.Shard = "2/4" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := writeShardDirs(t, shardFixture(t, reg))
+			leg := testLeg(1)
+			change(&leg)
+			writeLeg(t, filepath.Join(dir, "summary-full-shard-1-of-4"), leg)
+			report := verifyTestShards(t, reg, dir, 4, "success")
+			problems := strings.Join(report.Problems, "\n")
+			if report.Passed || len(report.Shards) != 3 || !strings.Contains(problems, "shard 1: leg.json is not from") ||
+				!strings.Contains(problems, `"Re-run all jobs"`) {
+				t.Errorf("passed=%v shards=%d problems=%q", report.Passed, len(report.Shards), problems)
+			}
+		})
+	}
+}
+
+// Removing what a real run always records must turn a passing run into a
+// failing one.
+func TestShardVerifyRequiresRunRecords(t *testing.T) {
+	t.Parallel()
+
+	reg := defaultRegistry()
+	for _, path := range []string{
+		"run_id", "started_at", "finished_at", "duration_ms", "build_ms", "env_setup_ms", "passed",
+		"environment", "environment.image", "environment.jenkins_version", "environment.startup_mode",
+		"environment.fixture_image_hash", "counts", "selected_ids", "scenarios",
+	} {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			dir := writeShardDirs(t, shardFixture(t, reg))
+			file := filepath.Join(dir, "summary-full-shard-1-of-4", "summary.json")
+			data, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var doc map[string]any
+			if err := json.Unmarshal(data, &doc); err != nil {
+				t.Fatal(err)
+			}
+			parent, key := doc, path
+			if outer, inner, ok := strings.Cut(path, "."); ok {
+				parent, key = doc[outer].(map[string]any), inner
+			}
+			if _, ok := parent[key]; !ok {
+				t.Fatalf("the fixture has no %s to remove", path)
+			}
+			delete(parent, key)
+			data, err = json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Dir(file), "summary.json", string(data))
+			if report := verifyTestShards(t, reg, dir, 4, "success"); report.Passed {
+				t.Errorf("passed without %s", path)
+			}
+		})
+	}
+}
+
+// One scenario per shard makes each registered skip a shard of its own, which
+// has no boot to prove.
+func TestShardVerifyAcceptsSkipOnlyShards(t *testing.T) {
+	t.Parallel()
+
+	reg := defaultRegistry()
+	count := len(reg.order)
+	summaries := shardFixtureOf(t, reg, count)
+	dir := t.TempDir()
+	skipOnly := 0
+	for index, summary := range summaries {
+		if summary.Environment == nil {
+			skipOnly++
+		}
+		shardDir := filepath.Join(dir, fmt.Sprintf("summary-full-shard-%d-of-%d-attempt-2", index, count))
+		mkdir(t, dir, filepath.Base(shardDir))
+		writeSummaryFile(shardDir, *summary)
+		leg := testLeg(index)
+		leg.Shard = fmt.Sprintf("%d/%d", index, count)
+		writeLeg(t, shardDir, leg)
+	}
+	if report := verifyTestShards(t, reg, dir, count, "success"); !report.Passed || skipOnly == 0 {
+		t.Errorf("passed=%v skip-only=%d problems=%q", report.Passed, skipOnly, report.Problems)
 	}
 }
 
@@ -294,7 +475,9 @@ func TestShardVerifyFailsWhenNothingWasDownloaded(t *testing.T) {
 
 	output := filepath.Join(t.TempDir(), "summary.json")
 	var out, errOut bytes.Buffer
-	code := runShardVerify(defaultRegistry(), filepath.Join(t.TempDir(), "absent"), 4, testImageHash, "skipped", output, &out, &errOut)
+	code := runShardVerify(defaultRegistry(), filepath.Join(t.TempDir(), "absent"),
+		shardExpectation{Count: 4, ImageHash: testImageHash, RunID: "1234", RunAttempt: "2", SHA: "abc123"},
+		"skipped", output, &out, &errOut)
 	if code != 1 || !strings.Contains(out.String(), "Sharded E2E run failed") {
 		t.Fatalf("code=%d out=%q err=%q", code, out.String(), errOut.String())
 	}

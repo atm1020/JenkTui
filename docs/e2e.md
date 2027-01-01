@@ -269,10 +269,19 @@ go run ./dev/e2e -shard 1/4      # run shard 1 of 4 with its own disposable Jenk
 
 ```bash
 go run ./dev/e2e -shard-verify DIR -shard-count 4 -shard-image-hash HASH \
+  -shard-run-id RUN_ID -shard-run-attempt ATTEMPT -shard-sha SHA \
   -shard-result success -shard-output dist/combined.json
 ```
 
-All five flags are required and no others are allowed. `DIR` holds one folder per shard and nothing else, with a name that ends `-shard-<i>-of-<N>` and only `summary.json` inside. `HASH` is the fixture image hash and `-shard-result` is the result of the shard jobs. The check fails on a missing, extra or repeated shard or scenario, an assignment that differs from the plan, a summary that is malformed or incomplete, a shard that did not start pre-seeded from `HASH`, a real failure, an unexpected skip or pass, and a job result other than `success`. The registered expected failures and skips pass. It writes the combined report as JSON to `-shard-output`, prints it as Markdown, and exits 0 when the run passed, 1 when it failed and 2 on bad arguments.
+All eight flags are required and no others are allowed. `DIR` holds one folder per shard and nothing else, with a name that ends `-shard-<i>-of-<N>` (optionally followed by `-attempt-<A>`) and exactly `summary.json` and `leg.json` inside. `run-live.sh` writes `leg.json` for a shard, naming the CI run, run attempt, commit and shard; outside CI the run ID is `local` and the attempt `0`. `HASH` is the fixture image hash and `-shard-result` is the result of the shard jobs. The check fails on:
+
+- a missing, extra or repeated shard or scenario, or an assignment that differs from the plan;
+- a `leg.json` from another run, attempt, commit or shard, whose summary is then not used;
+- a summary that is malformed or lacks its run ID, times, durations, image or Jenkins version, or whose outcome fields contradict each other (a shard of only skipped scenarios needs no times, image or Jenkins);
+- a shard that did not start pre-seeded from `HASH`;
+- a real failure, an unexpected skip or pass, or a job result other than `success`.
+
+ The registered expected failures and skips pass. It writes the combined report as JSON to `-shard-output`, prints it as Markdown, and exits 0 when the run passed, 1 when it failed and 2 on bad arguments.
 
 **Assignment.** Scenarios are placed longest first on the shard with the least estimated time (then the fewest scenarios, then the lowest index), and each shard runs in registration order. Every registered scenario lands in exactly one shard. Weights are in [`dev/e2e/shard.go`](../dev/e2e/shard.go). A scenario without a weight, such as a new one, counts as 15 s; a scenario that its exception skips counts as zero. The same commit always produces the same plan. Adding a scenario or changing a weight can move others between shards, so do not hard-code the assignment.
 
@@ -301,12 +310,14 @@ In every other case one job named `terminal E2E regression (advisory)` runs the 
 
 | Artifact | Content |
 |----------|---------|
-| `terminal-e2e-regression-summary-full` | `summary.json`. For a sharded run it is the combined report, with `shards` and `problems`. |
-| `terminal-e2e-regression-summary-full-shard-<i>-of-4` | One shard's `summary.json` |
-| `terminal-e2e-regression-failure-full-shard-<i>-of-4` | One shard's sanitized failure bundles, on a live failure |
-| `terminal-e2e-regression-{summary,failure}-<suite>` | The single job's files |
+| `terminal-e2e-regression-summary-full-attempt-<A>` | `summary.json`. For a sharded run it is the combined report, with `provenance`, `shards` and `problems`. |
+| `terminal-e2e-regression-summary-full-shard-<i>-of-4-attempt-<A>` | One shard's `summary.json` and `leg.json` |
+| `terminal-e2e-regression-failure-full-shard-<i>-of-4-attempt-<A>` | One shard's sanitized failure bundles, on a live failure |
+| `terminal-e2e-regression-{summary,failure}-<suite>-attempt-<A>` | The single job's files |
 
-Re-running failed jobs replaces the artifacts of those jobs only.
+`<A>` is the run attempt. No artifact is overwritten, so earlier attempts stay available for diagnosis.
+
+**Rerun a sharded run with "Re-run all jobs".** The verdict reads only the current attempt. After "Re-run failed jobs", the shards that did not run again have no evidence and the verdict fails.
 
 **Comparing hosted timing.** Both runs must use the same SHA, with its image already published:
 
@@ -335,7 +346,7 @@ jt snapshot demo favorites-open-160x45 --dir dev/e2e/baselines/favorites --dialo
 
 ### Reproduce a CI failure from the CLI
 
-Use `jt repro` to resolve, validate, and replay an exported CI failure bundle without changing your branch, working tree, or Jenkins configuration. It defaults to `pr.yaml`'s `terminal-e2e-failure`; for `e2e-regression.yml` runs (`terminal-e2e-regression-failure-<suite>`, ending `-shard-<i>-of-4` for a shard), list artifacts with `gh api repos/OWNER/REPO/actions/runs/RUN_ID/artifacts` and pass `--artifact ID` (the companion `terminal-e2e-regression-summary-<suite>` records expected failures and skips). Supply `--archive PATH` for offline verification without GitHub API access, or omit it to use read-only `gh api --method GET` resolution. `--rev` must be the full 40-character lowercase SHA, and `jt repro` accepts abbreviated (`>=7`-hex) manifest revisions matching its lowercase prefix:
+Use `jt repro` to resolve, validate, and replay an exported CI failure bundle without changing your branch, working tree, or Jenkins configuration. It defaults to `pr.yaml`'s `terminal-e2e-failure`; for `e2e-regression.yml` runs (`terminal-e2e-regression-failure-<suite>[-shard-<i>-of-4]-attempt-<A>`), list artifacts with `gh api repos/OWNER/REPO/actions/runs/RUN_ID/artifacts` and pass `--artifact ID` (the companion `summary` artifact with the same ending records expected failures and skips). Supply `--archive PATH` for offline verification without GitHub API access, or omit it to use read-only `gh api --method GET` resolution. `--rev` must be the full 40-character lowercase SHA, and `jt repro` accepts abbreviated (`>=7`-hex) manifest revisions matching its lowercase prefix:
 
 ```bash
 go run ./dev/jt repro --repo OWNER/REPO --run RUN_ID --attempt 1 --rev <40-hex-sha> --archive ./failure.zip --dry-run

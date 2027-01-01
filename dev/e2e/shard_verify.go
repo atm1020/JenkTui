@@ -12,17 +12,41 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
-// shardDirPattern matches the directory of one downloaded shard summary.
-var shardDirPattern = regexp.MustCompile(`-shard-([1-9][0-9]*)-of-([1-9][0-9]*)$`)
+// shardDirPattern matches the directory of one downloaded shard. The attempt in
+// the name only keeps artifacts apart; leg.json is what is checked.
+var shardDirPattern = regexp.MustCompile(`-shard-([1-9][0-9]*)-of-([1-9][0-9]*)(?:-attempt-[1-9][0-9]*)?$`)
+
+// imagePattern matches the image a suite reports: its reference and local ID.
+var imagePattern = regexp.MustCompile(` \(sha256:[0-9a-f]{64}\)$`)
+
+// shardExpectation is what the shards of one run must prove.
+type shardExpectation struct {
+	Count      int    `json:"shard_count"`
+	ImageHash  string `json:"image_hash"`
+	RunID      string `json:"run_id"`
+	RunAttempt string `json:"run_attempt"`
+	SHA        string `json:"sha"`
+}
+
+// legRecord is the leg.json that run-live.sh writes next to a shard summary. It
+// names the job execution that produced the summary.
+type legRecord struct {
+	RunID      string `json:"run_id"`
+	RunAttempt string `json:"run_attempt"`
+	SHA        string `json:"sha"`
+	Shard      string `json:"shard"`
+}
 
 // shardedReport is the combined result of a sharded run. It reads as a
 // SuiteReport, so the summary and coverage readers accept it.
 type shardedReport struct {
 	SuiteReport
-	Shards   []shardResult `json:"shards"`
-	Problems []string      `json:"problems,omitempty"`
+	Expected shardExpectation `json:"provenance"`
+	Shards   []shardResult    `json:"shards"`
+	Problems []string         `json:"problems,omitempty"`
 }
 
 type shardResult struct {
@@ -40,9 +64,11 @@ type shardResult struct {
 }
 
 // verifyShards checks that the shard jobs succeeded and that dir holds exactly
-// one passing summary for every shard of the plan, and combines them. Error text and evidence paths from a summary
-// are never copied into the result.
-func verifyShards(reg *Registry, dir string, count int, imageHash, jobResult string) (shardedReport, error) {
+// one complete, passing summary for every shard of the plan, each produced by
+// the expected run, attempt and revision, and combines them. Error text and
+// evidence paths from a summary are never copied into the result.
+func verifyShards(reg *Registry, dir string, want shardExpectation, jobResult string) (shardedReport, error) {
+	count := want.Count
 	plan, err := planShards(reg, count, observedWeightsMS)
 	if err != nil {
 		return shardedReport{}, err
@@ -56,7 +82,7 @@ func verifyShards(reg *Registry, dir string, count int, imageHash, jobResult str
 		declared[sc.ID] = sc
 	}
 
-	report := shardedReport{SuiteReport: SuiteReport{RunID: fmt.Sprintf("sharded-%d", count)}}
+	report := shardedReport{SuiteReport: SuiteReport{RunID: fmt.Sprintf("sharded-%d", count)}, Expected: want}
 	problem := func(format string, args ...any) {
 		report.Problems = append(report.Problems, fmt.Sprintf(format, args...))
 	}
@@ -89,19 +115,43 @@ func verifyShards(reg *Registry, dir string, count int, imageHash, jobResult str
 	}
 
 	results := map[string]ScenarioResult{}
+	runIDs := map[string]bool{}
+	stale := false
 	for _, shard := range plan.Shards {
 		if found[shard.Index] == "" {
 			problem("shard %d: no summary", shard.Index)
+			stale = true
 			continue
 		}
-		summary, err := readShardSummary(found[shard.Index])
+		summary, leg, err := readShard(found[shard.Index])
 		if err != nil {
 			problem("shard %d: %v", shard.Index, err)
+			stale = true
+			continue
+		}
+		// A summary from another job execution is not read any further.
+		wantLeg := legRecord{want.RunID, want.RunAttempt, want.SHA, fmt.Sprintf("%d/%d", shard.Index, count)}
+		if leg != wantLeg {
+			problem("shard %d: leg.json is not from run %s attempt %s at %s", shard.Index, want.RunID, want.RunAttempt, want.SHA)
+			stale = true
 			continue
 		}
 		before := len(report.Problems)
 		fail := func(format string, args ...any) {
 			problem("shard %d: "+format, append([]any{shard.Index}, args...)...)
+		}
+		runnable := slices.ContainsFunc(shard.ScenarioIDs, func(id string) bool { return !declared[id].skips() })
+		if !suiteRunIDPattern.MatchString(summary.RunID) || runIDs[summary.RunID] {
+			fail("run ID is missing, malformed or repeated")
+		}
+		runIDs[summary.RunID] = true
+		started, startErr := time.Parse(time.RFC3339, summary.StartedAt)
+		finished, finishErr := time.Parse(time.RFC3339, summary.FinishedAt)
+		if startErr != nil || finishErr != nil || finished.Before(started) {
+			fail("start and finish times are missing or out of order")
+		}
+		if runnable && (summary.DurationMS <= 0 || summary.BuildMS <= 0 || summary.EnvSetupMS <= 0) {
+			fail("suite, build and Jenkins setup times are required")
 		}
 		if summary.Canceled {
 			fail("was cancelled")
@@ -137,6 +187,8 @@ func verifyShards(reg *Registry, dir string, count int, imageHash, jobResult str
 			}
 			if got := res.status(); got != want {
 				fail("scenario %q is %s, want %s", res.ID, got, want)
+			} else if !consistentOutcome(res, want) {
+				fail("scenario %q has contradictory outcome fields", res.ID)
 			}
 			var checks []SkippedCheck
 			for _, check := range sc.SkippedChecks {
@@ -177,9 +229,12 @@ func verifyShards(reg *Registry, dir string, count int, imageHash, jobResult str
 			result.Image, result.JenkinsVersion = env.Image, env.JenkinsVersion
 			result.StartupMode, result.FixtureImageHash = env.StartupMode, env.FixtureImageHash
 		}
-		if slices.ContainsFunc(selected, func(sc Scenario) bool { return !sc.skips() }) {
-			if result.StartupMode != "pre-seeded" || result.FixtureImageHash != imageHash {
-				fail("did not start pre-seeded from fixture image hash %s", imageHash)
+		if runnable {
+			if result.StartupMode != "pre-seeded" || result.FixtureImageHash != want.ImageHash {
+				fail("did not start pre-seeded from fixture image hash %s", want.ImageHash)
+			}
+			if !imagePattern.MatchString(result.Image) || result.JenkinsVersion == "" {
+				fail("does not identify its image and Jenkins version")
 			}
 			if i := slices.IndexFunc(report.Shards, func(s shardResult) bool { return s.Image != "" }); i >= 0 &&
 				report.Shards[i].Image != result.Image {
@@ -200,6 +255,10 @@ func verifyShards(reg *Registry, dir string, count int, imageHash, jobResult str
 		report.FinishedAt = max(report.FinishedAt, summary.FinishedAt)
 	}
 
+	if stale {
+		problem(`only evidence from attempt %s of this run counts; if some jobs were not rerun, use "Re-run all jobs"`, want.RunAttempt)
+	}
+
 	for _, sc := range full {
 		if res, ok := results[sc.ID]; ok {
 			report.Scenarios = append(report.Scenarios, res)
@@ -213,27 +272,54 @@ func verifyShards(reg *Registry, dir string, count int, imageHash, jobResult str
 	return report, nil
 }
 
-// readShardSummary reads the summary.json that must be alone in dir.
-func readShardSummary(dir string) (SuiteReport, error) {
-	var summary SuiteReport
+// consistentOutcome reports whether res has only the fields a runner sets for
+// its status.
+func consistentOutcome(res ScenarioResult, status coverageStatus) bool {
+	switch status {
+	case coverageSkipped:
+		return !res.Passed && !res.ExpectedFailure && res.Error == ""
+	case coveragePassed:
+		return res.Error == "" && res.DurationMS > 0
+	default:
+		return res.DurationMS > 0
+	}
+}
+
+// readShard reads the summary.json and leg.json that must be alone in dir.
+func readShard(dir string) (summary SuiteReport, leg legRecord, err error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return summary, errors.New("cannot read its directory")
+		return summary, leg, errors.New("cannot read its directory")
 	}
-	if len(entries) != 1 || entries[0].Name() != "summary.json" || !entries[0].Type().IsRegular() {
-		return summary, errors.New("want exactly one file, summary.json")
+	if len(entries) != 2 || entries[0].Name() != "leg.json" || entries[1].Name() != "summary.json" ||
+		!entries[0].Type().IsRegular() || !entries[1].Type().IsRegular() {
+		return summary, leg, errors.New("want exactly two files, leg.json and summary.json")
 	}
-	f, err := os.Open(filepath.Join(dir, "summary.json"))
+	if err := readStrictJSON(filepath.Join(dir, "leg.json"), &leg); err != nil {
+		return summary, leg, errors.New("leg.json is not one well-formed leg record")
+	}
+	if err := readStrictJSON(filepath.Join(dir, "summary.json"), &summary); err != nil {
+		return summary, leg, errors.New("summary.json is not one well-formed suite summary")
+	}
+	return summary, leg, nil
+}
+
+// readStrictJSON decodes the one JSON document in path, with no unknown fields.
+func readStrictJSON(path string, v any) error {
+	f, err := os.Open(path)
 	if err != nil {
-		return summary, errors.New("cannot open summary.json")
+		return err
 	}
 	defer f.Close()
 	dec := json.NewDecoder(f)
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&summary); err != nil || dec.Decode(new(json.RawMessage)) != io.EOF {
-		return summary, errors.New("summary.json is not one well-formed suite summary")
+	if err := dec.Decode(v); err != nil {
+		return err
 	}
-	return summary, nil
+	if dec.Decode(new(json.RawMessage)) != io.EOF {
+		return errors.New("more than one JSON document")
+	}
+	return nil
 }
 
 // format renders the run report as Markdown.
@@ -262,8 +348,8 @@ func (r shardedReport) format() string {
 
 // runShardVerify writes the combined summary and report of a sharded run. The
 // exit code is the verdict.
-func runShardVerify(reg *Registry, dir string, count int, imageHash, jobResult, output string, stdout, stderr io.Writer) int {
-	report, err := verifyShards(reg, dir, count, imageHash, jobResult)
+func runShardVerify(reg *Registry, dir string, want shardExpectation, jobResult, output string, stdout, stderr io.Writer) int {
+	report, err := verifyShards(reg, dir, want, jobResult)
 	if err != nil {
 		fmt.Fprintf(stderr, "e2e: shard verify: %v\n", err)
 		return 2

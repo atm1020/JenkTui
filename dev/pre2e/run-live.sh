@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run from the checkout root, using the existing disposable LTS image.
-# INDEX/COUNT runs one shard of the full suite, as in `go run ./dev/e2e -shard`.
+# INDEX/COUNT runs one shard of the full suite, as in `go run ./dev/e2e -shard`,
+# and records in NEW_OUTPUT_DIR/leg.json which CI run and attempt, revision and
+# shard the evidence beside it belongs to, for `go run ./dev/e2e -shard-verify`.
 # Optional env vars:
 #   E2E_TIMEOUT         timeout passed to GNU timeout (default: 8m smoke, 35m full)
 #   E2E_TARGET_SECONDS  advisory target printed in summary (default: 300 smoke, 1800 full)
@@ -26,6 +28,12 @@ else
 fi
 mkdir -- "$2"
 output=$(cd -- "$2" && pwd -P)
+if [[ $# == 3 ]]; then
+  sha=$(git rev-parse HEAD)
+  printf '{"run_id":"%s","run_attempt":"%s","sha":"%s","shard":"%s"}\n' \
+    "${GITHUB_RUN_ID:-local}" "${GITHUB_RUN_ATTEMPT:-0}" "$sha" "$3" > "$output/leg.json"
+  chmod 0600 "$output/leg.json"
+fi
 work=$(mktemp -d)
 started=$SECONDS
 child=

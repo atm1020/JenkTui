@@ -586,6 +586,43 @@ func TestRunLiveRejectsArguments(t *testing.T) {
 	}
 }
 
+// A leg's record is written before the build, so it exists however the leg ends.
+func TestRunLiveRecordsTheLeg(t *testing.T) {
+	t.Parallel()
+	head, err := exec.CommandContext(t.Context(), "git", "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "go"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		env  []string
+		run  string
+		tail string
+	}{
+		{env: []string{"GITHUB_RUN_ID=1234", "GITHUB_RUN_ATTEMPT=2"}, run: "1234", tail: "2"},
+		{env: []string{"GITHUB_RUN_ID=", "GITHUB_RUN_ATTEMPT="}, run: "local", tail: "0"},
+	} {
+		output := filepath.Join(t.TempDir(), "output")
+		cmd := exec.CommandContext(t.Context(), "bash", "run-live.sh", "full", output, "1/4")
+		cmd.Env = append(os.Environ(), append(tc.env, "PATH="+bin+":"+os.Getenv("PATH"), "GITHUB_STEP_SUMMARY=")...)
+		if err := cmd.Run(); err == nil {
+			t.Fatal("run succeeded without a build")
+		}
+		got, err := os.ReadFile(filepath.Join(output, "leg.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := fmt.Sprintf(`{"run_id":%q,"run_attempt":%q,"sha":%q,"shard":"1/4"}`+"\n",
+			tc.run, tc.tail, strings.TrimSpace(string(head)))
+		if string(got) != want {
+			t.Errorf("leg.json = %s, want %s", got, want)
+		}
+	}
+}
+
 func TestShardedRegressionWorkflow(t *testing.T) {
 	t.Parallel()
 	text, names, steps := workflowSteps(t, "e2e-regression.yml", "verdict")
@@ -606,16 +643,22 @@ func TestShardedRegressionWorkflow(t *testing.T) {
 
 	_, _, run := workflowSteps(t, "e2e-regression.yml", runJob)
 	const suffix = "${{ needs.plan.outputs.suite }}${{ matrix.suffix }}"
+	const attempt = "-attempt-${{ github.run_attempt }}"
 	for step, prefix := range map[string]string{
 		"Upload sanitized suite summary":        "terminal-e2e-regression-summary-",
 		"Upload sanitized live failure bundles": "terminal-e2e-regression-failure-",
 	} {
-		if got := stepFields(run[step])["with.name"]; got != prefix+suffix {
+		if got := stepFields(run[step])["with.name"]; got != prefix+suffix+attempt {
 			t.Errorf("%s: name = %q", step, got)
 		}
 	}
-	if got := stepFields(steps["Download shard summaries"])["with.pattern"]; got != "terminal-e2e-regression-summary-full-shard-*" {
+	const pattern = "terminal-e2e-regression-summary-full-shard-*" + attempt
+	if got := stepFields(steps["Download shard summaries"])["with.pattern"]; got != pattern {
 		t.Errorf("download pattern = %q", got)
+	}
+	// An artifact that a later attempt replaced would lose the earlier evidence.
+	if strings.Contains(text, "overwrite:") {
+		t.Error("e2e-regression.yml overwrites an artifact")
 	}
 
 	const require = "Require passing jobs"

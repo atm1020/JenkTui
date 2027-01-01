@@ -27,7 +27,7 @@ REV=$(gh api --method GET "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT" -
 gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts" --jq '.artifacts[] | "\(.id)\t\(.name)"'
 
 # Network read (requires gh auth): defaults to terminal-e2e-failure (pr.yaml).
-# Regression runs upload terminal-e2e-regression-failure-<suite>[-shard-<i>-of-4] (pass --artifact ID).
+# Regression runs upload terminal-e2e-regression-failure-<suite>[-shard-<i>-of-4]-attempt-<A> (pass --artifact ID).
 $J repro --repo "$REPO" --run "$RUN_ID" --attempt "$ATTEMPT" --rev "$REV" \
   [--artifact ID] --dry-run --format json
 ```
@@ -35,9 +35,9 @@ $J repro --repo "$REPO" --run "$RUN_ID" --attempt "$ATTEMPT" --rev "$REV" \
 Artifact names by workflow:
 
 - `pr.yaml`: `terminal-e2e-failure`
-- `e2e-regression.yml`: `terminal-e2e-regression-failure-<suite>` and companion `terminal-e2e-regression-summary-<suite>`. A sharded run appends `-shard-<i>-of-4` to both names, one pair per shard, and its `terminal-e2e-regression-summary-full` is the combined report (`shards`, `problems`). Take the bundle and summary from the same shard.
+- `e2e-regression.yml`: `terminal-e2e-regression-failure-<suite>-attempt-<A>` and companion `terminal-e2e-regression-summary-<suite>-attempt-<A>`. A sharded run adds `-shard-<i>-of-4` before `-attempt-<A>` in both names, one pair per shard, and its `terminal-e2e-regression-summary-full-attempt-<A>` is the combined report (`shards`, `problems`). Take the bundle and summary from the same shard and run attempt.
 
-For regression runs, also fetch the companion `terminal-e2e-regression-summary-<suite>` artifact (`gh api --method GET "repos/$REPO/actions/artifacts/SUMMARY_ID/zip" > /tmp/summary.zip`) to see expected failures and skips alongside the failure bundle.
+For regression runs, also fetch the companion `terminal-e2e-regression-summary-<suite>-attempt-<A>` artifact (`gh api --method GET "repos/$REPO/actions/artifacts/SUMMARY_ID/zip" > /tmp/summary.zip`) to see expected failures and skips alongside the failure bundle.
 
 To work **offline** from a saved failure artifact, pass `--archive ./failure.zip` instead of fetching from GitHub (download once with `gh api --method GET "repos/$REPO/actions/artifacts/ARTIFACT_ID/zip" > ./failure.zip`).
 
