@@ -219,7 +219,7 @@ Verified `main` images are stored in GitHub Container Registry (`ghcr.io/<owner>
 
 3. **Regression after publishing:** on `push` to `main`, `e2e-main.yml` runs the full regression of the same commit only after the publish job succeeds. A failed publish leaves the regression skipped and the run red. This regression does not build the image again: it fails when it cannot pull and accept the published one, and also after a passing suite when Jenkins did not start from it. Dispatching `e2e-seeded-image.yml` with `force: true` replaces a bad image.
 
-Apart from that regression on `main`, registry pull failures never fail a test job. `pr.yaml`, `e2e-regression.yml`, and `release.yaml` stay `permissions: contents: read` with no registry credentials. The hash does not cover unpinned plugin versions in `plugins.txt`, so a published image keeps its plugins until a hashed file changes or `e2e-seeded-image.yml` is dispatched with `force: true`.
+Apart from that regression on `main` and the [shards](#shards-in-ci), which must boot the images their plan pinned, registry pull failures never fail a test job. `pr.yaml`, `e2e-regression.yml`, and `release.yaml` stay `permissions: contents: read` with no registry credentials. The hash does not cover unpinned plugin versions in `plugins.txt`, so a published image keeps its plugins until a hashed file changes or `e2e-seeded-image.yml` is dispatched with `force: true`.
 
 > **First-time GHCR setup:** GitHub creates new container packages as **private** by default even for public repositories. After the first push to `ghcr.io/<owner>/jenktui-smoke-seeded`, set the package visibility to **Public** once in GitHub Packages settings so PRs, fork PRs, releases, and local checkouts can pull it anonymously for free. Until then the regression on `main` fails, because it pulls without credentials. Re-run its failed jobs after the change.
 
@@ -269,16 +269,18 @@ go run ./dev/e2e -shard 1/4      # run shard 1 of 4 with its own disposable Jenk
 
 ```bash
 go run ./dev/e2e -shard-verify DIR -shard-count 4 -shard-image-hash HASH \
+  -shard-seeded-digest sha256:... -shard-base-digest sha256:... \
   -shard-run-id RUN_ID -shard-run-attempt ATTEMPT -shard-sha SHA \
   -shard-result success -shard-output dist/combined.json
 ```
 
-All eight flags are required and no others are allowed. `DIR` holds one folder per shard and nothing else, with a name that ends `-shard-<i>-of-<N>` (optionally followed by `-attempt-<A>`) and exactly `summary.json` and `leg.json` inside. `run-live.sh` writes `leg.json` for a shard, naming the CI run, run attempt, commit and shard; outside CI the run ID is `local` and the attempt `0`. `HASH` is the fixture image hash and `-shard-result` is the result of the shard jobs. The check fails on:
+All ten flags are required and no others are allowed. `DIR` holds one folder per shard and nothing else, with a name that ends `-shard-<i>-of-<N>` (optionally followed by `-attempt-<A>`) and exactly `summary.json` and `leg.json` inside. `run-live.sh` writes `leg.json` for a shard, naming the CI run, run attempt, commit and shard; outside CI the run ID is `local` and the attempt `0`. `HASH` is the fixture image hash and `-shard-result` is the result of the shard jobs. The digests are those of the pinned seeded and base images. `bash dev/pre2e/seeded-image.sh resolve` prints them; export them as `JENKTUI_SEEDED_DIGEST` and `JENKTUI_BASE_DIGEST` before `prepare` and before `verify dist/<out>/summary.json`, which adds them to `leg.json` once it has proved that the suite booted those images. The check fails on:
 
 - a missing, extra or repeated shard or scenario, or an assignment that differs from the plan;
 - a `leg.json` from another run, attempt, commit or shard, whose summary is then not used;
 - a summary that is malformed or lacks its run ID, times, durations, image or Jenkins version, or whose outcome fields contradict each other (a shard of only skipped scenarios needs no times, image or Jenkins);
 - a shard that did not start pre-seeded from `HASH`;
+- a booted shard whose `leg.json` lacks the two digests or names others;
 - a real failure, an unexpected skip or pass, or a job result other than `success`.
 
  The registered expected failures and skips pass. It writes the combined report as JSON to `-shard-output`, prints it as Markdown, and exits 0 when the run passed, 1 when it failed and 2 on bad arguments.
@@ -302,11 +304,11 @@ Use **4 shards**. Beyond that, each extra shard adds a whole Jenkins and about 7
 
 `e2e-regression.yml` runs three jobs:
 
-1. **`plan`** verifies the ref and runs [`dev/pre2e/plan-legs.sh`](../dev/pre2e/plan-legs.sh). It plans 4 shards only for the `full` suite, with `sharding` at `auto`, when both seeded image tags for that revision are in GHCR.
-2. **`terminal E2E regression (advisory)-shard-<i>-of-4`** runs `-shard i/4` on its own runner with its own Jenkins. One failed shard does not cancel the others. Each shard must boot from the published image: the job fails when it cannot pull it, and after the suite when Jenkins did not start from it.
+1. **`plan`** verifies the ref and runs [`dev/pre2e/plan-legs.sh`](../dev/pre2e/plan-legs.sh). It plans 4 shards only for the `full` suite, with `sharding` at `auto`, when both seeded image tags for that revision are in GHCR. It resolves each tag to a registry digest once and hands both to every shard.
+2. **`terminal E2E regression (advisory)-shard-<i>-of-4`** runs `-shard i/4` on its own runner with its own Jenkins. One failed shard does not cancel the others. Each shard pulls the two images by digest, so a tag that moves during the run changes nothing. The job fails when it cannot pull them (it never builds), and after the suite when Jenkins did not start from them. The check compares local image IDs, and the digests go into `leg.json` and the combined report (`provenance`).
 3. **`terminal E2E regression verdict (advisory)`** always runs. It fails unless `plan` and every suite job succeeded, including steps after the tests. For a sharded run it also runs the check above on the downloaded summaries.
 
-In every other case one job named `terminal E2E regression (advisory)` runs the whole suite as before: `smoke`, `sharding: off`, no published image for the revision, or a ref from before sharding. `plan` prints the reason. That job may seed Jenkins from scratch unless the caller sets `require_seeded_image`, as `main` does. Release tags follow the same rule.
+In every other case one job named `terminal E2E regression (advisory)` runs the whole suite as before: `smoke`, `sharding: off`, no published image for the revision, a registry that cannot be read, or a ref from before sharding. A caller that sets `require_seeded_image`, as `main` does, gets a failed `plan` instead in the two registry cases. `plan` prints the reason. That job may seed Jenkins from scratch unless the caller sets `require_seeded_image`, as `main` does. Release tags follow the same rule.
 
 | Artifact | Content |
 |----------|---------|

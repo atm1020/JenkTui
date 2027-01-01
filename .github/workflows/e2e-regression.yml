@@ -61,6 +61,8 @@ jobs:
       reason: ${{ steps.legs.outputs.reason }}
       shard_count: ${{ steps.legs.outputs.shard_count }}
       image_hash: ${{ steps.legs.outputs.image_hash }}
+      seeded_digest: ${{ steps.legs.outputs.seeded_digest }}
+      base_digest: ${{ steps.legs.outputs.base_digest }}
     steps:
       - name: Resolve suite selection
         id: select
@@ -123,6 +125,7 @@ jobs:
           SUITE: ${{ steps.select.outputs.suite }}
           SHARDING: ${{ steps.select.outputs.sharding }}
           JENKTUI_SEEDED_REGISTRY: ghcr.io/${{ github.repository_owner }}/jenktui-smoke-seeded
+          JENKTUI_SEEDED_REQUIRE: ${{ inputs.require_seeded_image == true }}
         run: |
           # An older ref has no planner and keeps its one job.
           if [[ -f dev/pre2e/plan-legs.sh ]]; then
@@ -188,6 +191,9 @@ jobs:
         env:
           JENKTUI_SEEDED_REGISTRY: ghcr.io/${{ github.repository_owner }}/jenktui-smoke-seeded
           JENKTUI_SEEDED_REQUIRE: ${{ inputs.require_seeded_image == true || matrix.shard != '' }}
+          # Set for shards only: every one pulls what the plan resolved.
+          JENKTUI_SEEDED_DIGEST: ${{ needs.plan.outputs.seeded_digest }}
+          JENKTUI_BASE_DIGEST: ${{ needs.plan.outputs.base_digest }}
         run: |
           # A dispatch can check out a ref that has no script.
           if [[ -f dev/pre2e/seeded-image.sh ]]; then
@@ -207,7 +213,12 @@ jobs:
 
       # Jenkins seeds from scratch when the pulled image does not start.
       - name: Require a start from the published image
-        if: inputs.require_seeded_image == true || matrix.shard != ''
+        # Also after a failed suite, whose report still needs the proof.
+        if: (success() || failure()) && (inputs.require_seeded_image == true || matrix.shard != '')
+        env:
+          JENKTUI_SEEDED_REGISTRY: ghcr.io/${{ github.repository_owner }}/jenktui-smoke-seeded
+          JENKTUI_SEEDED_DIGEST: ${{ needs.plan.outputs.seeded_digest }}
+          JENKTUI_BASE_DIGEST: ${{ needs.plan.outputs.base_digest }}
         run: bash dev/pre2e/seeded-image.sh verify "$RUNNER_TEMP/e2e-regression/summary.json"
 
       - name: Upload sanitized live failure bundles
@@ -289,13 +300,15 @@ jobs:
         env:
           SHARD_COUNT: ${{ needs.plan.outputs.shard_count }}
           IMAGE_HASH: ${{ needs.plan.outputs.image_hash }}
+          SEEDED_DIGEST: ${{ needs.plan.outputs.seeded_digest }}
+          BASE_DIGEST: ${{ needs.plan.outputs.base_digest }}
           RUN_RESULT: ${{ needs.terminal-e2e-regression.result }}
           SHA: ${{ needs.plan.outputs.sha }}
         run: |
           # No downloaded summaries is a report of missing shards, not a crash.
           mkdir -p "$RUNNER_TEMP/shards" "$RUNNER_TEMP/verdict"
           go run ./dev/e2e -shard-verify "$RUNNER_TEMP/shards" -shard-count "$SHARD_COUNT" \
-            -shard-image-hash "$IMAGE_HASH" -shard-result "$RUN_RESULT" \
+            -shard-image-hash "$IMAGE_HASH" -shard-seeded-digest "$SEEDED_DIGEST" -shard-base-digest "$BASE_DIGEST" -shard-result "$RUN_RESULT" \
             -shard-run-id "$GITHUB_RUN_ID" -shard-run-attempt "$GITHUB_RUN_ATTEMPT" -shard-sha "$SHA" \
             -shard-output "$RUNNER_TEMP/verdict/summary.json" | tee -a "$GITHUB_STEP_SUMMARY"
 

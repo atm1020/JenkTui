@@ -61,6 +61,8 @@ func runCLIWithDeps(ctx context.Context, args []string, reg *Registry, deps cliD
 		verifyFlag   = fs.String("shard-verify", "", "Combine and verify downloaded shard summaries in this directory without starting Jenkins (standalone)")
 		countFlag    = fs.Int("shard-count", 0, "With -shard-verify: planned number of shards")
 		hashFlag     = fs.String("shard-image-hash", "", "With -shard-verify: fixture image hash every shard must have booted from")
+		seededFlag   = fs.String("shard-seeded-digest", "", "With -shard-verify: registry digest of the seeded image every shard must have pulled")
+		baseFlag     = fs.String("shard-base-digest", "", "With -shard-verify: registry digest of the base image every shard must have pulled")
 		runFlag      = fs.String("shard-run-id", "", "With -shard-verify: workflow run ID every leg.json must name")
 		attemptFlag  = fs.String("shard-run-attempt", "", "With -shard-verify: run attempt every leg.json must name")
 		shaFlag      = fs.String("shard-sha", "", "With -shard-verify: revision every leg.json must name")
@@ -98,7 +100,7 @@ Examples:
   go run ./dev/e2e -suite full
   go run ./dev/e2e -shard-plan 4
   go run ./dev/e2e -shard 1/4
-  go run ./dev/e2e -shard-verify downloads -shard-count 4 -shard-image-hash <hash> -shard-run-id local -shard-run-attempt 0 -shard-sha <sha> -shard-result success -shard-output summary.json
+  go run ./dev/e2e -shard-verify downloads -shard-count 4 -shard-image-hash <hash> -shard-seeded-digest <digest> -shard-base-digest <digest> -shard-run-id local -shard-run-attempt 0 -shard-sha <sha> -shard-result success -shard-output summary.json
   go run ./dev/e2e -scenario home-authenticated
   go run ./dev/e2e -scenario home-restart-state,home-authenticated
 
@@ -135,7 +137,7 @@ Flags:
 	verifyFlags := 0
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
-		case "shard-verify", "shard-count", "shard-image-hash", "shard-run-id", "shard-run-attempt", "shard-sha", "shard-result", "shard-output":
+		case "shard-verify", "shard-count", "shard-image-hash", "shard-seeded-digest", "shard-base-digest", "shard-run-id", "shard-run-attempt", "shard-sha", "shard-result", "shard-output":
 			verifyFlags++
 		}
 		replaySet = replaySet || f.Name == "replay"
@@ -161,14 +163,16 @@ Flags:
 		return 0
 	}
 	if verifyFlags > 0 {
-		if verifyFlags != 8 || fs.NFlag() != 8 || *verifyFlag == "" || *hashFlag == "" || *runFlag == "" ||
+		if verifyFlags != 10 || fs.NFlag() != 10 || *verifyFlag == "" || *hashFlag == "" || *runFlag == "" ||
+			!digestPattern.MatchString(*seededFlag) || !digestPattern.MatchString(*baseFlag) ||
 			*attemptFlag == "" || *shaFlag == "" || *combinedFlag == "" {
-			fmt.Fprintln(stderr, "e2e: -shard-verify requires -shard-count, -shard-image-hash, -shard-run-id, -shard-run-attempt, -shard-sha, -shard-result and -shard-output, and no other options")
+			fmt.Fprintln(stderr, "e2e: -shard-verify requires -shard-count, -shard-image-hash, -shard-seeded-digest and -shard-base-digest (sha256 digests), -shard-run-id, -shard-run-attempt, -shard-sha, -shard-result and -shard-output, and no other options")
 			return 2
 		}
 		want := shardExpectation{
 			Count: *countFlag, ImageHash: *hashFlag,
 			RunID: *runFlag, RunAttempt: *attemptFlag, SHA: *shaFlag,
+			SeededDigest: *seededFlag, BaseDigest: *baseFlag,
 		}
 		return runShardVerify(reg, *verifyFlag, want, *resultFlag, *combinedFlag, stdout, stderr)
 	}

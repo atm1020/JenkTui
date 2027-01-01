@@ -13,18 +13,24 @@ import (
 )
 
 const (
-	testImageHash = "0123456789abcdef"
-	leakMarker    = "token=hunter2 at /home/someone/evidence"
-	testImage     = "seeded:" + testImageHash + " (sha256:" + testImageHash + testImageHash + testImageHash + testImageHash + ")"
+	testImageHash    = "0123456789abcdef"
+	leakMarker       = "token=hunter2 at /home/someone/evidence"
+	testSeededDigest = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+	testBaseDigest   = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+	testImage        = "seeded:" + testImageHash + " (sha256:" + testImageHash + testImageHash + testImageHash + testImageHash + ")"
 )
 
 // testLeg is the leg.json of one shard of the run the tests verify.
 func testLeg(index int) legRecord {
-	return legRecord{RunID: "1234", RunAttempt: "2", SHA: "abc123", Shard: fmt.Sprintf("%d/4", index)}
+	return legRecord{
+		RunID: "1234", RunAttempt: "2", SHA: "abc123", Shard: fmt.Sprintf("%d/4", index),
+		SeededDigest: testSeededDigest, BaseDigest: testBaseDigest,
+	}
 }
 
 var testVerifyArgs = []string{
 	"-shard-count", "4", "-shard-image-hash", testImageHash,
+	"-shard-seeded-digest", testSeededDigest, "-shard-base-digest", testBaseDigest,
 	"-shard-run-id", "1234", "-shard-run-attempt", "2", "-shard-sha", "abc123",
 }
 
@@ -366,7 +372,8 @@ func verifyTestShards(t *testing.T, reg *Registry, dir string, count int, result
 	t.Helper()
 	leg := testLeg(1)
 	report, err := verifyShards(reg, dir, shardExpectation{
-		Count: count, ImageHash: testImageHash, RunID: leg.RunID, RunAttempt: leg.RunAttempt, SHA: leg.SHA,
+		Count: count, ImageHash: testImageHash, SeededDigest: leg.SeededDigest, BaseDigest: leg.BaseDigest,
+		RunID: leg.RunID, RunAttempt: leg.RunAttempt, SHA: leg.SHA,
 	}, result)
 	if err != nil {
 		t.Fatal(err)
@@ -442,6 +449,71 @@ func TestShardVerifyRequiresRunRecords(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestShardVerifyRejectsBadDigestFlags(t *testing.T) {
+	t.Parallel()
+
+	for _, flagName := range []string{"-shard-seeded-digest", "-shard-base-digest"} {
+		for _, value := range []string{"", "latest", "sha256:5eed"} {
+			args := append([]string{
+				"-shard-verify", t.TempDir(), "-shard-result", "success",
+				"-shard-output", filepath.Join(t.TempDir(), "summary.json"),
+			}, testVerifyArgs...)
+			args[slices.Index(args, flagName)+1] = value
+			var out, errOut bytes.Buffer
+			if code := runCLIWithDeps(t.Context(), args, defaultRegistry(), cliDeps{}, &out, &errOut); code != 2 {
+				t.Errorf("%s %q: code=%d err=%q", flagName, value, code, errOut.String())
+			}
+		}
+	}
+}
+
+// A shard that booted must prove that it pulled the planned images, and the
+// combined report names them.
+func TestShardVerifyRequiresPinnedImages(t *testing.T) {
+	t.Parallel()
+
+	reg := defaultRegistry()
+	other := "sha256:" + strings.Repeat("3", 64)
+	for name, change := range map[string]func(*legRecord){
+		"nothing recorded": func(l *legRecord) { l.SeededDigest, l.BaseDigest = "", "" },
+		"no seeded digest": func(l *legRecord) { l.SeededDigest = "" },
+		"no base digest":   func(l *legRecord) { l.BaseDigest = "" },
+		"other seeded":     func(l *legRecord) { l.SeededDigest = other },
+		"other base":       func(l *legRecord) { l.BaseDigest = other },
+		"not a digest":     func(l *legRecord) { l.SeededDigest = "latest" },
+		"swapped":          func(l *legRecord) { l.SeededDigest, l.BaseDigest = l.BaseDigest, l.SeededDigest },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := writeShardDirs(t, shardFixture(t, reg))
+			leg := testLeg(1)
+			change(&leg)
+			writeLeg(t, filepath.Join(dir, "summary-full-shard-1-of-4"), leg)
+			report := verifyTestShards(t, reg, dir, 4, "success")
+			if problems := strings.Join(report.Problems, "\n"); report.Passed ||
+				!strings.Contains(problems, "shard 1: leg.json does not prove a boot from the pinned") {
+				t.Errorf("passed=%v problems=%q", report.Passed, problems)
+			}
+		})
+	}
+	t.Run("combined report", func(t *testing.T) {
+		t.Parallel()
+		report := verifyTestShards(t, reg, writeShardDirs(t, shardFixture(t, reg)), 4, "success")
+		data, err := json.Marshal(report)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{`"seeded_digest":"` + testSeededDigest, `"base_digest":"` + testBaseDigest} {
+			if !strings.Contains(string(data), want) {
+				t.Errorf("combined report lacks %s", want)
+			}
+		}
+		if text := report.format(); !strings.Contains(text, testSeededDigest) || !strings.Contains(text, testBaseDigest) {
+			t.Errorf("markdown does not name the pinned images:\n%s", text)
+		}
+	})
 }
 
 // One scenario per shard makes each registered skip a shard of its own, which

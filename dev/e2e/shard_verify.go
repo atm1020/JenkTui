@@ -19,6 +19,9 @@ import (
 // the name only keeps artifacts apart; leg.json is what is checked.
 var shardDirPattern = regexp.MustCompile(`-shard-([1-9][0-9]*)-of-([1-9][0-9]*)(?:-attempt-[1-9][0-9]*)?$`)
 
+// digestPattern matches a registry manifest digest.
+var digestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
 // imagePattern matches the image a suite reports: its reference and local ID.
 var imagePattern = regexp.MustCompile(` \(sha256:[0-9a-f]{64}\)$`)
 
@@ -29,15 +32,22 @@ type shardExpectation struct {
 	RunID      string `json:"run_id"`
 	RunAttempt string `json:"run_attempt"`
 	SHA        string `json:"sha"`
+	// The registry digests that every shard had to pull.
+	SeededDigest string `json:"seeded_digest"`
+	BaseDigest   string `json:"base_digest"`
 }
 
 // legRecord is the leg.json that run-live.sh writes next to a shard summary. It
-// names the job execution that produced the summary.
+// names the job execution that produced the summary. seeded-image.sh verify adds
+// the digests once it has proved that the suite booted the images behind them.
 type legRecord struct {
 	RunID      string `json:"run_id"`
 	RunAttempt string `json:"run_attempt"`
 	SHA        string `json:"sha"`
 	Shard      string `json:"shard"`
+
+	SeededDigest string `json:"seeded_digest,omitempty"`
+	BaseDigest   string `json:"base_digest,omitempty"`
 }
 
 // shardedReport is the combined result of a sharded run. It reads as a
@@ -130,8 +140,10 @@ func verifyShards(reg *Registry, dir string, want shardExpectation, jobResult st
 			continue
 		}
 		// A summary from another job execution is not read any further.
-		wantLeg := legRecord{want.RunID, want.RunAttempt, want.SHA, fmt.Sprintf("%d/%d", shard.Index, count)}
-		if leg != wantLeg {
+		ran := legRecord{RunID: want.RunID, RunAttempt: want.RunAttempt, SHA: want.SHA, Shard: fmt.Sprintf("%d/%d", shard.Index, count)}
+		pinned := legRecord{SeededDigest: leg.SeededDigest, BaseDigest: leg.BaseDigest}
+		leg.SeededDigest, leg.BaseDigest = "", ""
+		if leg != ran {
 			problem("shard %d: leg.json is not from run %s attempt %s at %s", shard.Index, want.RunID, want.RunAttempt, want.SHA)
 			stale = true
 			continue
@@ -141,6 +153,11 @@ func verifyShards(reg *Registry, dir string, want shardExpectation, jobResult st
 			problem("shard %d: "+format, append([]any{shard.Index}, args...)...)
 		}
 		runnable := slices.ContainsFunc(shard.ScenarioIDs, func(id string) bool { return !declared[id].skips() })
+		// A shard of only skips boots nothing and has no digests to prove.
+		if (runnable || pinned != (legRecord{})) &&
+			(pinned != legRecord{SeededDigest: want.SeededDigest, BaseDigest: want.BaseDigest}) {
+			fail("leg.json does not prove a boot from the pinned seeded and base images")
+		}
 		if !suiteRunIDPattern.MatchString(summary.RunID) || runIDs[summary.RunID] {
 			fail("run ID is missing, malformed or repeated")
 		}
@@ -333,6 +350,7 @@ func (r shardedReport) format() string {
 	}
 	fmt.Fprintf(&b, "### Sharded E2E run %s\n\n%s\n\nSlowest shard suite time: %dms.\n\n",
 		verdict(r.Passed), formatSuiteCounts(r.Counts), r.DurationMS)
+	fmt.Fprintf(&b, "Pinned seeded image %s, base %s.\n\n", r.Expected.SeededDigest, r.Expected.BaseDigest)
 	b.WriteString("| Shard | Verdict | Suite ms | Build ms | Jenkins setup ms | Counts |\n| --- | --- | --- | --- | --- | --- |\n")
 	for _, s := range r.Shards {
 		fmt.Fprintf(&b, "| %d | %s | %d | %d | %d | %s |\n", s.Index,
