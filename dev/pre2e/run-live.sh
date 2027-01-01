@@ -1,15 +1,22 @@
 #!/usr/bin/env bash
 # Run from the checkout root, using the existing disposable LTS image.
+# INDEX/COUNT runs one shard of the full suite, as in `go run ./dev/e2e -shard`.
 # Optional env vars:
 #   E2E_TIMEOUT         timeout passed to GNU timeout (default: 8m smoke, 35m full)
 #   E2E_TARGET_SECONDS  advisory target printed in summary (default: 300 smoke, 1800 full)
 set -euo pipefail
 
-if [[ $# != 2 || ( $1 != smoke && $1 != full ) ]]; then
-  echo 'usage: bash dev/pre2e/run-live.sh smoke|full NEW_OUTPUT_DIR' >&2
+usage() {
+  echo 'usage: bash dev/pre2e/run-live.sh smoke|full NEW_OUTPUT_DIR [INDEX/COUNT]' >&2
   exit 2
-fi
+}
+[[ ( $# == 2 || $# == 3 ) && ( $1 == smoke || $1 == full ) ]] || usage
 suite=$1
+selection=(-suite "$suite")
+if [[ $# == 3 ]]; then
+  [[ $suite == full && $3 =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]] || usage
+  selection=(-shard "$3")
+fi
 if [[ $suite == full ]]; then
   run_timeout=${E2E_TIMEOUT:-35m}
   target_seconds=${E2E_TARGET_SECONDS:-1800}
@@ -23,7 +30,7 @@ work=$(mktemp -d)
 started=$SECONDS
 child=
 finish() {
-  local rc=$? elapsed=$((SECONDS - started)) summary_src= summary_md=
+  local rc=$? elapsed=$((SECONDS - started)) summary_src='' summary_md=''
   if [[ -d $work/evidence ]]; then
     summary_src=$(find "$work/evidence" -mindepth 2 -maxdepth 2 -name summary.json -type f | head -n 1 || true)
     if [[ -n $summary_src ]]; then
@@ -60,7 +67,7 @@ trap interrupt INT TERM
 # Invoke the built binary, not `go run`, so timeout/cancellation reaches
 # the suite's signal handler. Give teardown a grace period before a hard kill.
 go build -o "$work/e2e" ./dev/e2e
-timeout --kill-after=90s "$run_timeout" "$work/e2e" -suite "$suite" \
+timeout --kill-after=90s "$run_timeout" "$work/e2e" "${selection[@]}" \
   -evidence-root "$work/evidence" -state-root "$work/state" \
   -failure-output "$output/failure-bundles" &
 child=$!

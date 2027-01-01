@@ -31,22 +31,36 @@ on:
         options:
           - full
           - smoke
+      sharding:
+        description: Run the full suite as shards when the seeded image is published (off runs one job)
+        required: false
+        type: choice
+        default: auto
+        options:
+          - auto
+          - off
 
 concurrency:
-  group: e2e-regression-${{ inputs.ref || github.ref }}-${{ inputs.suite || 'full' }}
+  group: e2e-regression-${{ inputs.ref || github.ref }}-${{ inputs.suite || 'full' }}-${{ inputs.sharding || 'auto' }}
   cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
-  terminal-e2e-regression:
-    # Advisory until promoted: do not add to required branch-protection checks
-    # or release build-artifacts.needs yet. Preserve the real failure verdict
-    # rather than using continue-on-error.
-    name: terminal E2E regression (advisory)
+  plan:
+    name: plan E2E regression
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 10
+    outputs:
+      suite: ${{ steps.select.outputs.suite }}
+      requested_ref: ${{ steps.select.outputs.requested_ref }}
+      sha: ${{ steps.verify-ref.outputs.verified_sha }}
+      mode: ${{ steps.legs.outputs.mode }}
+      legs: ${{ steps.legs.outputs.legs }}
+      reason: ${{ steps.legs.outputs.reason }}
+      shard_count: ${{ steps.legs.outputs.shard_count }}
+      image_hash: ${{ steps.legs.outputs.image_hash }}
     steps:
       - name: Resolve suite selection
         id: select
@@ -55,6 +69,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_SUITE: ${{ inputs.suite }}
           INPUT_REF: ${{ inputs.ref }}
+          INPUT_SHARDING: ${{ inputs.sharding }}
         run: |
           if [[ $EVENT_NAME == push ]]; then
             suite=full
@@ -65,12 +80,20 @@ jobs:
             echo "invalid suite '$suite' (expected full or smoke)" >&2
             exit 2
           fi
+          sharding=${INPUT_SHARDING:-auto}
+          if [[ $sharding != auto && $sharding != off ]]; then
+            echo "invalid sharding '$sharding' (expected auto or off)" >&2
+            exit 2
+          fi
           if [[ $INPUT_REF == *$'\n'* || $INPUT_REF == *$'\r'* ]]; then
             echo "invalid ref: must not contain newlines" >&2
             exit 2
           fi
-          printf 'suite=%s\n' "$suite" >> "$GITHUB_OUTPUT"
-          printf 'requested_ref=%s\n' "$INPUT_REF" >> "$GITHUB_OUTPUT"
+          {
+            printf 'suite=%s\n' "$suite"
+            printf 'sharding=%s\n' "$sharding"
+            printf 'requested_ref=%s\n' "$INPUT_REF"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Checkout requested revision
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -86,6 +109,54 @@ jobs:
           EXPECTED_REF: ${{ inputs.ref || (github.event_name != 'push' && github.ref || '') }}
           EXPECTED_SHA: ${{ github.event_name == 'push' && github.sha || '' }}
         run: bash dev/pre2e/verify-ref.sh "$EXPECTED_REF" "$EXPECTED_SHA" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Set up Go
+        uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Plan regression jobs
+        id: legs
+        shell: bash
+        env:
+          SUITE: ${{ steps.select.outputs.suite }}
+          SHARDING: ${{ steps.select.outputs.sharding }}
+          JENKTUI_SEEDED_REGISTRY: ghcr.io/${{ github.repository_owner }}/jenktui-smoke-seeded
+        run: |
+          # An older ref has no planner and keeps its one job.
+          if [[ -f dev/pre2e/plan-legs.sh ]]; then
+            bash dev/pre2e/plan-legs.sh "$SUITE" "$SHARDING" | tee -a "$GITHUB_OUTPUT"
+          else
+            printf 'mode=single\nlegs=[{"shard":"","suffix":""}]\nreason=%s\n' 'this revision has no planner' | tee -a "$GITHUB_OUTPUT"
+          fi
+
+  terminal-e2e-regression:
+    # Advisory until promoted: do not add to required branch-protection checks
+    # or release build-artifacts.needs yet. Preserve the real failure verdict
+    # rather than using continue-on-error.
+    name: terminal E2E regression (advisory)${{ matrix.suffix }}
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      # One failed shard must not cancel the others or lose their reports.
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.legs) }}
+    steps:
+      - name: Checkout verified revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify checkout matches the planned revision
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ needs.plan.outputs.sha }}
+        run: bash dev/pre2e/verify-ref.sh "" "$EXPECTED_SHA"
 
       - name: Set up Go
         uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
@@ -116,7 +187,7 @@ jobs:
         shell: bash
         env:
           JENKTUI_SEEDED_REGISTRY: ghcr.io/${{ github.repository_owner }}/jenktui-smoke-seeded
-          JENKTUI_SEEDED_REQUIRE: ${{ inputs.require_seeded_image == true }}
+          JENKTUI_SEEDED_REQUIRE: ${{ inputs.require_seeded_image == true || matrix.shard != '' }}
         run: |
           # A dispatch can check out a ref that has no script.
           if [[ -f dev/pre2e/seeded-image.sh ]]; then
@@ -129,19 +200,22 @@ jobs:
       - name: Run selected live suite once
         id: live
         env:
-          SUITE: ${{ steps.select.outputs.suite }}
-        run: bash dev/pre2e/run-live.sh "$SUITE" "$RUNNER_TEMP/e2e-regression"
+          SUITE: ${{ needs.plan.outputs.suite }}
+          SHARD: ${{ matrix.shard }}
+        # An older ref takes no third argument, so a single job passes none.
+        run: bash dev/pre2e/run-live.sh "$SUITE" "$RUNNER_TEMP/e2e-regression" ${SHARD:+"$SHARD"}
 
       # Jenkins seeds from scratch when the pulled image does not start.
       - name: Require a start from the published image
-        if: inputs.require_seeded_image == true
+        if: inputs.require_seeded_image == true || matrix.shard != ''
         run: bash dev/pre2e/seeded-image.sh verify "$RUNNER_TEMP/e2e-regression/summary.json"
 
       - name: Upload sanitized live failure bundles
         if: always() && steps.live.outcome == 'failure'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: terminal-e2e-regression-failure-${{ steps.select.outputs.suite }}
+          name: terminal-e2e-regression-failure-${{ needs.plan.outputs.suite }}${{ matrix.suffix }}
+          overwrite: true
           path: ${{ runner.temp }}/e2e-regression/failure-bundles/
           if-no-files-found: ignore
           retention-days: 14
@@ -150,7 +224,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: terminal-e2e-regression-summary-${{ steps.select.outputs.suite }}
+          name: terminal-e2e-regression-summary-${{ needs.plan.outputs.suite }}${{ matrix.suffix }}
+          overwrite: true
           path: ${{ runner.temp }}/e2e-regression/summary.json
           if-no-files-found: ignore
           retention-days: 14
@@ -158,9 +233,10 @@ jobs:
       - name: Report regression verdict
         if: always()
         env:
-          SUITE: ${{ steps.select.outputs.suite }}
-          REQUESTED_REF: ${{ steps.select.outputs.requested_ref }}
-          VERIFIED_SHA: ${{ steps.verify-ref.outputs.verified_sha }}
+          SUITE: ${{ needs.plan.outputs.suite }}
+          SHARD: ${{ matrix.shard }}
+          REQUESTED_REF: ${{ needs.plan.outputs.requested_ref }}
+          VERIFIED_SHA: ${{ needs.plan.outputs.sha }}
           VALIDATION: ${{ steps.validation.outcome }}
           IMAGE: ${{ steps.image.outputs.outcome }}
           LIVE: ${{ steps.live.outcome }}
@@ -169,9 +245,80 @@ jobs:
           {
             printf '### Terminal E2E regression (advisory): %s\n\n' "$STATUS"
             printf -- '- Suite: %s\n' "${SUITE:-unavailable}"
+            printf -- '- Shard: %s\n' "${SHARD:-none}"
             printf -- '- Requested ref: %s\n' "${REQUESTED_REF:-default (event ref)}"
             printf -- '- Verified checkout SHA: %s\n' "${VERIFIED_SHA:-unverified}"
             printf -- '- Registration validation: %s\n' "${VALIDATION:-not run}"
             printf -- '- Seeded image: %s\n' "${IMAGE:-not run}"
             printf -- '- Live suite: %s\n' "${LIVE:-not run}"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  verdict:
+    name: terminal E2E regression verdict (advisory)
+    needs: [plan, terminal-e2e-regression]
+    # A failed, skipped or cancelled job must still end in a red verdict.
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout verified revision
+        if: needs.plan.outputs.mode == 'sharded'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+
+      - name: Set up Go
+        if: needs.plan.outputs.mode == 'sharded'
+        uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Download shard summaries
+        if: needs.plan.outputs.mode == 'sharded'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: terminal-e2e-regression-summary-full-shard-*
+          path: ${{ runner.temp }}/shards
+
+      - name: Check the shard summaries
+        if: always() && needs.plan.outputs.mode == 'sharded'
+        shell: bash
+        env:
+          SHARD_COUNT: ${{ needs.plan.outputs.shard_count }}
+          IMAGE_HASH: ${{ needs.plan.outputs.image_hash }}
+          RUN_RESULT: ${{ needs.terminal-e2e-regression.result }}
+        run: |
+          # No downloaded summaries is a report of missing shards, not a crash.
+          mkdir -p "$RUNNER_TEMP/shards" "$RUNNER_TEMP/verdict"
+          go run ./dev/e2e -shard-verify "$RUNNER_TEMP/shards" -shard-count "$SHARD_COUNT" \
+            -shard-image-hash "$IMAGE_HASH" -shard-result "$RUN_RESULT" \
+            -shard-output "$RUNNER_TEMP/verdict/summary.json" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload combined suite summary
+        if: always() && needs.plan.outputs.mode == 'sharded'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: terminal-e2e-regression-summary-full
+          path: ${{ runner.temp }}/verdict/summary.json
+          overwrite: true
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Require passing jobs
+        if: always()
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          RUN_RESULT: ${{ needs.terminal-e2e-regression.result }}
+          MODE: ${{ needs.plan.outputs.mode }}
+          REASON: ${{ needs.plan.outputs.reason }}
+          VERIFIED_SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          {
+            printf '### Terminal E2E regression verdict (advisory)\n\n'
+            printf -- '- Mode: %s (%s)\n' "${MODE:-unplanned}" "${REASON:-no plan}"
+            printf -- '- Verified checkout SHA: %s\n' "${VERIFIED_SHA:-unverified}"
+            printf -- '- Plan: %s\n- Suite jobs: %s\n' "$PLAN_RESULT" "$RUN_RESULT"
+          } >> "$GITHUB_STEP_SUMMARY"
+          [[ $PLAN_RESULT == success && $RUN_RESULT == success ]]
