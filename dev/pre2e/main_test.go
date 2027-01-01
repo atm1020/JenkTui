@@ -958,3 +958,53 @@ func TestPublishSeededImageWorkflow(t *testing.T) {
 		t.Errorf("push step must require smoke verification success, got if=%q", got)
 	}
 }
+
+// A bare off, yes, null or number in a choice list is not read as text, and
+// GitHub then rejects a dispatch that sends that word.
+func TestWorkflowChoiceValuesAreText(t *testing.T) {
+	notText := regexp.MustCompile(`^(?i:y|n|yes|no|true|false|on|off|null|~|[-+]?\.?[0-9].*|[-+]?\.(inf|nan))?$`)
+	files, err := filepath.Glob("../../.github/workflows/*.y*ml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(string(data), "\n")
+		indent := func(line string) int { return len(line) - len(strings.TrimLeft(line, " ")) }
+		for i, line := range lines {
+			if strings.TrimSpace(line) != "type: choice" {
+				continue
+			}
+			// The input's own keys: every nearby line at this depth or deeper.
+			first, last := i, i
+			for first > 0 && indent(lines[first-1]) >= indent(line) {
+				first--
+			}
+			for last+1 < len(lines) && (indent(lines[last+1]) >= indent(line) || strings.TrimSpace(lines[last+1]) == "") {
+				last++
+			}
+			for _, key := range lines[first : last+1] {
+				key = strings.TrimSpace(key)
+				value, ok := strings.CutPrefix(key, "- ")
+				if !ok {
+					value, ok = strings.CutPrefix(key, "default: ")
+				}
+				if ok {
+					found++
+					if notText.MatchString(value) {
+						t.Errorf("%s: quote the choice value %q", filepath.Base(file), value)
+					}
+				} else if strings.HasPrefix(key, "options:") && key != "options:" {
+					t.Errorf("%s: list choice options one per line, got %q", filepath.Base(file), key)
+				}
+			}
+		}
+	}
+	if found == 0 {
+		t.Fatal("found no choice values to check")
+	}
+}

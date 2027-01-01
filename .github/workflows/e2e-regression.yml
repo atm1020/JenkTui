@@ -38,7 +38,7 @@ on:
         default: auto
         options:
           - auto
-          - off
+          - "off"
 
 concurrency:
   group: e2e-regression-${{ inputs.ref || github.ref }}-${{ inputs.suite || 'full' }}-${{ inputs.sharding || 'auto' }}
