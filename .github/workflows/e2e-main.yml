@@ -1,0 +1,28 @@
+name: e2e-main
+
+# On a push to main the regression waits for the seeded image job, so a missing
+# image is built once and not in both.
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  seeded-image:
+    uses: ./.github/workflows/e2e-seeded-image.yml
+    permissions:
+      contents: read
+      packages: write
+
+  regression:
+    needs: seeded-image
+    uses: ./.github/workflows/e2e-regression.yml
+    with:
+      ref: ${{ github.sha }}
+      suite: full
+      require_seeded_image: true
+    permissions:
+      contents: read

@@ -4,10 +4,12 @@
 # GITHUB_OUTPUT, everything else goes to stderr.
 # Usage: bash dev/pre2e/seeded-image.sh exists
 #        bash dev/pre2e/seeded-image.sh prepare
+#        bash dev/pre2e/seeded-image.sh verify SUMMARY_JSON
 #        bash dev/pre2e/seeded-image.sh push SUMMARY_JSON
 # Optional env vars:
 #   JENKTUI_SEEDED_REGISTRY  container repository (default: ghcr.io/atm1020/jenktui-smoke-seeded; empty disables registry pull)
 #   JENKTUI_SEEDED_PULL      set to false to skip pulling and build locally
+#   JENKTUI_SEEDED_REQUIRE   set to true to fail prepare instead of building when the pull does not work
 #   JENKTUI_PLAIN_IMAGE      plain Jenkins image (default: docker-jenkins-lts:latest)
 set -euo pipefail
 
@@ -83,7 +85,10 @@ prepare() {
       warn "could not use ${remote_seeded}, building instead"
     fi
   fi
-  if [[ $outcome != registry ]]; then
+  if [[ $outcome != registry && ${JENKTUI_SEEDED_REQUIRE:-false} == true ]]; then
+    outcome=unavailable
+    warn 'the published seeded image is required, not building it again'
+  elif [[ $outcome != registry ]]; then
     docker build -t "$plain" -f dev/docker/Dockerfile dev/docker >&2
     if go run ./dev/smoke build-image >&2; then
       outcome=built
@@ -97,6 +102,7 @@ prepare() {
     printf '%s\n\n' "$line" >> "$GITHUB_STEP_SUMMARY" || true
   fi
   printf 'outcome=%s\n' "$outcome"
+  [[ $outcome != unavailable ]]
 }
 
 # booted succeeds when the suite started from the image that now has the tag of
@@ -108,6 +114,13 @@ booted() {
     | .image | capture(" \\((?<id>sha256:[0-9a-f]+)\\)$").id' "$summary") &&
     [[ -n $id && $(image_field '{{.Id}}' "$tag") == "$id" ]] &&
     layers_match "$plain" "$tag"
+}
+
+verify() {
+  if ! read_tag || ! booted "$1"; then
+    warn 'the suite did not start from the seeded image of this fixture hash'
+    return 1
+  fi
 }
 
 push_images() {
@@ -136,9 +149,10 @@ push_images() {
 case "${1:-} $#" in
   'exists 1') exists ;;
   'prepare 1') prepare ;;
+  'verify 2') verify "$2" ;;
   'push 2') push_images "$2" ;;
   *)
-    echo 'usage: bash dev/pre2e/seeded-image.sh exists | prepare | push SUMMARY_JSON' >&2
+    echo 'usage: bash dev/pre2e/seeded-image.sh exists | prepare | verify SUMMARY_JSON | push SUMMARY_JSON' >&2
     exit 2
     ;;
 esac

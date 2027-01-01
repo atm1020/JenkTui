@@ -1,9 +1,7 @@
 name: e2e-seeded-image
 
 on:
-  push:
-    branches:
-      - main
+  workflow_call:
   workflow_dispatch:
     inputs:
       force:
@@ -23,6 +21,8 @@ permissions:
 jobs:
   publish-seeded-image:
     name: publish seeded Jenkins image
+    # Only main may publish, a forced manual run from another ref included.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
