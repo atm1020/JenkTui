@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -55,6 +56,18 @@ func runCLIWithDeps(ctx context.Context, args []string, reg *Registry, deps cliD
 	var (
 		suiteFlag    = fs.String("suite", "", "Suite to run: smoke (default when -scenario is unset) or full (all scenarios)")
 		scenarioFlag stringSliceFlag
+		shardFlag    = fs.String("shard", "", "Run one duration-balanced shard of the full suite, as index/count (1-based)")
+		planFlag     = fs.Int("shard-plan", 0, "Print the JSON assignment for this many shards without starting Jenkins (standalone)")
+		verifyFlag   = fs.String("shard-verify", "", "Combine and verify downloaded shard summaries in this directory without starting Jenkins (standalone)")
+		countFlag    = fs.Int("shard-count", 0, "With -shard-verify: planned number of shards")
+		hashFlag     = fs.String("shard-image-hash", "", "With -shard-verify: fixture image hash every shard must have booted from")
+		seededFlag   = fs.String("shard-seeded-digest", "", "With -shard-verify: registry digest of the seeded image every shard must have pulled")
+		baseFlag     = fs.String("shard-base-digest", "", "With -shard-verify: registry digest of the base image every shard must have pulled")
+		runFlag      = fs.String("shard-run-id", "", "With -shard-verify: workflow run ID every leg.json must name")
+		attemptFlag  = fs.String("shard-run-attempt", "", "With -shard-verify: run attempt every leg.json must name")
+		shaFlag      = fs.String("shard-sha", "", "With -shard-verify: revision every leg.json must name")
+		resultFlag   = fs.String("shard-result", "", "With -shard-verify: result of the shard jobs, as in needs.<job>.result")
+		combinedFlag = fs.String("shard-output", "", "With -shard-verify: path of the combined summary.json to write")
 		listFlag     = fs.Bool("list", false, "List registered suites and scenario IDs without starting Jenkins")
 		validateFlag = fs.Bool("validate", false, "Validate scenario registrations offline (standalone)")
 		replayFlag   = fs.String("replay", "", "Replay a supported failure bundle directory against new disposable Jenkins")
@@ -85,6 +98,9 @@ Examples:
   go run ./dev/e2e -coverage -format json -summary dist/e2e/<run-id>/summary.json
   go run ./dev/e2e -replay dist/e2e/<run-id>/scenarios/<scenario-run-id>/failure-bundle
   go run ./dev/e2e -suite full
+  go run ./dev/e2e -shard-plan 4
+  go run ./dev/e2e -shard 1/4
+  go run ./dev/e2e -shard-verify downloads -shard-count 4 -shard-image-hash <hash> -shard-seeded-digest <digest> -shard-base-digest <digest> -shard-run-id local -shard-run-attempt 0 -shard-sha <sha> -shard-result success -shard-output summary.json
   go run ./dev/e2e -scenario home-authenticated
   go run ./dev/e2e -scenario home-restart-state,home-authenticated
 
@@ -117,8 +133,49 @@ Flags:
 		return 0
 	}
 
-	var replaySet bool
-	fs.Visit(func(f *flag.Flag) { replaySet = replaySet || f.Name == "replay" })
+	var replaySet, shardSet, planSet bool
+	verifyFlags := 0
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "shard-verify", "shard-count", "shard-image-hash", "shard-seeded-digest", "shard-base-digest", "shard-run-id", "shard-run-attempt", "shard-sha", "shard-result", "shard-output":
+			verifyFlags++
+		}
+		replaySet = replaySet || f.Name == "replay"
+		shardSet = shardSet || f.Name == "shard"
+		planSet = planSet || f.Name == "shard-plan"
+	})
+	if planSet {
+		if fs.NFlag() != 1 {
+			fmt.Fprintln(stderr, "e2e: -shard-plan must be used alone")
+			return 2
+		}
+		plan, err := planObservedShards(reg, *planFlag)
+		if err != nil {
+			fmt.Fprintf(stderr, "e2e: %v\n", err)
+			return 2
+		}
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(plan); err != nil {
+			fmt.Fprintf(stderr, "e2e: shard plan: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	if verifyFlags > 0 {
+		if verifyFlags != 10 || fs.NFlag() != 10 || *verifyFlag == "" || *hashFlag == "" || *runFlag == "" ||
+			!digestPattern.MatchString(*seededFlag) || !digestPattern.MatchString(*baseFlag) ||
+			*attemptFlag == "" || *shaFlag == "" || *combinedFlag == "" {
+			fmt.Fprintln(stderr, "e2e: -shard-verify requires -shard-count, -shard-image-hash, -shard-seeded-digest and -shard-base-digest (sha256 digests), -shard-run-id, -shard-run-attempt, -shard-sha, -shard-result and -shard-output, and no other options")
+			return 2
+		}
+		want := shardExpectation{
+			Count: *countFlag, ImageHash: *hashFlag,
+			RunID: *runFlag, RunAttempt: *attemptFlag, SHA: *shaFlag,
+			SeededDigest: *seededFlag, BaseDigest: *baseFlag,
+		}
+		return runShardVerify(reg, *verifyFlag, want, *resultFlag, *combinedFlag, stdout, stderr)
+	}
 	if replaySet {
 		if fs.NFlag() != 1 || *replayFlag == "" {
 			fmt.Fprintln(stderr, "e2e: -replay requires a bundle directory and cannot be combined with other options")
@@ -155,6 +212,10 @@ Flags:
 		return 2
 	}
 	if *listFlag {
+		if shardSet {
+			fmt.Fprintln(stderr, "e2e: -shard cannot be combined with -list")
+			return 2
+		}
 		printScenarioList(stdout, reg)
 		return 0
 	}
@@ -163,6 +224,18 @@ Flags:
 		Suite:       *suiteFlag,
 		SuiteSet:    suiteSet,
 		ScenarioIDs: scenarioFlag,
+	}
+	if shardSet {
+		if suiteSet || len(scenarioFlag) > 0 {
+			fmt.Fprintln(stderr, "e2e: -shard cannot be combined with -suite or -scenario")
+			return 2
+		}
+		ids, err := shardScenarioIDs(reg, *shardFlag)
+		if err != nil {
+			fmt.Fprintf(stderr, "e2e: %v\n", err)
+			return 2
+		}
+		sel = Selection{ScenarioIDs: ids}
 	}
 	// Validate selection before locating repo or starting Docker so invalid
 	// selections fail fast offline with exit code 2.

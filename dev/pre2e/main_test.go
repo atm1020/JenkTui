@@ -2,11 +2,13 @@ package main
 
 import (
 	"cmp"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -33,6 +35,14 @@ func TestSelectPR(t *testing.T) {
 		{"doc renamed to app", "R090\x00docs/x.md\x00src/x.go\x00", "smoke", "application change", false},
 		{"newline in name", "A\x00docs/weird\nname.md\x00", "skip", "only allowlisted documentation changed", false},
 		{"unknown plus docs", "A\x00new-script.sh\x00M\x00README.md\x00", "full", "unclassified path impact", true},
+		{"release manifest", "M\x00.release-please-manifest.json\x00", "skip", "only release manifest or allowlisted documentation changed", false},
+		{"release manifest and changelog", "M\x00.release-please-manifest.json\x00M\x00CHANGELOG.md\x00", "skip", "only release manifest or allowlisted documentation changed", false},
+		{"release manifest and app", "M\x00.release-please-manifest.json\x00M\x00src/ui/model.go\x00", "smoke", "application change", false},
+		{"release manifest and workflow", "M\x00.release-please-manifest.json\x00M\x00.github/workflows/pr.yaml\x00", "full", "E2E tooling, fixture, dependency, or workflow change", true},
+		{"release manifest and unknown", "M\x00.release-please-manifest.json\x00A\x00new-script.sh\x00", "full", "unclassified path impact", true},
+		{"release config", "M\x00release-please-config.json\x00M\x00CHANGELOG.md\x00", "full", "unclassified path impact", true},
+		{"nested release manifest", "M\x00sub/.release-please-manifest.json\x00", "full", "unclassified path impact", true},
+		{"other root dotfile JSON", "M\x00.other-manifest.json\x00", "full", "unclassified path impact", true},
 		{"empty", "", unavailable.Suite, unavailable.Reason, unavailable.Validate},
 		{"partial rename", "M\x00README.md\x00R100\x00docs/x.md\x00", unavailable.Suite, unavailable.Reason, unavailable.Validate},
 		{"unterminated diff", "M\x00README.md", unavailable.Suite, unavailable.Reason, unavailable.Validate},
@@ -157,9 +167,9 @@ func addImages(t *testing.T, dir, store, images string) {
 }
 
 // seededImageScript runs seeded-image.sh against a fake docker and go.
-func seededImageScript(t *testing.T) (dir string, run func(env []string, args ...string) (stdout, calls string, err error)) {
+func seededImageScript(t *testing.T, name string) (dir string, run func(env []string, args ...string) (stdout, calls string, err error)) {
 	t.Helper()
-	script, err := filepath.Abs("seeded-image.sh")
+	script, err := filepath.Abs(name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +184,12 @@ func seededImageScript(t *testing.T) (dir string, run func(env []string, args ..
 key() { printf '%s' "$1" | tr '/' '_'; }
 case "$1 $2" in
 "version --format") echo linux/amd64 ;;
-"manifest inspect") [ -f "remote/$(key "$3")" ] ;;
+"manifest inspect")
+	[ -z "$FAIL_INSPECT" ] || { echo denied >&2; exit 1; }
+	if [ "$3" != -v ]; then [ -f "remote/$(key "$3")" ]; exit; fi
+	[ -f "remote/$(key "$4")" ] || { echo "manifest unknown" >&2; exit 1; }
+	sum=$(sha256sum < "remote/$(key "$4")")
+	printf '{"Descriptor":{"digest":"sha256:%s"}}\n' "${sum%% *}" ;;
 "pull "*)
 	[ -z "$FAIL_PULL" ] && [ -f "remote/$(key "$2")" ] || exit 1
 	cp "remote/$(key "$2")" "images/$(key "$2")" ;;
@@ -257,7 +272,7 @@ func TestSeededImagePrepare(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			dir, run := seededImageScript(t)
+			dir, run := seededImageScript(t, "seeded-image.sh")
 			addImages(t, dir, "remote", tc.remote)
 			var env []string
 			if tc.env != "" {
@@ -312,7 +327,7 @@ func TestSeededImageExists(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			dir, run := seededImageScript(t)
+			dir, run := seededImageScript(t, "seeded-image.sh")
 			addImages(t, dir, "remote", tc.remote)
 			var env []string
 			if tc.env != "" {
@@ -350,7 +365,7 @@ func TestSeededImagePush(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			dir, run := seededImageScript(t)
+			dir, run := seededImageScript(t, "seeded-image.sh")
 			addImages(t, dir, "images", cmp.Or(tc.images, images))
 			path := filepath.Join(dir, "summary.json")
 			if tc.summary != "" {
@@ -390,6 +405,137 @@ func TestSeededImagePush(t *testing.T) {
 	}
 }
 
+// fakeDigest is the registry digest that the fake docker reports for an entry.
+func fakeDigest(t *testing.T, dir, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(imageFile(dir, "remote", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf("sha256:%x", sha256.Sum256(data))
+}
+
+// resolve tells an unpublished image from a registry that it could not read.
+func TestSeededImageResolve(t *testing.T) {
+	t.Parallel()
+	both := remoteSeeded + remoteBase
+	for _, tc := range []struct {
+		name, remote, env string
+		published, fails  bool
+	}{
+		{name: "both present", remote: both, published: true},
+		{name: "seeded missing", remote: remoteBase},
+		{name: "base missing", remote: remoteSeeded},
+		{name: "registry empty", remote: both, env: "JENKTUI_SEEDED_REGISTRY="},
+		{name: "registry unreadable", remote: both, env: "FAIL_INSPECT=1", fails: true},
+		{name: "tag fails", remote: both, env: "FAIL_TAG=1", fails: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir, run := seededImageScript(t, "seeded-image.sh")
+			addImages(t, dir, "remote", tc.remote)
+			want := "exists=false\n"
+			switch {
+			case tc.fails:
+				want = ""
+			case tc.published:
+				want = "exists=true\ntag=" + seededName + "\nseeded_digest=" + fakeDigest(t, dir, remoteSeededName) +
+					"\nbase_digest=" + fakeDigest(t, dir, remoteBaseName) + "\n"
+			}
+			out, _, err := run([]string{tc.env}, "resolve")
+			if (err != nil) != tc.fails || out != want {
+				t.Errorf("out = %q, err = %v, want %q (fails=%t)", out, err, want, tc.fails)
+			}
+		})
+	}
+}
+
+// With pinned digests a leg pulls those images even after the tags moved, and
+// verify records them only for a suite that booted them.
+func TestSeededImagePinned(t *testing.T) {
+	t.Parallel()
+	seededDigest := "sha256:" + strings.Repeat("1", 64)
+	baseDigest := "sha256:" + strings.Repeat("2", 64)
+	seededRef, baseRef := testRegistry+"@"+seededDigest, testRegistry+"@"+baseDigest
+	env := []string{"JENKTUI_SEEDED_DIGEST=" + seededDigest, "JENKTUI_BASE_DIGEST=" + baseDigest}
+	moved := strings.NewReplacer("sha256:5eed", "sha256:0ff", "sha256:91a1", "sha256:0fe").Replace(remoteSeeded + remoteBase)
+	pinned := strings.Replace(remoteSeeded, remoteSeededName, seededRef, 1) +
+		strings.Replace(remoteBase, remoteBaseName, baseRef, 1)
+	const leg = `{"run_id":"1"}`
+	prepare := func(t *testing.T) (dir, summary string, run func([]string, ...string) (string, string, error)) {
+		t.Helper()
+		dir, run = seededImageScript(t, "seeded-image.sh")
+		addImages(t, dir, "remote", moved+pinned)
+		out, calls, err := run(env, "prepare")
+		if err != nil || out != "outcome=registry\n" {
+			t.Fatalf("out = %q, err = %v, calls:\n%s", out, err, calls)
+		}
+		if want := "docker pull " + seededRef + "\ndocker pull " + baseRef + "\n"; !strings.Contains(calls, want) ||
+			strings.Count(calls, "docker pull ") != 2 || strings.Contains(calls, "docker build") {
+			t.Errorf("want exactly %q, calls:\n%s", want, calls)
+		}
+		summary = filepath.Join(dir, "summary.json")
+		data := `{"environment":{"startup_mode":"pre-seeded","fixture_image_hash":"0123abcd","image":"x (sha256:5eed)"}}`
+		for path, body := range map[string]string{summary: data, filepath.Join(dir, "leg.json"): leg} {
+			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir, summary, run
+	}
+
+	t.Run("booted", func(t *testing.T) {
+		t.Parallel()
+		dir, summary, run := prepare(t)
+		if _, calls, err := run(env, "verify", summary); err != nil {
+			t.Fatalf("verify: %v, calls:\n%s", err, calls)
+		}
+		got, err := os.ReadFile(filepath.Join(dir, "leg.json"))
+		want := `{"run_id":"1","seeded_digest":"` + seededDigest + `","base_digest":"` + baseDigest + `"}` + "\n"
+		if err != nil || string(got) != want {
+			t.Errorf("leg.json = %q, err = %v, want %q", got, err, want)
+		}
+	})
+	// The local tags still match the summary, only the pinned images differ.
+	for name, other := range map[string]string{
+		"other seeded image": strings.Replace(pinned, "sha256:5eed", "sha256:0ff", 1),
+		"other base image":   strings.Replace(pinned, "sha256:91a1", "sha256:0fe", 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir, summary, run := prepare(t)
+			addImages(t, dir, "images", other)
+			if _, _, err := run(env, "verify", summary); err == nil {
+				t.Error("verify accepted an image that is not the pinned one")
+			}
+			if got, _ := os.ReadFile(filepath.Join(dir, "leg.json")); string(got) != leg {
+				t.Errorf("leg.json = %q, want it unchanged", got)
+			}
+		})
+	}
+	t.Run("pinned image gone", func(t *testing.T) {
+		t.Parallel()
+		dir, run := seededImageScript(t, "seeded-image.sh")
+		addImages(t, dir, "remote", moved)
+		out, calls, err := run(env, "prepare")
+		if err == nil || out != "outcome=unavailable\n" || strings.Contains(calls, "docker build") {
+			t.Errorf("out = %q, err = %v, calls:\n%s", out, err, calls)
+		}
+	})
+	for name, bad := range map[string][]string{
+		"one digest":   env[:1],
+		"not a digest": {env[0], "JENKTUI_BASE_DIGEST=latest"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, run := seededImageScript(t, "seeded-image.sh")
+			if _, calls, err := run(bad, "prepare"); err == nil || calls != "" {
+				t.Errorf("err = %v, calls = %q", err, calls)
+			}
+		})
+	}
+}
+
 // stubScript stands in for seeded-image.sh and reports the arguments it got.
 func stubScript(t *testing.T, dir string) {
 	t.Helper()
@@ -401,14 +547,28 @@ func stubScript(t *testing.T, dir string) {
 	}
 }
 
-// workflowSteps returns the last job's steps of a workflow by step name.
-func workflowSteps(t *testing.T, file string) (text string, names []string, steps map[string]string) {
+const runJob = "terminal-e2e-regression"
+
+// workflowSteps returns the steps of a job by step name, the last job's when job
+// is empty or not given.
+func workflowSteps(t *testing.T, file string, job ...string) (text string, names []string, steps map[string]string) {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", file))
 	if err != nil {
 		t.Fatal(err)
 	}
-	jobs := strings.Split(string(data), "\n    steps:\n")
+	body := string(data)
+	if len(job) > 0 && job[0] != "" {
+		_, after, ok := strings.Cut(body, "\n  "+job[0]+":\n")
+		if !ok {
+			t.Fatalf("%s has no job %q", file, job[0])
+		}
+		if next := regexp.MustCompile(`(?m)^  [\w-]+:$`).FindStringIndex(after); next != nil {
+			after = after[:next[0]]
+		}
+		body = after
+	}
+	jobs := strings.Split(body, "\n    steps:\n")
 	steps = map[string]string{}
 	for _, block := range strings.Split("\n"+jobs[len(jobs)-1], "\n      - name: ")[1:] {
 		name, body, _ := strings.Cut(block, "\n")
@@ -477,13 +637,14 @@ func TestWorkflowSeededImageRegistry(t *testing.T) {
 		registry = "ghcr.io/${{ github.repository_owner }}/jenktui-smoke-seeded"
 		skip     = "steps.selection.outputs.suite != 'skip'"
 	)
-	for file, needSkip := range map[string]bool{
-		"e2e-regression.yml": false,
-		"pr.yaml":            true,
+	for file, job := range map[string]string{
+		"e2e-regression.yml": runJob,
+		"pr.yaml":            "",
 	} {
+		needSkip := file == "pr.yaml"
 		t.Run(file, func(t *testing.T) {
 			t.Parallel()
-			text, names, steps := workflowSteps(t, file)
+			text, names, steps := workflowSteps(t, file, job)
 			prepIdx := slices.Index(names, prepareStep)
 			liveIdx := slices.IndexFunc(names, func(n string) bool { return strings.HasPrefix(n, liveStep) })
 			if prepIdx < 0 || liveIdx <= prepIdx {
@@ -504,7 +665,7 @@ func TestWorkflowSeededImageRegistry(t *testing.T) {
 			}
 
 			// A dispatch can check out a ref that has no script.
-			dir, _ := seededImageScript(t)
+			dir, _ := seededImageScript(t, "seeded-image.sh")
 			run := func(env ...string) (string, error) {
 				output := filepath.Join(t.TempDir(), "output")
 				cmd := exec.CommandContext(t.Context(), "bash", "-eo", "pipefail", "-c", runBlock(t, steps[prepareStep]))
@@ -528,6 +689,181 @@ func TestWorkflowSeededImageRegistry(t *testing.T) {
 				t.Errorf("prepare ran with %q, %v", got, err)
 			}
 		})
+	}
+}
+
+func TestPlanLegs(t *testing.T) {
+	t.Parallel()
+	const single = "mode=single\nlegs=[{\"shard\":\"\",\"suffix\":\"\"}]\nreason="
+	published := remoteSeeded + remoteBase
+	required := []string{"JENKTUI_SEEDED_REQUIRE=true"}
+	unreadable := []string{"FAIL_INSPECT=1"}
+	for _, tc := range []struct {
+		name, suite, sharding, remote, want string
+		env                                 []string
+		fails                               bool
+	}{
+		{name: "published image", suite: "full", sharding: "auto", remote: published, want: "mode=sharded\nlegs=[" +
+			`{"shard":"1/4","suffix":"-shard-1-of-4"},{"shard":"2/4","suffix":"-shard-2-of-4"},` +
+			`{"shard":"3/4","suffix":"-shard-3-of-4"},{"shard":"4/4","suffix":"-shard-4-of-4"}]` +
+			"\nshard_count=4\nimage_hash=0123abcd\nseeded_digest=SEEDED\nbase_digest=BASE" +
+			"\nreason=published seeded image " + seededName + "\n"},
+		{name: "smoke", suite: "smoke", sharding: "auto", remote: published, want: single + "the smoke suite is not sharded\n"},
+		{name: "sharding off", suite: "full", sharding: "off", remote: published, want: single + "sharding is off\n"},
+		{name: "required but off", suite: "full", sharding: "off", env: required, want: single + "sharding is off\n"},
+		{name: "unpublished image", suite: "full", sharding: "auto", want: single + "no published seeded image for this revision\n"},
+		{
+			name: "unreadable registry", suite: "full", sharding: "auto", remote: published, env: unreadable,
+			want: single + "the seeded image registry could not be read\n",
+		},
+		{name: "required and unpublished", suite: "full", sharding: "auto", env: required, fails: true},
+		{
+			name: "required and unreadable", suite: "full", sharding: "auto", remote: published,
+			env: append(unreadable, required...), fails: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir, run := seededImageScript(t, "plan-legs.sh")
+			addImages(t, dir, "remote", tc.remote)
+			want := tc.want
+			if strings.Contains(want, "SEEDED") {
+				want = strings.NewReplacer("SEEDED", fakeDigest(t, dir, remoteSeededName),
+					"BASE", fakeDigest(t, dir, remoteBaseName)).Replace(want)
+			}
+			if out, _, err := run(tc.env, tc.suite, tc.sharding); (err != nil) != tc.fails || out != want {
+				t.Errorf("out = %q, err = %v, want %q (fails=%t)", out, err, want, tc.fails)
+			}
+		})
+	}
+}
+
+// Only the full suite has shards. A bad argument stops before any build.
+func TestRunLiveRejectsArguments(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{{"smoke", "1/4"}, {"full", "4"}, {"full", "1/4", "extra"}} {
+		output := filepath.Join(t.TempDir(), "output")
+		cmd := exec.CommandContext(t.Context(), "bash", append([]string{"run-live.sh", args[0], output}, args[1:]...)...)
+		var exit *exec.ExitError
+		if err := cmd.Run(); !errors.As(err, &exit) || exit.ExitCode() != 2 {
+			t.Errorf("%q: err = %v, want exit 2", args, err)
+		}
+	}
+}
+
+// A leg's record is written before the build, so it exists however the leg ends.
+func TestRunLiveRecordsTheLeg(t *testing.T) {
+	t.Parallel()
+	head, err := exec.CommandContext(t.Context(), "git", "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "go"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		env  []string
+		run  string
+		tail string
+	}{
+		{env: []string{"GITHUB_RUN_ID=1234", "GITHUB_RUN_ATTEMPT=2"}, run: "1234", tail: "2"},
+		{env: []string{"GITHUB_RUN_ID=", "GITHUB_RUN_ATTEMPT="}, run: "local", tail: "0"},
+	} {
+		output := filepath.Join(t.TempDir(), "output")
+		cmd := exec.CommandContext(t.Context(), "bash", "run-live.sh", "full", output, "1/4")
+		cmd.Env = append(os.Environ(), append(tc.env, "PATH="+bin+":"+os.Getenv("PATH"), "GITHUB_STEP_SUMMARY=")...)
+		if err := cmd.Run(); err == nil {
+			t.Fatal("run succeeded without a build")
+		}
+		got, err := os.ReadFile(filepath.Join(output, "leg.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := fmt.Sprintf(`{"run_id":%q,"run_attempt":%q,"sha":%q,"shard":"1/4"}`+"\n",
+			tc.run, tc.tail, strings.TrimSpace(string(head)))
+		if string(got) != want {
+			t.Errorf("leg.json = %s, want %s", got, want)
+		}
+	}
+}
+
+func TestShardedRegressionWorkflow(t *testing.T) {
+	t.Parallel()
+	text, names, steps := workflowSteps(t, "e2e-regression.yml", "verdict")
+	for _, want := range []string{
+		"\n      fail-fast: false\n",
+		"\n        include: ${{ fromJSON(needs.plan.outputs.legs) }}\n",
+		"\n    needs: [plan, terminal-e2e-regression]\n    # A failed, skipped or cancelled job must still end in a red verdict.\n    if: always()\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("e2e-regression.yml lacks %q", want)
+		}
+	}
+	// Jobs after the plan must test the revision it verified, not a moving ref.
+	_, later, _ := strings.Cut(text, "\n  terminal-e2e-regression:\n")
+	if strings.Contains(later, "inputs.ref") || strings.Count(later, "ref: ${{ needs.plan.outputs.sha }}") != 2 {
+		t.Error("jobs after the plan must check out needs.plan.outputs.sha")
+	}
+
+	_, _, run := workflowSteps(t, "e2e-regression.yml", runJob)
+	// Every leg pulls and proves the digests that the plan resolved.
+	for _, step := range []string{prepareStep, "Require a start from the published image"} {
+		fields := stepFields(run[step])
+		if fields["env.JENKTUI_SEEDED_DIGEST"] != "${{ needs.plan.outputs.seeded_digest }}" ||
+			fields["env.JENKTUI_BASE_DIGEST"] != "${{ needs.plan.outputs.base_digest }}" {
+			t.Errorf("%s: pinned digests = %q", step, fields)
+		}
+	}
+	for _, want := range []string{
+		`-shard-seeded-digest "$SEEDED_DIGEST" -shard-base-digest "$BASE_DIGEST"`,
+		"\n      seeded_digest: ${{ steps.legs.outputs.seeded_digest }}\n",
+		"\n          JENKTUI_SEEDED_REQUIRE: ${{ inputs.require_seeded_image == true }}\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("e2e-regression.yml lacks %q", want)
+		}
+	}
+	const suffix = "${{ needs.plan.outputs.suite }}${{ matrix.suffix }}"
+	const attempt = "-attempt-${{ github.run_attempt }}"
+	for step, prefix := range map[string]string{
+		"Upload sanitized suite summary":        "terminal-e2e-regression-summary-",
+		"Upload sanitized live failure bundles": "terminal-e2e-regression-failure-",
+	} {
+		if got := stepFields(run[step])["with.name"]; got != prefix+suffix+attempt {
+			t.Errorf("%s: name = %q", step, got)
+		}
+	}
+	const pattern = "terminal-e2e-regression-summary-full-shard-*" + attempt
+	if got := stepFields(steps["Download shard summaries"])["with.pattern"]; got != pattern {
+		t.Errorf("download pattern = %q", got)
+	}
+	// An artifact that a later attempt replaced would lose the earlier evidence.
+	if strings.Contains(text, "overwrite:") {
+		t.Error("e2e-regression.yml overwrites an artifact")
+	}
+
+	const require = "Require passing jobs"
+	if len(names) == 0 || names[len(names)-1] != require || stepFields(steps[require])["if"] != "always()" {
+		t.Fatalf("step %q must always end the verdict job: %q", require, names)
+	}
+	for _, tc := range []struct {
+		plan, run string
+		ok        bool
+	}{
+		{"success", "success", true},
+		{"success", "failure", false},
+		{"success", "cancelled", false},
+		{"success", "skipped", false},
+		{"failure", "skipped", false},
+		{"cancelled", "success", false},
+	} {
+		cmd := exec.CommandContext(t.Context(), "bash", "-eo", "pipefail", "-c", runBlock(t, steps[require]))
+		cmd.Env = append(os.Environ(), "PLAN_RESULT="+tc.plan, "RUN_RESULT="+tc.run,
+			"GITHUB_STEP_SUMMARY="+filepath.Join(t.TempDir(), "summary"))
+		if err := cmd.Run(); (err == nil) != tc.ok {
+			t.Errorf("plan %s, suite jobs %s: err = %v, want success = %t", tc.plan, tc.run, err, tc.ok)
+		}
 	}
 }
 
@@ -572,16 +908,17 @@ func TestMainWorkflowOrdersImageBeforeRegression(t *testing.T) {
 		t.Error("the publish job must be limited to main")
 	}
 
-	_, names, steps := workflowSteps(t, "e2e-regression.yml")
+	_, names, steps := workflowSteps(t, "e2e-regression.yml", runJob)
 	const verifyStep = "Require a start from the published image"
 	live := slices.IndexFunc(names, func(n string) bool { return strings.HasPrefix(n, liveStep) })
 	if live < 0 || slices.Index(names, verifyStep) <= live {
 		t.Fatalf("step %q must follow the live suite in %q", verifyStep, names)
 	}
-	if got := stepFields(steps[verifyStep])["if"]; got != "inputs.require_seeded_image == true" {
+	// A failed suite still records which pinned images it booted.
+	if got := stepFields(steps[verifyStep])["if"]; got != "(success() || failure()) && (inputs.require_seeded_image == true || matrix.shard != '')" {
 		t.Errorf("verify step if = %q", got)
 	}
-	if got := stepFields(steps[prepareStep])["env.JENKTUI_SEEDED_REQUIRE"]; got != "${{ inputs.require_seeded_image == true }}" {
+	if got := stepFields(steps[prepareStep])["env.JENKTUI_SEEDED_REQUIRE"]; got != "${{ inputs.require_seeded_image == true || matrix.shard != '' }}" {
 		t.Errorf("JENKTUI_SEEDED_REQUIRE = %q", got)
 	}
 }
@@ -627,5 +964,55 @@ func TestPublishSeededImageWorkflow(t *testing.T) {
 	}
 	if got := stepFields(steps["Push seeded Jenkins image"])["if"]; !strings.Contains(got, "steps.live.outcome == 'success'") {
 		t.Errorf("push step must require smoke verification success, got if=%q", got)
+	}
+}
+
+// A bare off, yes, null or number in a choice list is not read as text, and
+// GitHub then rejects a dispatch that sends that word.
+func TestWorkflowChoiceValuesAreText(t *testing.T) {
+	notText := regexp.MustCompile(`^(?i:y|n|yes|no|true|false|on|off|null|~|[-+]?\.?[0-9].*|[-+]?\.(inf|nan))?$`)
+	files, err := filepath.Glob("../../.github/workflows/*.y*ml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(string(data), "\n")
+		indent := func(line string) int { return len(line) - len(strings.TrimLeft(line, " ")) }
+		for i, line := range lines {
+			if strings.TrimSpace(line) != "type: choice" {
+				continue
+			}
+			// The input's own keys: every nearby line at this depth or deeper.
+			first, last := i, i
+			for first > 0 && indent(lines[first-1]) >= indent(line) {
+				first--
+			}
+			for last+1 < len(lines) && (indent(lines[last+1]) >= indent(line) || strings.TrimSpace(lines[last+1]) == "") {
+				last++
+			}
+			for _, key := range lines[first : last+1] {
+				key = strings.TrimSpace(key)
+				value, ok := strings.CutPrefix(key, "- ")
+				if !ok {
+					value, ok = strings.CutPrefix(key, "default: ")
+				}
+				if ok {
+					found++
+					if notText.MatchString(value) {
+						t.Errorf("%s: quote the choice value %q", filepath.Base(file), value)
+					}
+				} else if strings.HasPrefix(key, "options:") && key != "options:" {
+					t.Errorf("%s: list choice options one per line, got %q", filepath.Base(file), key)
+				}
+			}
+		}
+	}
+	if found == 0 {
+		t.Fatal("found no choice values to check")
 	}
 }

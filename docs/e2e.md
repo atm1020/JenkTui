@@ -187,7 +187,7 @@ The **terminal E2E (advisory)** job reports the selection, reason, and outcome o
 
 | PR change | Dedicated E2E validation | Live selection |
 | --- | --- | --- |
-| Only allowlisted documentation (repository guide Markdown files or Markdown under `docs/`) | No | Intentional skip; no Docker or Jenkins startup |
+| Only allowlisted documentation (repository guide Markdown files or Markdown under `docs/`) and/or the root `.release-please-manifest.json` | No | Intentional skip; no Docker or Jenkins startup |
 | Application (`main.go` or `src/`), optionally with docs | No | Smoke |
 | Scenarios, harness, seed, Docker, live recipes, dependencies, verification/toolchain configuration, or workflows | `go run ./dev/e2e -validate` | Full, including smoke once |
 | Unknown paths or unavailable, empty, or incomplete diff | Same | Full |
@@ -219,7 +219,7 @@ Verified `main` images are stored in GitHub Container Registry (`ghcr.io/<owner>
 
 3. **Regression after publishing:** on `push` to `main`, `e2e-main.yml` runs the full regression of the same commit only after the publish job succeeds. A failed publish leaves the regression skipped and the run red. This regression does not build the image again: it fails when it cannot pull and accept the published one, and also after a passing suite when Jenkins did not start from it. Dispatching `e2e-seeded-image.yml` with `force: true` replaces a bad image.
 
-Apart from that regression on `main`, registry pull failures never fail a test job. `pr.yaml`, `e2e-regression.yml`, and `release.yaml` stay `permissions: contents: read` with no registry credentials. The hash does not cover unpinned plugin versions in `plugins.txt`, so a published image keeps its plugins until a hashed file changes or `e2e-seeded-image.yml` is dispatched with `force: true`.
+Apart from that regression on `main` and the [shards](#shards-in-ci), which must boot the images their plan pinned, registry pull failures never fail a test job. `pr.yaml`, `e2e-regression.yml`, and `release.yaml` stay `permissions: contents: read` with no registry credentials. The hash does not cover unpinned plugin versions in `plugins.txt`, so a published image keeps its plugins until a hashed file changes or `e2e-seeded-image.yml` is dispatched with `force: true`.
 
 > **First-time GHCR setup:** GitHub creates new container packages as **private** by default even for public repositories. After the first push to `ghcr.io/<owner>/jenktui-smoke-seeded`, set the package visibility to **Public** once in GitHub Packages settings so PRs, fork PRs, releases, and local checkouts can pull it anonymously for free. Until then the regression on `main` fails, because it pulls without credentials. Re-run its failed jobs after the change.
 
@@ -227,10 +227,10 @@ Apart from that regression on `main`, registry pull failures never fail a test j
 
 The **terminal E2E regression (advisory)** workflow ([`e2e-regression.yml`](../.github/workflows/e2e-regression.yml)) reuses the same runner (`dev/pre2e/run-live.sh`), single disposable Jenkins LTS image (`dev/docker/Dockerfile`), and evidence contract as the PR workflow:
 
-- **Unconditional full selection on `main` and releases:** every push to `main` (through [`e2e-main.yml`](../.github/workflows/e2e-main.yml)) and every `workflow_call` from [`release.yaml`](../.github/workflows/release.yaml) runs `-suite full`, which includes each `smoke` scenario exactly once alongside full-only scenarios, prepares one disposable LTS controller with the union of needed fixtures (`smoke` profile today), compiles JenkTui once, and runs isolated scenarios sequentially. There is no separate image, nightly matrix, or external AI service. It gets the image the same way PR runs do, described in [Seeded image in CI](#seeded-image-in-ci).
-- **Checkout-revision verification:** `actions/checkout` checks out the requested `ref` (or `github.sha` on `push`) with `fetch-depth: 0` and `persist-credentials: false`, then `bash dev/pre2e/verify-ref.sh` confirms `HEAD` resolves to that exact revision rather than silently falling back to the default branch.
-- **Manual smoke and full dispatch:** `workflow_dispatch` accepts an optional `ref` (branch, tag, or commit SHA) and `suite` (`full` default, or `smoke`).
-- **Reporting and initial target:** `summary.json` and `go run ./dev/pre2e -summary <summary.json>` report `selected`, `executed`, `missing` (with `missing_ids`), `passed`, `skipped`, `failed`, `expected_failure`, and `unexpected_pass` counts, resolved environment identity (Jenkins version, seed profile, fixture revision, image, container, volume, loopback URL), how Jenkins was started (`startup_mode`, `fixture_image_hash`, `fallback_reason`; absent in older summaries and when not reported), and phase timings (`build_ms`, `env_setup_ms`, `duration_ms`). The initial full-suite wall-time target is 30 minutes (`E2E_TARGET_SECONDS=1800`, `E2E_TIMEOUT=35m`, job timeout 45 minutes); the smoke target remains 5 minutes (`300s`, `8m`).
+- **Unconditional full selection on `main` and releases:** every push to `main` (through [`e2e-main.yml`](../.github/workflows/e2e-main.yml)) and every `workflow_call` from [`release.yaml`](../.github/workflows/release.yaml) runs `-suite full`, which includes each `smoke` scenario exactly once alongside full-only scenarios, with a disposable LTS controller that holds the union of needed fixtures (`smoke` profile today), as [shards on separate runners](#shards-in-ci) when the seeded image is published and as one sequential job otherwise. There is no separate image, nightly matrix, or external AI service. It gets the image the same way PR runs do, described in [Seeded image in CI](#seeded-image-in-ci).
+- **Checkout-revision verification:** the `plan` job checks out the requested `ref` (or `github.sha` on `push`) with `fetch-depth: 0` and `persist-credentials: false`, then `bash dev/pre2e/verify-ref.sh` confirms `HEAD` resolves to that exact revision rather than silently falling back to the default branch. Every later job checks out the SHA that `plan` verified, so a branch that moves mid-run cannot split the run across revisions.
+- **Manual smoke and full dispatch:** `workflow_dispatch` accepts an optional `ref` (branch, tag, or commit SHA) `suite` (`full` default, or `smoke`) and `sharding` (`auto` default, or `off`).
+- **Reporting and initial target:** `summary.json` and `go run ./dev/pre2e -summary <summary.json>` report `selected`, `executed`, `missing` (with `missing_ids`), `passed`, `skipped`, `failed`, `expected_failure`, and `unexpected_pass` counts, resolved environment identity (Jenkins version, seed profile, fixture revision, image, container, volume, loopback URL), how Jenkins was started (`startup_mode`, `fixture_image_hash`, `fallback_reason`; absent in older summaries and when not reported), and phase timings (`build_ms`, `env_setup_ms`, `duration_ms`). The initial full-suite wall-time target is 30 minutes (`E2E_TARGET_SECONDS=1800`, `E2E_TIMEOUT=35m`, job timeout 45 minutes per suite job); the smoke target remains 5 minutes (`300s`, `8m`).
 - **Least privilege and advisory rollout:** both `e2e-regression.yml` and the `e2e-regression` job in `release.yaml` run with `permissions: contents: read` and no persisted credentials or secrets. Failures stay red (no `continue-on-error` and no retries), and sanitized `failure-bundles/` (on failure only) plus `summary.json` (always) are retained for 14 days while raw scratch evidence is deleted by the wrapper.
 - **Eventual release gate:** the `e2e-regression` job in `release.yaml` is intentionally not listed in `build-artifacts.needs` during advisory rollout. Once hosted runs demonstrate stable pass rates and reliable timing within the 30-minute target, promote it to a release gate by adding `e2e-regression` to `build-artifacts.needs` in `.github/workflows/release.yaml` (and optionally requiring the `main` regression check in branch protection).
 
@@ -241,6 +241,107 @@ bash dev/pre2e/verify-ref.sh HEAD
 go run ./dev/e2e -validate
 bash dev/pre2e/run-live.sh smoke dist/regression-smoke   # or: full dist/regression-full
 ```
+
+## Sharding the full suite
+
+The runner can split the full registry into duration-balanced shards. [The regression workflow](#shards-in-ci) uses them. Smoke, PR runs, the default local full run and `-scenario` selections are not sharded.
+
+```bash
+go run ./dev/e2e -shard-plan 4   # print the assignment as JSON; offline
+go run ./dev/e2e -shard 1/4      # run shard 1 of 4 with its own disposable Jenkins
+```
+
+**`-shard-plan N`** must be the only flag. It starts no build or Docker work and prints:
+
+```json
+{
+  "schema_version": 1,
+  "shard_count": 4,
+  "shards": [
+    {"index": 1, "estimated_ms": 132018, "scenario_ids": ["home-restart-state", "..."]}
+  ]
+}
+```
+
+**`-shard i/N`** runs shard `i` (1-based) of the same plan. It cannot be combined with `-suite`, `-scenario` or `-list`, or with the standalone modes. Run flags such as `-timeout`, `-image`, `-state-root`, `-evidence-root`, `-failure-output` and `-fail-fast` work as usual. Invalid arguments exit 2 before any build or Docker work. `N` must be between 1 and the number of registered scenarios.
+
+**Checking a sharded run.** This check is offline and needs the same commit as the run:
+
+```bash
+go run ./dev/e2e -shard-verify DIR -shard-count 4 -shard-image-hash HASH \
+  -shard-seeded-digest sha256:... -shard-base-digest sha256:... \
+  -shard-run-id RUN_ID -shard-run-attempt ATTEMPT -shard-sha SHA \
+  -shard-result success -shard-output dist/combined.json
+```
+
+All ten flags are required and no others are allowed. `DIR` holds one folder per shard and nothing else, with a name that ends `-shard-<i>-of-<N>` (optionally followed by `-attempt-<A>`) and exactly `summary.json` and `leg.json` inside. `run-live.sh` writes `leg.json` for a shard, naming the CI run, run attempt, commit and shard; outside CI the run ID is `local` and the attempt `0`. `HASH` is the fixture image hash and `-shard-result` is the result of the shard jobs. The digests are those of the pinned seeded and base images. `bash dev/pre2e/seeded-image.sh resolve` prints them; export them as `JENKTUI_SEEDED_DIGEST` and `JENKTUI_BASE_DIGEST` before `prepare` and before `verify dist/<out>/summary.json`, which adds them to `leg.json` once it has proved that the suite booted those images. The check fails on:
+
+- a missing, extra or repeated shard or scenario, or an assignment that differs from the plan;
+- a `leg.json` from another run, attempt, commit or shard, whose summary is then not used;
+- a summary that is malformed or lacks its run ID, times, durations, image or Jenkins version, or whose outcome fields contradict each other (a shard of only skipped scenarios needs no times, image or Jenkins);
+- a shard that did not start pre-seeded from `HASH`;
+- a booted shard whose `leg.json` lacks the two digests or names others;
+- a real failure, an unexpected skip or pass, or a job result other than `success`.
+
+ The registered expected failures and skips pass. It writes the combined report as JSON to `-shard-output`, prints it as Markdown, and exits 0 when the run passed, 1 when it failed and 2 on bad arguments.
+
+**Assignment.** Scenarios are placed longest first on the shard with the least estimated time (then the fewest scenarios, then the lowest index), and each shard runs in registration order. Every registered scenario lands in exactly one shard. Weights are positive integer milliseconds keyed by scenario ID in [`dev/e2e/config/shard_timings.json`](../dev/e2e/config/shard_timings.json). The runner embeds this file and never rewrites it. A scenario without a weight, such as a new one, counts as 15 s; a scenario that its exception skips counts as zero. The same commit always produces the same plan. Adding a scenario or changing a weight can move others between shards, so do not hard-code the assignment.
+
+**Timing source.** The checked-in weights come from the `terminal-e2e-regression-summary-full` artifact of GitHub Actions run [53141494168](https://github.com/atm1020/JenkTui/actions/runs/53141494168), commit `202b5d349bbf`, pre-seeded fixture image hash `7c80933e6cc336dc`.
+
+**Refreshing timings.** When shard times drift apart, download `summary.json` from a newer passing, pre-seeded full-suite run (`sharding: off`) and run this from the repo root:
+
+```bash
+jq -eS '[.scenarios[] | select(.duration_ms > 0) | {key: .id, value: .duration_ms}]
+  | from_entries | select(length > 0)' summary.json > dev/e2e/config/shard_timings.json.new &&
+  mv dev/e2e/config/shard_timings.json.new dev/e2e/config/shard_timings.json
+```
+
+Review the diff, update the timing source above, and run `go test ./dev/e2e -run Shard` and `go run ./dev/e2e -shard-plan 4` before committing.
+
+**Choice of shard count.** The original timing run selected 37 scenarios, executed 35, and spent 535 s on scenarios in a job of about 605 s. The projections below add the roughly 70 s that job spent outside scenarios (checkout, image, build and environment setup) to the longest shard.
+
+| Shards | Longest shard | Projected job |
+|-------:|--------------:|--------------:|
+| 2 | 270 s | 340 s |
+| 3 | 180 s | 250 s |
+| 4 | 136 s | 206 s |
+| 5 | 110 s | 180 s |
+| 6 | 92 s | 162 s |
+| 8 | 68 s | 138 s |
+
+Use **4 shards**. Beyond that, each extra shard adds a whole Jenkins and about 70 s of setup to save less than 30 s. These are projections, not measured speedups: they ignore runner queueing and variance, and the durations of expected failures will change when they are fixed. The table records the original projection, not the current plan.
+
+### Shards in CI
+
+`e2e-regression.yml` runs three jobs:
+
+1. **`plan`** verifies the ref and runs [`dev/pre2e/plan-legs.sh`](../dev/pre2e/plan-legs.sh). It plans 4 shards only for the `full` suite, with `sharding` at `auto`, when both seeded image tags for that revision are in GHCR. It resolves each tag to a registry digest once and hands both to every shard.
+2. **`terminal E2E regression (advisory)-shard-<i>-of-4`** runs `-shard i/4` on its own runner with its own Jenkins. One failed shard does not cancel the others. Each shard pulls the two images by digest, so a tag that moves during the run changes nothing. The job fails when it cannot pull them (it never builds), and after the suite when Jenkins did not start from them. The check compares local image IDs, and the digests go into `leg.json` and the combined report (`provenance`).
+3. **`terminal E2E regression verdict (advisory)`** always runs. It fails unless `plan` and every suite job succeeded, including steps after the tests. For a sharded run it also runs the check above on the downloaded summaries.
+
+In every other case one job named `terminal E2E regression (advisory)` runs the whole suite as before: `smoke`, `sharding: off`, no published image for the revision, a registry that cannot be read, or a ref from before sharding. A caller that sets `require_seeded_image`, as `main` does, gets a failed `plan` instead in the two registry cases. `plan` prints the reason. That job may seed Jenkins from scratch unless the caller sets `require_seeded_image`, as `main` does. Release tags follow the same rule.
+
+| Artifact | Content |
+|----------|---------|
+| `terminal-e2e-regression-summary-full-attempt-<A>` | `summary.json`. For a sharded run it is the combined report, with `provenance`, `shards` and `problems`. |
+| `terminal-e2e-regression-summary-full-shard-<i>-of-4-attempt-<A>` | One shard's `summary.json` and `leg.json` |
+| `terminal-e2e-regression-failure-full-shard-<i>-of-4-attempt-<A>` | One shard's sanitized failure bundles, on a live failure |
+| `terminal-e2e-regression-{summary,failure}-<suite>-attempt-<A>` | The single job's files |
+
+`<A>` is the run attempt. No artifact is overwritten, so earlier attempts stay available for diagnosis.
+
+**Rerun a sharded run with "Re-run all jobs".** The verdict reads only the current attempt. After "Re-run failed jobs", the shards that did not run again have no evidence and the verdict fails.
+
+**Comparing hosted timing.** Both runs must use the same SHA, with its image already published:
+
+```bash
+gh workflow run e2e-regression.yml --ref BRANCH -f ref=SHA -f sharding=off
+gh workflow run e2e-regression.yml --ref BRANCH -f ref=SHA -f sharding=auto
+gh run view RUN_ID --json createdAt,updatedAt,jobs
+```
+
+For each run compare the time from the start of `plan` to the end of the verdict job, the sum of job durations (runner minutes), each shard's `duration_ms`, and the scenario counts. Take the image hash and `startup_mode` from the summaries to confirm both started the same way. Queueing varies, so repeat each run before drawing a conclusion.
 
 ## Visual snapshot comparison
 
@@ -259,7 +360,7 @@ jt snapshot demo favorites-open-160x45 --dir dev/e2e/baselines/favorites --dialo
 
 ### Reproduce a CI failure from the CLI
 
-Use `jt repro` to resolve, validate, and replay an exported CI failure bundle without changing your branch, working tree, or Jenkins configuration. It defaults to `pr.yaml`'s `terminal-e2e-failure`; for `e2e-regression.yml` runs (`terminal-e2e-regression-failure-<suite>`), list artifacts with `gh api repos/OWNER/REPO/actions/runs/RUN_ID/artifacts` and pass `--artifact ID` (the companion `terminal-e2e-regression-summary-<suite>` records expected failures and skips). Supply `--archive PATH` for offline verification without GitHub API access, or omit it to use read-only `gh api --method GET` resolution. `--rev` must be the full 40-character lowercase SHA, and `jt repro` accepts abbreviated (`>=7`-hex) manifest revisions matching its lowercase prefix:
+Use `jt repro` to resolve, validate, and replay an exported CI failure bundle without changing your branch, working tree, or Jenkins configuration. It defaults to `pr.yaml`'s `terminal-e2e-failure`; for `e2e-regression.yml` runs (`terminal-e2e-regression-failure-<suite>[-shard-<i>-of-4]-attempt-<A>`), list artifacts with `gh api repos/OWNER/REPO/actions/runs/RUN_ID/artifacts` and pass `--artifact ID` (the companion `summary` artifact with the same ending records expected failures and skips). Supply `--archive PATH` for offline verification without GitHub API access, or omit it to use read-only `gh api --method GET` resolution. `--rev` must be the full 40-character lowercase SHA, and `jt repro` accepts abbreviated (`>=7`-hex) manifest revisions matching its lowercase prefix:
 
 ```bash
 go run ./dev/jt repro --repo OWNER/REPO --run RUN_ID --attempt 1 --rev <40-hex-sha> --archive ./failure.zip --dry-run
