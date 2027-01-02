@@ -79,7 +79,7 @@ type shardResult struct {
 // evidence paths from a summary are never copied into the result.
 func verifyShards(reg *Registry, dir string, want shardExpectation, jobResult string) (shardedReport, error) {
 	count := want.Count
-	plan, err := planShards(reg, count, observedWeightsMS)
+	plan, err := planObservedShards(reg, count)
 	if err != nil {
 		return shardedReport{}, err
 	}

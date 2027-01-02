@@ -15,7 +15,7 @@ func TestShardPlanCoversRegistryExactlyOnceInOrder(t *testing.T) {
 	reg := defaultRegistry()
 	all := reg.scenarioIDs()
 	for count := 1; count <= len(all); count++ {
-		plan, err := planShards(reg, count, observedWeightsMS)
+		plan, err := planObservedShards(reg, count)
 		if err != nil {
 			t.Fatalf("count %d: %v", count, err)
 		}
@@ -37,30 +37,23 @@ func TestShardPlanCoversRegistryExactlyOnceInOrder(t *testing.T) {
 	}
 }
 
-func TestShardPlanSpreadsObservedLongScenarios(t *testing.T) {
+func TestShardPlanBalancesUnevenScenarioDurations(t *testing.T) {
 	t.Parallel()
 
-	plan, err := planShards(defaultRegistry(), 4, observedWeightsMS)
+	var scenarios []Scenario
+	weights := make(map[string]int64)
+	for i, id := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
+		scenarios = append(scenarios, Scenario{ID: id, Suite: FullSuiteName, SeedProfile: SeedProfileSmoke, Run: noopRun})
+		weights[id] = int64(i+1) * 10
+	}
+	plan, err := planShards(testRegistry(t, scenarios...), 4, weights)
 	if err != nil {
 		t.Fatal(err)
 	}
-	long := []string{"crumb-preflight-flows", "my-runs-actors-second-process", "completion-footer-retry", "trigger-my-runs"}
-	var total, longest int64
 	for _, shard := range plan.Shards {
-		total += shard.EstimatedMS
-		longest = max(longest, shard.EstimatedMS)
-		found := 0
-		for _, id := range long {
-			if slices.Contains(shard.ScenarioIDs, id) {
-				found++
-			}
+		if shard.EstimatedMS != 90 || len(shard.ScenarioIDs) != 2 {
+			t.Errorf("shard %+v, want two scenarios totaling 90 ms", shard)
 		}
-		if found != 1 {
-			t.Errorf("shard %d holds %d of the four longest scenarios, want 1", shard.Index, found)
-		}
-	}
-	if longest*int64(len(plan.Shards))*100 > total*105 {
-		t.Errorf("longest shard %dms is over 5%% above the mean of %dms total", longest, total)
 	}
 }
 
@@ -89,13 +82,27 @@ func TestShardPlanTiesAndMissingWeights(t *testing.T) {
 	}
 }
 
-func TestShardWeightsNameRegisteredScenarios(t *testing.T) {
+func TestShardTimingsNameRegisteredScenarios(t *testing.T) {
 	t.Parallel()
 
+	weights, err := parseShardTimings(shardTimingsJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ids := defaultRegistry().scenarioIDs()
-	for id := range observedWeightsMS {
+	for id := range weights {
 		if !slices.Contains(ids, id) {
-			t.Errorf("observedWeightsMS has unregistered scenario %q; rename or remove it", id)
+			t.Errorf("config/shard_timings.json has unregistered scenario %q; rename or remove it", id)
+		}
+	}
+}
+
+func TestShardTimingsRejectMalformedData(t *testing.T) {
+	t.Parallel()
+
+	for _, data := range []string{`{`, `null`, `{}`, `{"with space": 12}`, `{"alpha": 0}`, `{"alpha": -1}`, `{"alpha": 1.5}`} {
+		if _, err := parseShardTimings(data); err == nil {
+			t.Errorf("parseShardTimings(%q) accepted invalid timings", data)
 		}
 	}
 }

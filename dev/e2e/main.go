@@ -149,7 +149,7 @@ Flags:
 			fmt.Fprintln(stderr, "e2e: -shard-plan must be used alone")
 			return 2
 		}
-		plan, err := planShards(reg, *planFlag, observedWeightsMS)
+		plan, err := planObservedShards(reg, *planFlag)
 		if err != nil {
 			fmt.Fprintf(stderr, "e2e: %v\n", err)
 			return 2

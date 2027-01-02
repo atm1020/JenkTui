@@ -285,9 +285,21 @@ All ten flags are required and no others are allowed. `DIR` holds one folder per
 
  The registered expected failures and skips pass. It writes the combined report as JSON to `-shard-output`, prints it as Markdown, and exits 0 when the run passed, 1 when it failed and 2 on bad arguments.
 
-**Assignment.** Scenarios are placed longest first on the shard with the least estimated time (then the fewest scenarios, then the lowest index), and each shard runs in registration order. Every registered scenario lands in exactly one shard. Weights are in [`dev/e2e/shard.go`](../dev/e2e/shard.go). A scenario without a weight, such as a new one, counts as 15 s; a scenario that its exception skips counts as zero. The same commit always produces the same plan. Adding a scenario or changing a weight can move others between shards, so do not hard-code the assignment.
+**Assignment.** Scenarios are placed longest first on the shard with the least estimated time (then the fewest scenarios, then the lowest index), and each shard runs in registration order. Every registered scenario lands in exactly one shard. Weights are positive integer milliseconds keyed by scenario ID in [`dev/e2e/config/shard_timings.json`](../dev/e2e/config/shard_timings.json). The runner embeds this file and never rewrites it. A scenario without a weight, such as a new one, counts as 15 s; a scenario that its exception skips counts as zero. The same commit always produces the same plan. Adding a scenario or changing a weight can move others between shards, so do not hard-code the assignment.
 
-**Timing basis and choice of shard count.** The weights come from one hosted run, [53141494168](https://github.com/atm1020/JenkTui/actions/runs/53141494168): 37 selected, 35 executed, 535 s of scenario time, in a job of about 605 s. The projections below add the roughly 70 s that job spent outside scenarios (checkout, image, build and environment setup) to the longest shard.
+**Timing source.** The checked-in weights come from the `terminal-e2e-regression-summary-full` artifact of GitHub Actions run [53141494168](https://github.com/atm1020/JenkTui/actions/runs/53141494168), commit `202b5d349bbf`, pre-seeded fixture image hash `7c80933e6cc336dc`.
+
+**Refreshing timings.** When shard times drift apart, download `summary.json` from a newer passing, pre-seeded full-suite run (`sharding: off`) and run this from the repo root:
+
+```bash
+jq -eS '[.scenarios[] | select(.duration_ms > 0) | {key: .id, value: .duration_ms}]
+  | from_entries | select(length > 0)' summary.json > dev/e2e/config/shard_timings.json.new &&
+  mv dev/e2e/config/shard_timings.json.new dev/e2e/config/shard_timings.json
+```
+
+Review the diff, update the timing source above, and run `go test ./dev/e2e -run Shard` and `go run ./dev/e2e -shard-plan 4` before committing.
+
+**Choice of shard count.** The original timing run selected 37 scenarios, executed 35, and spent 535 s on scenarios in a job of about 605 s. The projections below add the roughly 70 s that job spent outside scenarios (checkout, image, build and environment setup) to the longest shard.
 
 | Shards | Longest shard | Projected job |
 |-------:|--------------:|--------------:|
@@ -298,7 +310,7 @@ All ten flags are required and no others are allowed. `DIR` holds one folder per
 | 6 | 92 s | 162 s |
 | 8 | 68 s | 138 s |
 
-Use **4 shards**. Beyond that, each extra shard adds a whole Jenkins and about 70 s of setup to save less than 30 s. These are projections, not measured speedups: they ignore runner queueing and variance, and the durations of expected failures will change when they are fixed. Refresh the weights from a newer passing summary when shard times drift apart.
+Use **4 shards**. Beyond that, each extra shard adds a whole Jenkins and about 70 s of setup to save less than 30 s. These are projections, not measured speedups: they ignore runner queueing and variance, and the durations of expected failures will change when they are fixed. The table records the original projection, not the current plan.
 
 ### Shards in CI
 

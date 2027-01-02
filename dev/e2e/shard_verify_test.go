@@ -43,7 +43,7 @@ func shardFixture(t *testing.T, reg *Registry) map[int]*SuiteReport {
 
 func shardFixtureOf(t *testing.T, reg *Registry, count int) map[int]*SuiteReport {
 	t.Helper()
-	plan, err := planShards(reg, count, observedWeightsMS)
+	plan, err := planObservedShards(reg, count)
 	if err != nil {
 		t.Fatal(err)
 	}

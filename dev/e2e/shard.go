@@ -2,6 +2,8 @@ package main
 
 import (
 	"cmp"
+	_ "embed"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
@@ -11,53 +13,37 @@ import (
 const shardPlanSchemaVersion = 1
 
 // fallbackWeightMS stands in for a scenario with no observed duration, such as a
-// newly registered one. It is close to the mean of the observed durations.
+// newly registered one.
 const fallbackWeightMS = 15_000
 
-// observedWeightsMS holds scenario durations from the passing full suite in
-// GitHub Actions run 53141494168 (commit 202b5d349bbf, artifact
-// terminal-e2e-regression-summary-full, fixture image hash 7c80933e6cc336dc,
-// pre-seeded start). Extracted from its summary.json with:
+// shardTimingsJSON is embedded so planning, execution and verification all use
+// the same checked-in timings. See docs/e2e.md for provenance and refresh steps.
 //
-//	jq -r '.scenarios[] | select(.duration_ms > 0) | "\(.id) \(.duration_ms)"' summary.json
-//
-// They only steer balance. A missing or old entry never drops a scenario.
-var observedWeightsMS = map[string]int64{
-	"home-authenticated":             5503,
-	"home-restart-state":             5809,
-	"favorites-lifecycle":            10871,
-	"search-job-build-log":           8256,
-	"trigger-my-runs":                36209,
-	"search-shortcuts-palette-scope": 11307,
-	"folder-nested-navigation":       7930,
-	"favorites-folder-and-job":       18715,
-	"replay-build-navigation":        5732,
-	"home-layout-120x35":             4665,
-	"home-layout-80x24":              4665,
-	"home-layout-48x20":              4535,
-	"home-layout-20x20":              4516,
-	"terminal-min-size-boundaries":   5469,
-	"theme-selector-controls":        7762,
-	"help-palette-controls":          16997,
-	"job-build-master-detail":        9722,
-	"parallel-build-logs":            8656,
-	"job-states-recovery":            8645,
-	"log-scope-focus-controls":       31527,
-	"log-heavy-nav-search-wrap":      8384,
-	"log-timestamps-and-visual":      8950,
-	"log-timestamp-custom-config":    6220,
-	"log-live-follow-and-my-runs":    32614,
-	"param-builds-ordinary":          22121,
-	"param-builds-dynamic":           15073,
-	"build-actions-cancel":           24123,
-	"build-actions-artifacts":        8336,
-	"server-identity-lifecycle":      15723,
-	"my-runs-actors-second-process":  49018,
-	"store-upgrade-v1":               7410,
-	"store-refuse-beta-v2":           5192,
-	"completion-footer-retry":        48095,
-	"error-details-dialogs":          7207,
-	"crumb-preflight-flows":          59127,
+//go:embed config/shard_timings.json
+var shardTimingsJSON string
+
+func parseShardTimings(data string) (map[string]int64, error) {
+	var weights map[string]int64
+	if err := json.Unmarshal([]byte(data), &weights); err != nil {
+		return nil, fmt.Errorf("decode config/shard_timings.json: %w", err)
+	}
+	if len(weights) == 0 {
+		return nil, fmt.Errorf("config/shard_timings.json must contain scenario durations")
+	}
+	for id, ms := range weights {
+		if !scenarioIDPattern.MatchString(id) || ms <= 0 {
+			return nil, fmt.Errorf("config/shard_timings.json: invalid timing %q: %d ms", id, ms)
+		}
+	}
+	return weights, nil
+}
+
+func planObservedShards(reg *Registry, count int) (ShardPlan, error) {
+	weights, err := parseShardTimings(shardTimingsJSON)
+	if err != nil {
+		return ShardPlan{}, err
+	}
+	return planShards(reg, count, weights)
 }
 
 // ShardPlan is the machine-readable assignment of the full suite to shards.
@@ -133,7 +119,7 @@ func shardScenarioIDs(reg *Registry, arg string) ([]string, error) {
 	if indexErr != nil || countErr != nil || index < 1 || index > count {
 		return nil, fmt.Errorf("invalid shard %q: want index/count with 1 <= index <= count, such as 1/4", arg)
 	}
-	plan, err := planShards(reg, count, observedWeightsMS)
+	plan, err := planObservedShards(reg, count)
 	if err != nil {
 		return nil, err
 	}
